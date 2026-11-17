@@ -1,8 +1,8 @@
 .tmp/
 .stash-source/
 .agents/
-.scratch/
-docs/
-AGENTS.md
-GLOSSARY.md
+# .scratch/
+# docs/
+# AGENTS.md
+# GLOSSARY.md
 skills-lock.json
