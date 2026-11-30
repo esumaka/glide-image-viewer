@@ -24,6 +24,7 @@ const requests = [];
 const cancelled = [];
 const exceptions = [];
 const results = [];
+const metadataQueries = [];
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
     const id = ++nextId;
@@ -56,6 +57,17 @@ socket.onmessage = ({ data }) => {
       void send("Fetch.continueRequest", {
         requestId: request.requestId,
       }).catch(() => {});
+  } else if (
+    message.method === "Network.requestWillBeSent" &&
+    message.params.request.postData
+  ) {
+    try {
+      const operation = JSON.parse(message.params.request.postData);
+      if (operation.operationName === "GlideViewerImage")
+        metadataQueries.push(operation.variables);
+    } catch {
+      /* Ignore unrelated request bodies. */
+    }
   } else if (message.method === "Network.loadingFailed") {
     cancelled.push({
       requestId: message.params.requestId,
@@ -100,6 +112,26 @@ const currentId =
 async function click(selector) {
   await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
 }
+async function clickVisible(selector) {
+  const point = await evaluate(
+    `(() => {const node=document.querySelector(${JSON.stringify(selector)}); const box=node.getBoundingClientRect(); const x=box.left+box.width/2; const y=box.top+box.height/2; return {x,y,visible:node.contains(document.elementFromPoint(x,y))};})()`,
+  );
+  assert.equal(point.visible, true);
+  await send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: point.x,
+    y: point.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: point.x,
+    y: point.y,
+    button: "left",
+    clickCount: 1,
+  });
+}
 async function releaseHeld() {
   const ids = [...held.keys()];
   held.clear();
@@ -142,6 +174,12 @@ try {
   await send("Runtime.enable");
   await send("Network.enable");
   await send("Network.setCacheDisabled", { cacheDisabled: true });
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
   await send("Page.navigate", {
     url: `${host}/images?sortby=path&sortdir=asc&perPage=25`,
   });
@@ -179,6 +217,40 @@ try {
     low,
     high,
     requests: [...requests],
+  });
+  const state =
+    "PluginApi[Symbol.for('glide-image-viewer.installation')].getSession().getSnapshot()";
+  await waitFor(
+    `${state}.canvas?.width === 1110 && ${state}.canvas?.height === 900`,
+    "shared desktop canvas",
+  );
+  const desktopCanvas = await evaluate(
+    "document.querySelector('.glide-main-canvas').getBoundingClientRect().toJSON()",
+  );
+  assert.equal(desktopCanvas.x, 330);
+  assert.equal(desktopCanvas.width, 1110);
+  assert.equal(
+    await evaluate(
+      "document.querySelectorAll('.glide-rating button,.glide-rating input,.glide-o-count button,.glide-o-count input').length",
+    ),
+    0,
+  );
+  await clickVisible(".glide-information-toggle");
+  await waitFor(
+    `${state}.canvas?.width === 1440 && !${state}.informationOpen`,
+    "canvas after closing information",
+  );
+  await clickVisible(".glide-information-toggle");
+  await waitFor(
+    `${state}.canvas?.width === 1110 && ${state}.informationOpen`,
+    "canvas after reopening information",
+  );
+  results.push({
+    name: "readonly-information-and-shared-desktop-canvas",
+    desktopCanvas,
+    fullWidth: 1440,
+    reopenedWidth: 1110,
+    ratingAndCountReadonly: true,
   });
   await close();
 
@@ -257,13 +329,32 @@ try {
     deviceScaleFactor: 1,
     mobile: true,
   });
+  await waitFor(
+    `${state}.canvas?.width === 390 && ${state}.canvas?.height === 844`,
+    "shared narrow canvas",
+  );
+  const narrowCanvas = await evaluate(
+    "document.querySelector('.glide-main-canvas').getBoundingClientRect().toJSON()",
+  );
+  assert.equal(narrowCanvas.x, 0);
+  assert.equal(narrowCanvas.width, 390);
+  const drawerHeight = await evaluate(
+    "document.querySelector('.glide-information-panel').getBoundingClientRect().height",
+  );
+  assert.equal(drawerHeight, 420);
+  // The information drawer overlays image content; close it to interact with main-image feedback.
+  await clickVisible(".glide-information-toggle");
+  await waitFor(
+    `!${state}.informationOpen && ${state}.canvas?.width === 390`,
+    "uncovered narrow image",
+  );
   await screenshot("03-combined-failure-narrow-chrome");
   const fits = await evaluate(
     `(() => {const box=${retry}.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth&&box.bottom<=innerHeight;})()`,
   );
   assert.equal(fits, true);
   mode = "normal";
-  await click(".glide-retry-message");
+  await clickVisible(".glide-retry-message");
   await waitFor(`!${retry} && ${imageReady}`, "combined retry recovery");
   assert.equal(count("original"), 2);
   assert.equal(count("thumbnail"), 2);
@@ -271,11 +362,19 @@ try {
     name: "combined-retry-and-narrow-layout",
     message: combinedMessage,
     fits,
+    narrowCanvas,
+    drawerHeight,
+    informationClosedForMediaFeedback: true,
     originalRequests: count("original"),
     thumbnailRequests: count("thumbnail"),
   });
   await close();
-  await send("Emulation.clearDeviceMetricsOverride");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
 
   mode = "hold-original";
   await open();
@@ -327,6 +426,49 @@ try {
     cancelled: true,
   });
   await close();
+
+  mode = "normal";
+  await open();
+  await waitFor(
+    `${imageReady} && ${state}.media.display === 'original'`,
+    "current original before field completion regression",
+  );
+  const selectedId = await evaluate(`${state}.image.id`);
+  const cacheExpression = `JSON.stringify(PluginApi.utils.StashService.getClient().cache.extract()['Image:${selectedId}'])`;
+  const cacheBefore = await evaluate(cacheExpression);
+  const queryCount = metadataQueries.length;
+  await evaluate(
+    `(() => {const controller=PluginApi[Symbol.for('glide-image-viewer.installation')]; const current=controller.getSession().getSnapshot(); return controller.open({...current.entry,generation:current.entry.generation+1,imageOffset:(current.position-1)%current.entry.variables.filter.per_page,images:[{id:current.image.id,paths:{thumbnail:current.image.paths.thumbnail}}]},current.image.id).status;})()`,
+  );
+  await waitFor(
+    `${state}.dataStatus === 'ready' && ${state}.metadataStatus === 'ready' && ${state}.media.display === 'original' && ${state}.image.visual_files?.[0]?.id && ${state}.canvas?.width === 1110`,
+    "real shared detail and original completion",
+  );
+  assert.equal(metadataQueries.length - queryCount, 1);
+  assert.equal(await evaluate(cacheExpression), cacheBefore);
+  const completed = await evaluate(
+    `({id:${state}.image.id,fileId:${state}.image.visual_files[0].id,canvas:${state}.canvas,dataRequests:${state}.resources.dataRequests})`,
+  );
+  assert.equal(completed.id, selectedId);
+  assert.equal(completed.canvas.width, 1110);
+  assert.equal(completed.dataRequests, 0);
+  await screenshot("03-readonly-shared-detail-desktop");
+  const destination = await evaluate(
+    "new URL(document.querySelector('.glide-information-title').href).pathname",
+  );
+  await clickVisible(".glide-information-title");
+  await waitFor(
+    `location.pathname === ${JSON.stringify(destination)} && !document.querySelector('.glide-image-viewer')`,
+    "detail navigation after history cleanup",
+  );
+  results.push({
+    name: "readonly-shared-details-and-clean-navigation",
+    completed,
+    detailQueries: metadataQueries.length - queryCount,
+    cacheUnchanged: true,
+    destination,
+    controlledIncompleteEntry: true,
+  });
 
   assert.deepEqual(exceptions, []);
   const report = {
