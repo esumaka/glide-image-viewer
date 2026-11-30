@@ -1,4 +1,4 @@
-import { gql } from "@apollo/client";
+import { gql, NetworkStatus } from "@apollo/client";
 import type { MetadataWriteBoundary, RatingFields } from "../metadata-writes";
 import type { HostDataApi } from "./data";
 
@@ -23,7 +23,8 @@ export function createHostMetadataBoundary(
   const client = api.utils?.StashService.getClient();
   const mutate = client?.mutate?.bind(client);
   const cache = client?.cache;
-  if (!client || !mutate || !cache) return undefined;
+  const refetchQueries = client?.refetchQueries?.bind(client);
+  if (!client || !mutate || !cache || !refetchQueries) return undefined;
   const release =
     "release" in cache && typeof cache.release === "function"
       ? cache.release.bind(cache)
@@ -74,7 +75,37 @@ export function createHostMetadataBoundary(
       });
       release(id);
       if (invalidate)
-        cache.evict({ id: "ROOT_QUERY", fieldName: "findImages" });
+        void refetchQueries({
+          include: "active",
+          updateCache(cache) {
+            cache.evict({ id: "ROOT_QUERY", fieldName: "findImages" });
+          },
+          onQueryUpdated(query) {
+            const images = query.query.definitions.some(
+              (definition) =>
+                definition.kind === "OperationDefinition" &&
+                definition.selectionSet.selections.some(
+                  (selection) =>
+                    selection.kind === "Field" &&
+                    selection.name.value === "findImages",
+                ),
+            );
+            if (!images || query.options.fetchPolicy === "cache-only")
+              return false;
+            return query.reobserve(
+              {
+                fetchPolicy: "network-only",
+                context: {
+                  ...query.options.context,
+                  queryDeduplication: false,
+                },
+              },
+              NetworkStatus.refetch,
+            );
+          },
+        }).catch(() => {
+          // Host lists retain their own query errors; the rating was saved.
+        });
     },
     failure,
   };

@@ -157,3 +157,144 @@ it("lets the host reclaim a rating entity with no remaining card references afte
   expect(cache.extract()["Image:a"]).toBeUndefined();
   client.stop();
 });
+
+it("keeps the final saved rating on active host cards when an earlier list refresh returns after a later write", async () => {
+  const query = gql`query HostRatingCards { findImages { images { id title rating100 o_counter } } }`;
+  const cache = new InMemoryCache();
+  let saved = 50;
+  let listRequests = 0;
+  let listRequested = false;
+  let unrelatedRequests = 0;
+  const statsQuery = gql`query HostRatingStats { stats { total_o_count } }`;
+  cache.writeQuery({
+    query: statsQuery,
+    data: { stats: { total_o_count: 7 } },
+  });
+  const cards = (rating100: number) => ({
+    findImages: {
+      __typename: "FindImagesResultType",
+      images: [
+        {
+          __typename: "Image",
+          id: "a",
+          title: "Host a",
+          rating100,
+          o_counter: 7,
+        },
+        {
+          __typename: "Image",
+          id: "b",
+          title: "Host b",
+          rating100: 50,
+          o_counter: 9,
+        },
+      ],
+    },
+  });
+  cache.writeQuery({ query, data: cards(50) });
+  const client = new ApolloClient({
+    cache,
+    link: new ApolloLink(
+      (operation) =>
+        new Observable((observer) => {
+          if (operation.operationName === "HostRatingStats") {
+            unrelatedRequests++;
+            observer.next({ data: { stats: { total_o_count: 7 } } });
+            observer.complete();
+            return;
+          }
+          if (operation.operationName === "GlideViewerRateImage") {
+            const rating100 = Number(operation.variables.input.rating100);
+            const timer = setTimeout(
+              () => {
+                saved = rating100;
+                observer.next({
+                  data: {
+                    imageUpdate: { __typename: "Image", id: "a", rating100 },
+                  },
+                });
+                observer.complete();
+              },
+              rating100 === 100 ? 10 : 0,
+            );
+            return () => clearTimeout(timer);
+          }
+          listRequested = true;
+          listRequests++;
+          let active = true;
+          const response = cards(saved);
+          const timer = setTimeout(() => {
+            active = false;
+            listRequests--;
+            observer.next({ data: response });
+            observer.complete();
+          }, 100);
+          return () => {
+            clearTimeout(timer);
+            if (active) {
+              active = false;
+              listRequests--;
+            }
+          };
+        }),
+    ),
+  });
+  const subscription = client
+    .watchQuery({ query, fetchPolicy: "cache-first" })
+    .subscribe({ next: () => {} });
+  const statsSubscription = client
+    .watchQuery({ query: statsQuery, fetchPolicy: "cache-first" })
+    .subscribe({ next: () => {} });
+  const controller = createViewerController({
+    acquire: () => () => {},
+    metadata: createHostMetadataBoundary(
+      { utils: { StashService: { getClient: () => client } } },
+      () => {},
+    ),
+  });
+  const session = controller.open(
+    {
+      listId: "active-rating-cards",
+      generation: 1,
+      kind: "images",
+      variables: { filter: { page: 1, per_page: 1 }, image_filter: {} },
+      totalCount: 1,
+      images: [{ id: "a", rating100: 50, paths: { thumbnail: null } }],
+    },
+    "a",
+  ).session;
+  try {
+    session?.dispatch({
+      type: "set-rating",
+      value: "1",
+      system: "stars",
+      source: "rating",
+    });
+    session?.dispatch({
+      type: "set-rating",
+      value: "5",
+      system: "stars",
+      source: "rating",
+    });
+    session?.close("unmount");
+    await vi.waitFor(() => expect(listRequested).toBe(true));
+    await vi.waitFor(() => expect(saved).toBe(100));
+    await vi.waitFor(() => expect(listRequests).toBe(0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(saved).toBe(100);
+    expect(unrelatedRequests).toBe(0);
+    expect(client.readQuery({ query })).toMatchObject({
+      findImages: {
+        images: [
+          { id: "a", title: "Host a", rating100: 100, o_counter: 7 },
+          { id: "b", title: "Host b", rating100: 50, o_counter: 9 },
+        ],
+      },
+    });
+  } finally {
+    session?.close("unmount");
+    subscription.unsubscribe();
+    statsSubscription.unsubscribe();
+    client.stop();
+  }
+});

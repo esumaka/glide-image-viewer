@@ -18,6 +18,8 @@ await new Promise((resolve, reject) => {
 const pending = new Map();
 const exceptions = [];
 const protocolErrors = [];
+const canceledRequests = new Set();
+const cacheSamples = [];
 const requests = [];
 const held = [];
 let nextId = 0;
@@ -43,7 +45,7 @@ socket.onmessage = ({ data }) => {
   ) {
     try {
       const operation = JSON.parse(message.params.request.postData);
-      if (operation.operationName?.startsWith("GlideViewer"))
+      if (operation.operationName)
         requests.push({
           operation: operation.operationName,
           variables: operation.variables,
@@ -52,9 +54,19 @@ socket.onmessage = ({ data }) => {
     } catch {
       /* Non-GraphQL requests are outside this test. */
     }
+  } else if (
+    message.method === "Network.loadingFailed" &&
+    message.params.canceled
+  ) {
+    canceledRequests.add(message.params.requestId);
   } else if (message.method === "Fetch.requestPaused") {
     void intercept(message.params).catch((error) =>
-      protocolErrors.push(String(error)),
+      protocolErrors.push({
+        error: String(error),
+        requestId: message.params.requestId,
+        networkId: message.params.networkId,
+        at: Date.now(),
+      }),
     );
   }
 };
@@ -82,7 +94,11 @@ async function intercept(event) {
       requestId: event.requestId,
       errorReason: "Failed",
     });
-  } else if (event.responseStatusCode && holdNextOperation === operation) {
+  } else if (
+    holdNextOperation &&
+    event.responseStatusCode &&
+    holdNextOperation === operation
+  ) {
     holdNextOperation = undefined;
     const response = await send("Fetch.getResponseBody", {
       requestId: event.requestId,
@@ -129,6 +145,12 @@ async function graphql(query, variables = {}) {
 }
 const controller = "PluginApi[Symbol.for('glide-image-viewer.installation')]";
 const snapshot = `${controller}.getSession()?.getSnapshot()`;
+async function sampleCache(label) {
+  const state = await evaluate(
+    `(() => {const image=PluginApi.utils.StashService.getClient().cache.extract()['Image:'+${JSON.stringify(imageId)}];return {exists:!!image,hasRating:!!image&&Object.hasOwn(image,'rating100'),rating100:image?.rating100};})()`,
+  );
+  cacheSamples.push({ label, at: Date.now(), ...state });
+}
 const rateRequests = () =>
   requests.filter((request) => request.operation === "GlideViewerRateImage");
 const click = (selector) =>
@@ -139,6 +161,7 @@ async function key(key, code, windowsVirtualKeyCode) {
     key,
     code,
     windowsVirtualKeyCode,
+    ...(key === "Enter" ? { text: "\r", unmodifiedText: "\r" } : {}),
   });
   await send("Input.dispatchKeyEvent", {
     type: "keyUp",
@@ -382,51 +405,63 @@ try {
     oldServerRating: 85,
     acceptedRating: 96,
   });
-  holdNextOperation = "GlideViewerRateImage";
-  const rateStart = rateRequests().length;
-  await click(".glide-rating-stars button:nth-child(1)");
-  await until(() => held.length === 1, "held first queued write response");
-  await click(".glide-rating-stars button:nth-child(5)");
-  assert.equal(await evaluate(`${snapshot}.ratingWrite.pending`), 2);
-  assert.equal(rateRequests().length, rateStart + 1);
-  await click(".glide-nav-right");
-  const other = await evaluate(
-    `({id:${snapshot}.image?.id,rating100:${snapshot}.image?.rating100})`,
+  const serialRuns = Number(process.env.STASH_RATING_QUEUE_RUNS ?? "1");
+  assert.ok(
+    Number.isInteger(serialRuns) && serialRuns >= 1 && serialRuns <= 20,
   );
-  assert.notEqual(other.id, imageId);
-  await close();
-  const queued = await releaseHeld();
-  await until(
-    () => rateRequests().length === rateStart + 2,
-    "second queued write after close",
-  );
-  await until(
-    async () =>
-      (await graphql(read, { id: imageId })).findImage.rating100 === 100,
-    "closed-session final rating",
-  );
-  await until(
-    () =>
-      evaluate(
-        `PluginApi.utils.StashService.getClient().cache.extract()['Image:${imageId}']?.rating100 === 100`,
+  for (let serialRun = 0; serialRun < serialRuns; serialRun++) {
+    if (serialRun > 0) await openFixture();
+    holdNextOperation = "GlideViewerRateImage";
+    const rateStart = rateRequests().length;
+    await click(".glide-rating-stars button:nth-child(1)");
+    await until(() => held.length === 1, "held first queued write response");
+    await click(".glide-rating-stars button:nth-child(5)");
+    assert.equal(await evaluate(`${snapshot}.ratingWrite.pending`), 2);
+    assert.equal(rateRequests().length, rateStart + 1);
+    await click(".glide-nav-right");
+    const other = await evaluate(
+      `({id:${snapshot}.image?.id,rating100:${snapshot}.image?.rating100})`,
+    );
+    assert.notEqual(other.id, imageId);
+    await close();
+    const queued = await releaseHeld();
+    await until(
+      () => rateRequests().length === rateStart + 2,
+      "second queued write after close",
+    );
+    await until(
+      async () =>
+        (await graphql(read, { id: imageId })).findImage.rating100 === 100,
+      "closed-session final rating",
+    );
+    await sampleCache(`serial-${serialRun + 1}-server-saved`);
+    await writeFile(
+      `${output}/held-queued-write-${serialRun + 1}.json`,
+      JSON.stringify(queued, null, 2),
+    );
+    await until(
+      () =>
+        evaluate(
+          `PluginApi.utils.StashService.getClient().cache.extract()['Image:${imageId}']?.rating100 === 100`,
+        ),
+      "closed-session accepted cache rating",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await sampleCache(`serial-${serialRun + 1}-settled`);
+    assert.equal(cacheSamples.at(-1)?.rating100, 100);
+    assert.equal(
+      await evaluate(
+        `PluginApi.utils.StashService.getClient().cache.extract()['Image:${other.id}'].rating100`,
       ),
-    "closed-session accepted cache rating",
-  );
-  await writeFile(
-    `${output}/held-queued-write.json`,
-    JSON.stringify(queued, null, 2),
-  );
-  assert.equal(
-    await evaluate(
-      `PluginApi.utils.StashService.getClient().cache.extract()['Image:${other.id}'].rating100`,
-    ),
-    other.rating100,
-  );
-  results.push({
-    name: "same-image-serial-navigation-close",
-    writes: [20, 100],
-    unrelatedImage: other,
-  });
+      other.rating100,
+    );
+    results.push({
+      name: "same-image-serial-navigation-close",
+      iteration: serialRun + 1,
+      writes: [20, 100],
+      unrelatedImage: other,
+    });
+  }
   await send("Fetch.disable");
   await graphql(update, { input: { id: imageId, rating100: 60 } });
   await openFixture();
@@ -484,7 +519,15 @@ try {
   results.push({ name: "narrow-real-rating", geometry: narrow });
   await close();
   assert.deepEqual(exceptions, []);
-  assert.deepEqual(protocolErrors, []);
+  const canceledInterceptions = protocolErrors.filter(
+    (error) =>
+      error.error.includes("Invalid InterceptionId") &&
+      canceledRequests.has(error.networkId),
+  );
+  const unexplainedProtocolErrors = protocolErrors.filter(
+    (error) => !canceledInterceptions.includes(error),
+  );
+  assert.deepEqual(unexplainedProtocolErrors, []);
   await writeFile(
     `${output}/07-smoke-report.json`,
     JSON.stringify(
@@ -492,7 +535,9 @@ try {
         browser: browser.Browser,
         results,
         exceptions,
-        protocolErrors,
+        protocolErrors: unexplainedProtocolErrors,
+        canceledInterceptions,
+        cacheSamples,
         requests,
       },
       null,
@@ -508,6 +553,9 @@ try {
     }),
   );
 } catch (error) {
+  const diagnostic = await evaluate(
+    `(() => { const cache=PluginApi.utils.StashService.getClient().cache.extract();return {image:cache['Image:'+${JSON.stringify(imageId)}],listFields:Object.keys(cache.ROOT_QUERY??{}).filter(key=>key.startsWith('findImages')),session:${snapshot},card:document.querySelector(${JSON.stringify(`.image-card:has(a[href='/images/${imageId}'])`)})?.textContent};})()`,
+  ).catch((reason) => ({ unavailable: String(reason) }));
   await writeFile(
     `${output}/07-failure.json`,
     JSON.stringify(
@@ -518,6 +566,9 @@ try {
         requests,
         exceptions,
         protocolErrors,
+        canceledRequests: [...canceledRequests],
+        cacheSamples,
+        diagnostic,
       },
       null,
       2,

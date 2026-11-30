@@ -18,7 +18,12 @@ export interface HostDataApi {
   readonly utils?: {
     readonly StashService: {
       getClient(): Pick<ApolloClient<NormalizedCacheObject>, "query"> &
-        Partial<Pick<ApolloClient<NormalizedCacheObject>, "mutate" | "cache">>;
+        Partial<
+          Pick<
+            ApolloClient<NormalizedCacheObject>,
+            "mutate" | "cache" | "refetchQueries"
+          >
+        >;
       useConfiguration?(): {
         readonly data?: {
           readonly configuration: {
