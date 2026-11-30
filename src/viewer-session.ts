@@ -295,13 +295,16 @@ export function createViewerController(
         media.start(mediaSource(next));
         publishSession();
       });
-      const unsubscribeWrites = writes.subscribe((id, fields) => {
+      const unsubscribeWrites = writes.subscribe((_id, fields) => {
         if (snapshot.status !== "open") return;
         if (fields) collection.acceptRating(fields);
-        if (id !== snapshot.image?.id) return;
         snapshot = Object.freeze({
           ...snapshot,
-          ratingWrite: writes.getSnapshot(id),
+          ratingWrite: writes.getSnapshot(snapshot.image?.id),
+          resources: Object.freeze({
+            ...snapshot.resources,
+            metadataVersions: writes.versionCount(),
+          }),
         });
         publishSession();
       });

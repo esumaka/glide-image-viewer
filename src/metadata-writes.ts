@@ -122,8 +122,8 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
         state.status = "saving";
         void run(id, state);
       } else if (state.status !== "failed") state.status = "idle";
-      publish(id);
       collect();
+      publish(id);
     }
   }
   return {

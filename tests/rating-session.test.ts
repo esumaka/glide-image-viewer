@@ -310,6 +310,7 @@ it("keeps same-image submissions in order while another image and a later sessio
     status: "saving",
     pending: 2,
   });
+  expect(first?.getSnapshot().resources.metadataVersions).toBe(1);
   expect(requests.map(({ rating100 }) => rating100)).toEqual([20]);
   first?.dispatch({ type: "next", source: "button" });
   first?.dispatch({
