@@ -127,6 +127,16 @@ export interface ViewerSession {
 
 export type ViewerCommand =
   | {
+      readonly type: "set-visible-media";
+      readonly imageIds: readonly string[];
+      readonly source: "layout";
+    }
+  | {
+      readonly type: "set-originals-paused";
+      readonly paused: boolean;
+      readonly source: "filmstrip";
+    }
+  | {
       readonly type: "measure-canvas";
       readonly source: "layout";
       readonly width: number;
@@ -209,7 +219,12 @@ export function createViewerController(
       entry: EntrySnapshot,
       imageId: string,
     ): { status: "accepted" | "ignored" | "invalid"; session?: ViewerSession } {
-      const collection = createBrowsingSet(entry, imageId, browser.data);
+      const collection = createBrowsingSet(
+        entry,
+        imageId,
+        browser.data,
+        !!browser.thumbnail,
+      );
       if (!collection) return { status: "invalid" };
       const current = active?.getSnapshot();
       if (
@@ -227,7 +242,7 @@ export function createViewerController(
         active?.close("replaced");
         return { status: "accepted" };
       }
-      let media = createMediaResources(browser.thumbnail);
+      const media = createMediaResources(browser.thumbnail);
       let snapshot: ViewerSnapshot = Object.freeze({
         status: "open",
         ...collection.getSnapshot(),
@@ -244,28 +259,12 @@ export function createViewerController(
         snapshot = Object.freeze({ ...snapshot, media: media.getSnapshot() });
         publishSession();
       };
-      let unsubscribeMedia = media.subscribe(onMedia);
-      const mediaSource = (
-        state: Pick<ViewerSnapshot, "image" | "dataStatus">,
-      ) =>
-        state.dataStatus === "empty" || state.dataStatus === "unavailable"
-          ? null
-          : state.image;
+      const unsubscribeMedia = media.subscribe(onMedia);
       const unsubscribeCollection = collection.subscribe(() => {
         if (snapshot.status !== "open") return;
         const next = collection.getSnapshot();
-        const changed =
-          next.image?.id !== snapshot.image?.id ||
-          (mediaSource(next) === null && mediaSource(snapshot) !== null);
         snapshot = Object.freeze({ ...snapshot, ...next });
-        if (changed) {
-          unsubscribeMedia();
-          media.dispose();
-          media = createMediaResources(browser.thumbnail);
-          snapshot = Object.freeze({ ...snapshot, media: media.getSnapshot() });
-          unsubscribeMedia = media.subscribe(onMedia);
-        }
-        media.start(mediaSource(next));
+        media.setDemand(collection.getMediaDemand());
         publishSession();
       });
       let release: (reason: CloseReason) => void | Promise<void> = () => {};
@@ -286,6 +285,10 @@ export function createViewerController(
         },
         dispatch(command) {
           if (snapshot.status !== "open") return "ignored";
+          if (command.type === "set-visible-media")
+            return media.setVisibleMedia(command.imageIds);
+          if (command.type === "set-originals-paused")
+            return media.setOriginalsPaused(command.paused);
           if (command.type === "retry-media")
             return media.retry(command.target);
           if (command.type === "measure-canvas") {
@@ -408,7 +411,7 @@ export function createViewerController(
         session.close("error");
         return { status: "invalid" };
       }
-      media.start(mediaSource(snapshot));
+      media.setDemand(collection.getMediaDemand());
       collection.requireMetadata(snapshot.informationOpen);
       collection.start();
       publish();

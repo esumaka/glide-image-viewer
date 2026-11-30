@@ -33,6 +33,12 @@ export interface MediaSnapshot {
   readonly imageOperationsEnabled: boolean;
   readonly thumbnail: MediaLoadSnapshot;
   readonly original: MediaLoadSnapshot;
+  readonly originalsPaused: boolean;
+  readonly thumbnails: readonly {
+    readonly imageId: string;
+    readonly url: string | null;
+    readonly status: ResourceStatus;
+  }[];
   readonly resources: {
     readonly thumbnailBytes: number;
     readonly thumbnailDecodedBytes: number;
@@ -41,10 +47,27 @@ export interface MediaSnapshot {
     readonly currentOriginalOversized: boolean;
     readonly pendingRequests: number;
     readonly pendingDecodes: number;
+    readonly pendingThumbnailRequests: number;
+    readonly queuedThumbnailRequests: number;
+    readonly pendingOriginalRequests: number;
+    readonly queuedOriginalRequests: number;
+    readonly pendingOriginalDecodes: number;
+    readonly cachedThumbnails: number;
+    readonly retainedOriginals: number;
   };
 }
 
 interface Resource {
+  readonly key: string;
+  readonly type: "thumbnail" | "original";
+  imageIds: Set<string>;
+  demanded: boolean;
+  priority: number;
+  distance: number;
+  lastUsed: number;
+  estimate: number;
+  phase: "queued" | "download" | "waiting-decode" | "decode" | null;
+  resumeDecode?: (granted: boolean) => void;
   url: string | null;
   state: MediaLoadSnapshot;
   content: DecodedThumbnail | null;
@@ -66,7 +89,16 @@ const idle = (): MediaLoadSnapshot =>
     retrying: false,
     failure: null,
   });
-const resource = (): Resource => ({
+const resource = (key: string, type: Resource["type"]): Resource => ({
+  key,
+  type,
+  imageIds: new Set(),
+  demanded: false,
+  priority: 0,
+  distance: 0,
+  lastUsed: 0,
+  estimate: 0,
+  phase: null,
   url: null,
   state: idle(),
   content: null,
@@ -90,14 +122,23 @@ function dimensions(width?: number, height?: number) {
 
 export function createMediaResources(boundary?: ThumbnailBoundary) {
   const listeners = new Set<() => void>();
-  const thumbnail = resource();
-  const original = resource();
+  const resources = new Map<string, Resource>();
+  const thumbnails = new Map<string, Resource>();
+  const originals = new Map<string, Resource>();
+  const files = new Map<string, string>();
+  let visibleIds = new Set<string>();
   let image: ViewerImage | null = null;
   let stopped = false;
   let disposed = false;
+  let originalsPaused = false;
   let snapshot = state();
+  let pumping = false;
+  let activeOriginalDecodes = 0;
+  let useOrder = 0;
 
   function state(): MediaSnapshot {
+    const thumbnail = image ? thumbnails.get(image.id) : undefined;
+    const original = image ? originals.get(image.id) : undefined;
     const main = image?.visual_files?.[0];
     const kind: MediaSnapshot["kind"] =
       image?.visual_files?.length === 0
@@ -111,20 +152,21 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
             : "unknown";
     const size =
       dimensions(main?.width, main?.height) ??
-      dimensions(original.content?.width, original.content?.height);
-    const content = original.content ?? thumbnail.content;
+      dimensions(original?.content?.width, original?.content?.height);
+    const originalContent = originalsPaused ? null : original?.content;
+    const content = originalContent ?? thumbnail?.content ?? null;
     return Object.freeze({
       status: content
         ? "ready"
-        : [thumbnail, original].some((r) => r.state.status === "loading")
+        : [thumbnail, original].some((r) => r?.state.status === "loading")
           ? "loading"
-          : [thumbnail, original].some((r) => r.state.status === "failed")
+          : [thumbnail, original].some((r) => r?.state.status === "failed")
             ? "failed"
             : "unavailable",
       url: content?.url ?? null,
-      display: original.content
+      display: originalContent
         ? "original"
-        : thumbnail.content
+        : thumbnail?.content
           ? "thumbnail"
           : "placeholder",
       kind,
@@ -133,22 +175,66 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
         content !== null &&
         size !== null &&
         (kind === "image" || kind === "gif"),
-      thumbnail: thumbnail.state,
-      original: original.state,
+      thumbnail: thumbnail?.state ?? idle(),
+      original: original?.state ?? idle(),
+      originalsPaused,
+      thumbnails: Object.freeze(
+        [...thumbnails]
+          .filter(([, r]) => r.demanded)
+          .map(([imageId, r]) =>
+            Object.freeze({
+              imageId,
+              url: r.content?.url ?? null,
+              status: r.state.status,
+            }),
+          ),
+      ),
       resources: Object.freeze({
-        thumbnailBytes: thumbnail.bytes,
-        thumbnailDecodedBytes: thumbnail.decodedBytes,
-        originalBytes: original.bytes,
-        originalDecodedBytes: original.decodedBytes,
-        currentOriginalOversized: original.decodedBytes > originalDecodedBudget,
-        pendingRequests: [thumbnail, original].filter(
-          (r) => r.state.download === "loading",
+        thumbnailBytes: total("thumbnail", "bytes"),
+        thumbnailDecodedBytes: total("thumbnail", "decodedBytes"),
+        originalBytes: total("original", "bytes"),
+        originalDecodedBytes: total("original", "decodedBytes"),
+        currentOriginalOversized:
+          (original?.decodedBytes ?? 0) > originalDecodedBudget,
+        pendingRequests: [...resources.values()].filter(
+          (r) => r.phase === "download",
         ).length,
-        pendingDecodes: [thumbnail, original].filter(
-          (r) => r.state.decode === "loading",
+        pendingDecodes: [...resources.values()].filter(
+          (r) => r.phase === "decode",
+        ).length,
+        pendingThumbnailRequests: count("thumbnail", "download"),
+        queuedThumbnailRequests: count("thumbnail", "queued"),
+        pendingOriginalRequests: count("original", "download"),
+        queuedOriginalRequests: count("original", "queued"),
+        pendingOriginalDecodes: count("original", "decode"),
+        cachedThumbnails: [...resources.values()].filter(
+          (r) => r.type === "thumbnail" && r.content,
+        ).length,
+        retainedOriginals: [...resources.values()].filter(
+          (r) => r.type === "original" && r.content,
         ).length,
       }),
     });
+  }
+  function total(type: Resource["type"], property: "bytes" | "decodedBytes") {
+    return [...resources.values()]
+      .filter((r) => r.type === type)
+      .reduce((sum, r) => sum + r[property], 0);
+  }
+  function count(type: Resource["type"], phase: Resource["phase"]) {
+    return [...resources.values()].filter(
+      (r) => r.type === type && r.phase === phase,
+    ).length;
+  }
+  function prioritize(r: Resource) {
+    const visible =
+      r.type === "thumbnail" &&
+      [...r.imageIds].some((id) => visibleIds.has(id));
+    r.priority = r.imageIds.has(image?.id ?? "")
+      ? 0
+      : visible
+        ? 1
+        : 2 + r.distance;
   }
   function publish() {
     snapshot = state();
@@ -158,16 +244,94 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
     clearTimeout(current.timer);
     current.abort?.abort();
     current.abort = null;
+    current.resumeDecode?.(false);
+    current.resumeDecode = undefined;
     current.content?.release();
     current.content = null;
     current.bytes = 0;
     current.decodedBytes = 0;
     current.blob = null;
     current.state = idle();
+    current.phase = null;
+  }
+  function makeRoom(
+    current: Resource,
+    property: "bytes" | "decodedBytes",
+    amount: number,
+  ) {
+    const budget =
+      property === "bytes"
+        ? thumbnailDownloadBudget
+        : current.type === "thumbnail"
+          ? thumbnailDecodedBudget
+          : originalDecodedBudget;
+    const isCurrent = current.imageIds.has(image?.id ?? "");
+    const limit =
+      current.type === "original" && isCurrent
+        ? Math.max(budget, amount)
+        : budget;
+    if (amount > limit) return false;
+    while (total(current.type, property) - current[property] + amount > limit) {
+      const victim = [...resources.values()]
+        .filter(
+          (r) =>
+            r !== current &&
+            r.type === current.type &&
+            r[property] > 0 &&
+            !r.imageIds.has(image?.id ?? "") &&
+            (!r.demanded || r.priority >= current.priority),
+        )
+        .sort(
+          (a, b) =>
+            Number(a.demanded) - Number(b.demanded) ||
+            b.priority - a.priority ||
+            a.lastUsed - b.lastUsed,
+        )[0];
+      if (!victim) return false;
+      release(victim);
+    }
+    return true;
+  }
+  function pump() {
+    if (pumping || disposed || stopped || !boundary) return;
+    pumping = true;
+    for (const type of ["thumbnail", "original"] as const) {
+      if (type === "original" && originalsPaused) continue;
+      const limit = type === "thumbnail" ? 4 : 2;
+      while (count(type, "download") < limit) {
+        const next = [...resources.values()]
+          .filter((r) => r.type === type && r.demanded && r.phase === "queued")
+          .sort((a, b) => a.priority - b.priority)[0];
+        if (!next || disposed || stopped) break;
+        if (type === "original" && next.estimate) {
+          if (!makeRoom(next, "decodedBytes", next.estimate)) {
+            next.phase = null;
+            continue;
+          }
+          next.decodedBytes = next.estimate;
+        }
+        next.phase = "download";
+        void load(next, next.state.retrying);
+      }
+      while (type === "thumbnail" || activeOriginalDecodes < 1) {
+        const next = [...resources.values()]
+          .filter(
+            (r) =>
+              r.type === type && r.demanded && r.phase === "waiting-decode",
+          )
+          .sort((a, b) => a.priority - b.priority)[0];
+        if (!next || disposed || stopped) break;
+        next.phase = "decode";
+        if (type === "original") activeOriginalDecodes++;
+        next.resumeDecode?.(true);
+      }
+    }
+    pumping = false;
   }
   async function load(current: Resource, retrying = false) {
     if (disposed || stopped || !boundary || !current.url) return;
     const abort = new AbortController();
+    let ownsDecodePermit = false;
     current.abort = abort;
     const valid = () =>
       !disposed && !stopped && current.abort === abort && !abort.signal.aborted;
@@ -184,6 +348,8 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
         [current.state.decode === "loading" ? "decode" : "download"]: "failed",
       });
       if (!current.blob) current.bytes = 0;
+      if (!current.content) current.decodedBytes = 0;
+      current.phase = null;
       publish();
     };
     const watch = () => {
@@ -192,6 +358,7 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
         if (!valid()) return;
         fail("timeout");
         abort.abort();
+        pump();
       }, 30_000);
     };
     current.state = Object.freeze({
@@ -227,7 +394,10 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
             if (!valid()) return;
             if (done) break;
             size += value.byteLength;
-            if (current === thumbnail && size > thumbnailDownloadBudget) {
+            if (
+              current.type === "thumbnail" &&
+              !makeRoom(current, "bytes", size)
+            ) {
               await reader.cancel();
               throw new BudgetExceeded(
                 "The thumbnail exceeds its download budget.",
@@ -246,6 +416,7 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
               header = next;
             }
             current.bytes = size;
+            publish();
             if (value.byteLength) watch();
           }
         } finally {
@@ -254,19 +425,19 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
         }
         if (!valid()) return;
         const hint = readImageDimensions(header);
-        if (
-          current === thumbnail &&
-          hint &&
-          hint.width * hint.height * 4 > thumbnailDecodedBudget
-        ) {
+        if (hint) {
           current.state = Object.freeze({
             ...current.state,
             download: "ready",
             decode: "loading",
           });
-          throw new BudgetExceeded(
-            "The thumbnail exceeds its decoded pixel budget.",
-          );
+          const estimate = hint.width * hint.height * 4;
+          if (!makeRoom(current, "decodedBytes", estimate))
+            throw new BudgetExceeded(
+              "The image exceeds its decoded pixel budget.",
+            );
+          current.decodedBytes = estimate;
+          current.estimate = estimate;
         }
         current.blob = new Blob(chunks, {
           type:
@@ -281,23 +452,48 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
         publish();
       }
       if (!valid()) return;
+      if (current.estimate) {
+        if (!makeRoom(current, "decodedBytes", current.estimate))
+          throw new BudgetExceeded(
+            "The image exceeds its decoded pixel budget.",
+          );
+        current.decodedBytes = current.estimate;
+      }
+      clearTimeout(current.timer);
+      current.phase = "waiting-decode";
+      let wake!: (granted: boolean) => void;
+      const granted = await new Promise<boolean>((resolve) => {
+        wake = resolve;
+        current.resumeDecode = resolve;
+        pump();
+        publish();
+      });
+      ownsDecodePermit = granted && current.type === "original";
+      if (current.resumeDecode === wake) current.resumeDecode = undefined;
+      if (!valid()) return;
+      watch();
+      publish();
+      if (!valid()) return;
       const content = await boundary.decode(current.blob, abort.signal);
       const estimate = content.width * content.height * 4;
-      if (
-        !valid() ||
-        !dimensions(content.width, content.height) ||
-        (current === thumbnail && estimate > thumbnailDecodedBudget)
-      ) {
+      const validDimensions = dimensions(content.width, content.height);
+      const fits =
+        valid() &&
+        validDimensions &&
+        makeRoom(current, "decodedBytes", estimate);
+      if (!fits) {
         content.release();
         if (valid()) {
           current.blob = null;
-          fail(estimate > thumbnailDecodedBudget ? "budget" : "decode");
+          fail(validDimensions ? "budget" : "decode");
         }
         return;
       }
       current.content = content;
       current.blob = null;
       current.decodedBytes = estimate;
+      current.estimate = estimate;
+      current.lastUsed = ++useOrder;
       current.state = Object.freeze({
         status: "ready",
         download: "ready",
@@ -305,84 +501,216 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
         retrying: false,
         failure: null,
       });
+      current.phase = null;
       publish();
     } catch (error) {
       if (valid()) fail(error instanceof BudgetExceeded ? "budget" : undefined);
     } finally {
+      if (ownsDecodePermit) activeOriginalDecodes--;
       if (current.abort === abort) {
         clearTimeout(current.timer);
         current.timer = undefined;
       }
+      pump();
+      if (!disposed && !stopped) publish();
     }
-  }
-  function demand(
-    current: Resource,
-    url?: string | null,
-    replacedFile = false,
-  ) {
-    if (!replacedFile && current.url === (url ?? null)) return;
-    release(current);
-    current.url = url ?? null;
-    if (url && boundary) void load(current);
   }
   return {
     getSnapshot: () => snapshot,
+    setVisibleMedia(imageIds: readonly string[]): "accepted" | "ignored" {
+      if (disposed || stopped) return "ignored";
+      const next = new Set(imageIds.filter((id) => thumbnails.has(id)));
+      if (
+        next.size === visibleIds.size &&
+        [...next].every((id) => visibleIds.has(id))
+      )
+        return "ignored";
+      visibleIds = next;
+      for (const r of resources.values()) {
+        prioritize(r);
+        if ([...r.imageIds].some((id) => visibleIds.has(id)))
+          r.lastUsed = ++useOrder;
+      }
+      pump();
+      publish();
+      return "accepted";
+    },
+    setOriginalsPaused(paused: boolean): "accepted" | "ignored" {
+      if (disposed || stopped || originalsPaused === paused) return "ignored";
+      originalsPaused = paused;
+      for (const r of resources.values()) {
+        if (r.type !== "original" || !r.demanded) continue;
+        if (paused && r.phase) release(r);
+        else if (!paused && !r.content && r.state.status === "unavailable")
+          r.phase = "queued";
+      }
+      pump();
+      publish();
+      return "accepted";
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
     },
-    start(next?: ViewerImage | null) {
+    setDemand(demand: {
+      current: ViewerImage | null;
+      thumbnails: readonly { image: ViewerImage; distance: number }[];
+      originals: readonly { image: ViewerImage; distance: number }[];
+      cachedImages: readonly ViewerImage[];
+    }) {
       if (disposed || stopped) return;
-      const previousFile = image?.visual_files?.[0]?.id;
-      const replacedFile =
-        !!previousFile && previousFile !== next?.visual_files?.[0]?.id;
-      image = next ?? null;
-      demand(
-        thumbnail,
-        image?.visual_files?.length === 0 ? null : image?.paths.thumbnail,
-        replacedFile,
+      const changed = image?.id !== demand.current?.id;
+      image = demand.current;
+      const previousDemand = new Set(
+        [...resources.values()].filter((r) => r.demanded).map((r) => r.key),
       );
-      const main = image?.visual_files?.[0];
-      const video =
-        main?.__typename === "VideoFile" && main.video_codec !== "gif";
-      demand(
-        original,
-        main && !video ? image?.paths.image : null,
-        replacedFile,
+      const cached = new Map(
+        demand.cachedImages.map((image) => [image.id, image]),
       );
+      const cachedIds = new Set(cached.keys());
+      for (const candidate of [...demand.thumbnails, ...demand.originals]) {
+        const nextFile = candidate.image.visual_files?.[0]?.id;
+        const previous = files.get(candidate.image.id);
+        if (previous && previous !== nextFile) {
+          for (const [key, r] of resources)
+            if (r.imageIds.has(candidate.image.id)) {
+              release(r);
+              resources.delete(key);
+            }
+        }
+        if (nextFile) files.set(candidate.image.id, nextFile);
+      }
+      for (const id of files.keys()) if (!cachedIds.has(id)) files.delete(id);
+      thumbnails.clear();
+      originals.clear();
+      for (const r of resources.values()) {
+        r.demanded = false;
+        for (const id of r.imageIds) {
+          const owner = cached.get(id);
+          if (
+            !owner ||
+            (r.type === "thumbnail"
+              ? owner.paths.thumbnail
+              : owner.paths.image) !== r.url
+          )
+            r.imageIds.delete(id);
+        }
+      }
+      for (const type of ["thumbnail", "original"] as const) {
+        const targets = type === "thumbnail" ? thumbnails : originals;
+        for (const { image: candidate, distance } of demand[
+          type === "thumbnail" ? "thumbnails" : "originals"
+        ]) {
+          const main = candidate.visual_files?.[0];
+          if (
+            candidate.visual_files?.length === 0 ||
+            (type === "original" &&
+              (!main ||
+                (main.__typename === "VideoFile" &&
+                  main.video_codec !== "gif")))
+          )
+            continue;
+          const url =
+            type === "thumbnail"
+              ? candidate.paths.thumbnail
+              : candidate.paths.image;
+          if (!url) continue;
+          const key = JSON.stringify([type, url]);
+          let r = resources.get(key);
+          if (!r) {
+            r = resource(key, type);
+            r.url = url;
+            r.phase = "queued";
+            resources.set(key, r);
+          } else if (
+            (changed || !previousDemand.has(key)) &&
+            !r.content &&
+            !r.phase &&
+            r.state.status === "unavailable"
+          )
+            r.phase = "queued";
+          if (!r.demanded) r.distance = distance;
+          r.demanded = true;
+          r.imageIds.add(candidate.id);
+          prioritize(r);
+          targets.set(candidate.id, r);
+          const size = dimensions(main?.width, main?.height);
+          r.estimate =
+            type === "original" && size
+              ? Math.max(r.estimate, size.width * size.height * 4)
+              : r.estimate;
+          if (candidate.id === image?.id) r.lastUsed = ++useOrder;
+        }
+      }
+      for (const [key, r] of resources) {
+        const oversizedNeighbor =
+          r.type === "original" &&
+          r.decodedBytes > originalDecodedBudget &&
+          !r.imageIds.has(image?.id ?? "");
+        if (oversizedNeighbor) release(r);
+        if (
+          (!r.demanded && (r.type === "original" || !r.content)) ||
+          r.imageIds.size === 0
+        ) {
+          release(r);
+          resources.delete(key);
+        }
+      }
+      pump();
       publish();
     },
     stop() {
       stopped = true;
-      for (const current of [thumbnail, original]) {
+      for (const current of resources.values()) {
         clearTimeout(current.timer);
         current.abort?.abort();
+        current.resumeDecode?.(false);
+        current.resumeDecode = undefined;
         if (!current.content) {
           current.state = idle();
           current.bytes = 0;
+          current.decodedBytes = 0;
           current.blob = null;
         }
+        current.phase = null;
       }
       snapshot = state();
     },
     retry(target: "thumbnail" | "original" | "failed"): "accepted" | "ignored" {
       if (disposed || stopped || !boundary) return "ignored";
+      const thumbnail = image ? thumbnails.get(image.id) : undefined;
+      const original = image ? originals.get(image.id) : undefined;
       const failed = (
         target === "failed"
           ? [thumbnail, original]
           : [target === "thumbnail" ? thumbnail : original]
-      ).filter((current) => current.state.status === "failed");
+      ).filter(
+        (current): current is Resource => current?.state.status === "failed",
+      );
       if (!failed.length) return "ignored";
-      for (const current of failed) void load(current, true);
+      for (const current of failed) {
+        current.phase = "queued";
+        current.state = Object.freeze({
+          ...current.state,
+          status: "loading",
+          retrying: true,
+          failure: null,
+        });
+      }
+      pump();
+      publish();
       return "accepted";
     },
     dispose() {
       if (disposed) return;
       disposed = true;
-      release(thumbnail);
-      release(original);
+      for (const r of resources.values()) release(r);
+      resources.clear();
+      thumbnails.clear();
+      originals.clear();
+      files.clear();
       image = null;
       snapshot = state();
       listeners.clear();

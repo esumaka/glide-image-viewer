@@ -751,7 +751,7 @@ it("counts real streamed thumbnail bytes even when Content-Length lies and appli
   session?.close("button");
 });
 
-it("discards and cancels a late original response after navigating to the next image", async () => {
+it("discards and cancels a late original response after navigating beyond the original range", async () => {
   const old = deferred<Response>();
   let oldSignal: AbortSignal | undefined;
   let oldBodyCancelled = false;
@@ -781,15 +781,21 @@ it("discards and cancels a late original response after navigating to the next i
         id: "2",
         paths: { thumbnail: "/thumb/2", image: "/original/2" },
       },
+      {
+        ...image,
+        id: "3",
+        paths: { thumbnail: "/thumb/3", image: "/original/3" },
+      },
+      { id: "4", paths: { thumbnail: null, image: null }, visual_files: [] },
     ]),
     "1",
   );
   const session = controller.getSession();
-  session?.dispatch({ type: "next", source: "button" });
+  session?.dispatch({ type: "jump", position: 3, source: "position" });
   expect(oldSignal?.aborted).toBe(true);
   await vi.waitFor(() =>
     expect(session?.getSnapshot()).toMatchObject({
-      image: { id: "2" },
+      image: { id: "3" },
       media: { display: "original" },
     }),
   );
@@ -804,7 +810,7 @@ it("discards and cancels a late original response after navigating to the next i
   );
   await vi.waitFor(() => expect(oldBodyCancelled).toBe(true));
   expect(session?.getSnapshot()).toMatchObject({
-    image: { id: "2" },
+    image: { id: "3" },
     media: { display: "original", url: "data:current" },
   });
   session?.close("button");
@@ -869,13 +875,7 @@ it("rejects the old primary file when field completion replaces it at the same o
         },
       ],
     });
-    await vi.waitFor(() =>
-      expect(session?.getSnapshot().media).toMatchObject({
-        display: "original",
-        url: "data:new",
-      }),
-    );
-    expect(originals).toBe(2);
+    await vi.waitFor(() => expect(originals).toBe(2));
     expect(oldSignal?.aborted).toBe(true);
     oldDecode.resolve({
       url: "data:old",
@@ -885,6 +885,14 @@ it("rejects the old primary file when field completion replaces it at the same o
         oldReleased = true;
       },
     });
+    await vi.waitFor(() =>
+      expect(session?.getSnapshot().media).toMatchObject({
+        display: "original",
+        url: "data:new",
+      }),
+    );
+    expect(originals).toBe(2);
+    expect(oldSignal?.aborted).toBe(true);
     await vi.waitFor(() => expect(oldReleased).toBe(true));
     expect(session?.getSnapshot().media.url).toBe("data:new");
   } finally {

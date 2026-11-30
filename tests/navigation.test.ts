@@ -443,22 +443,29 @@ it("loops a two-image browsing set, displays a temporary boundary indicator and 
   }
 });
 
-it("completes missing entry fields by ID and replaces the old main thumbnail when navigating", async () => {
+it("completes missing entry fields by ID and reuses the prefetched next thumbnail when navigating", async () => {
   const released: string[] = [];
   const requested: string[] = [];
   const controller = createViewerController({
     acquire: () => () => {},
     data: {
-      page: async () => ({ totalCount: 0, images: [] }),
+      page: async (variables) => ({
+        totalCount: entry.totalCount,
+        images: Array.from({ length: 50 }, (_, index) =>
+          image((variables.filter.page - 1) * 50 + index + 1),
+        ),
+      }),
       image: async (id) => ({ id, paths: { thumbnail: `/${id}.jpg` } }),
     },
     thumbnail: {
       request: async (url) => {
         requested.push(url);
-        return new Response(new Uint8Array([1]));
+        return new Response(new Uint8Array([1]), {
+          headers: { "content-type": `image/${encodeURIComponent(url)}` },
+        });
       },
-      decode: async () => {
-        const url = requested.at(-1) ?? "";
+      decode: async (blob) => {
+        const url = decodeURIComponent(blob.type.slice(6));
         return {
           url,
           width: 1,
@@ -488,9 +495,9 @@ it("completes missing entry fields by ID and replaces the old main thumbnail whe
   await vi.waitFor(() =>
     expect(session?.getSnapshot().media.url).toBe("/28.jpg"),
   );
-  expect(released).toEqual(["/27.jpg"]);
+  expect(released).toEqual([]);
   session?.close("button");
-  expect(released).toEqual(["/27.jpg", "/28.jpg"]);
+  expect(released.sort()).toEqual(["/27.jpg", "/28.jpg"]);
 });
 
 it("budgets failed positions together with image data and permits rereading an evicted failure", async () => {
