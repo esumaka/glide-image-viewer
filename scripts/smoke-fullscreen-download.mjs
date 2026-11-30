@@ -436,7 +436,7 @@ try {
       "ready original download",
     );
     const displayedId = await evaluate(
-      "document.querySelector('.glide-information-title')?.href?.match(/\\/images\\/([^/?#]+)/)?.[1]",
+      "new URL(document.querySelector('.glide-information-title').href).pathname.split('/').filter(Boolean).pop()",
     );
     assert.equal(displayedId, image.id);
     const prior = await state(),
