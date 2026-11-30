@@ -1,0 +1,281 @@
+import { describe, expect, it, vi } from "vitest";
+import { createBrowserThumbnailBoundary } from "../src/host/thumbnail";
+import {
+  createViewerController,
+  type EntrySnapshot,
+} from "../src/viewer-session";
+
+const entry: EntrySnapshot = {
+  listId: "images-1",
+  generation: 1,
+  kind: "images",
+  variables: {
+    filter: {
+      q: "portrait",
+      page: 2,
+      per_page: 25,
+      sort: "random_12345",
+      direction: "DESC",
+    },
+    image_filter: { organized: true },
+  },
+  totalCount: 72,
+  images: [
+    { id: "a", title: "First image", paths: { thumbnail: "/a.jpg" } },
+    { id: "b", title: "Clicked image", paths: { thumbnail: "/b.jpg" } },
+  ],
+};
+
+describe("viewer session", () => {
+  it.each([
+    "download",
+    "decoded",
+  ])("rejects a thumbnail exceeding its %s budget", async (kind) => {
+    let released = false;
+    const controller = createViewerController({
+      acquire: () => () => {},
+      thumbnail: {
+        request: async () =>
+          new Response(
+            new Uint8Array(kind === "download" ? 32 * 1024 * 1024 + 1 : 3),
+            { headers: { "content-length": "3" } },
+          ),
+        decode: async () => ({
+          url: "data:image/jpeg;base64,AQID",
+          width: 5000,
+          height: 5000,
+          release() {
+            released = true;
+          },
+        }),
+      },
+    });
+    controller.open(entry, "b");
+    await vi.waitFor(() =>
+      expect(controller.getSession()?.getSnapshot().media).toMatchObject({
+        status: "failed",
+        url: null,
+        resources: {
+          thumbnailBytes: 0,
+          thumbnailDecodedBytes: 0,
+          pendingRequests: 0,
+        },
+      }),
+    );
+    expect(released).toBe(kind === "decoded");
+    controller.getSession()?.close("button");
+  });
+
+  it("times out an external thumbnail request and cancels it on close", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    try {
+      const controller = createViewerController({
+        acquire: () => () => {},
+        thumbnail: {
+          request: (_url, currentSignal) => {
+            signal = currentSignal;
+            return new Promise((_resolve, reject) =>
+              currentSignal.addEventListener(
+                "abort",
+                () => reject(new Error("Cancelled")),
+                { once: true },
+              ),
+            );
+          },
+          decode: async () => {
+            throw new Error("No downloaded thumbnail");
+          },
+        },
+      });
+      controller.open(entry, "b");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(signal?.aborted).toBe(true);
+      expect(controller.getSession()?.getSnapshot().media.status).toBe(
+        "failed",
+      );
+      controller.getSession()?.close("button");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("presents the thumbnail with a URL permitted by Stash image CSP", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(new Uint8Array([1, 2, 3]), {
+        headers: { "content-type": "image/jpeg" },
+      }),
+    );
+    const image = document.createElement("img");
+    Object.defineProperties(image, {
+      naturalWidth: { value: 128 },
+      naturalHeight: { value: 96 },
+      src: {
+        get() {
+          return image.getAttribute("src") ?? "";
+        },
+        set(value: string) {
+          image.setAttribute("src", value);
+          queueMicrotask(() =>
+            image.dispatchEvent(
+              new Event(
+                value.startsWith("data:image/jpeg;base64,") ? "load" : "error",
+              ),
+            ),
+          );
+        },
+      },
+    });
+    const originalCreate = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((tag) =>
+      tag === "img" ? image : originalCreate(tag),
+    );
+    const controller = createViewerController({
+      acquire: () => () => {},
+      thumbnail: createBrowserThumbnailBoundary(document),
+    });
+    controller.open(entry, "b");
+    await vi.waitFor(() =>
+      expect(controller.getSession()?.getSnapshot().media).toMatchObject({
+        status: "ready",
+        url: "data:image/jpeg;base64,AQID",
+      }),
+    );
+    controller.getSession()?.close("button");
+  });
+
+  it("opens the clicked image using the committed entry and closes once", () => {
+    let released = 0;
+    const controller = createViewerController({
+      acquire: () => () => {
+        released += 1;
+      },
+    });
+    const result = controller.open(entry, "b");
+    expect(result.status).toBe("accepted");
+    const session = controller.getSession();
+    expect(session?.getSnapshot()).toMatchObject({
+      status: "open",
+      image: { id: "b", paths: { thumbnail: "/b.jpg" } },
+      position: 27,
+      totalCount: 72,
+      entry: { variables: { filter: { sort: "random_12345" } } },
+    });
+    session?.close("button");
+    session?.close("escape");
+    expect(controller.getSession()).toBeNull();
+    expect(released).toBe(1);
+  });
+
+  it("ignores the same entry and image and detaches the readonly entry from host data", () => {
+    const controller = createViewerController({ acquire: () => () => {} });
+    controller.open(entry, "b");
+    const first = controller.getSession();
+    expect(controller.open(entry, "b").status).toBe("ignored");
+    expect(controller.getSession()).toBe(first);
+    expect(Object.isFrozen(first?.getSnapshot().entry.variables.filter)).toBe(
+      true,
+    );
+    expect(first?.getSnapshot().entry).not.toBe(entry);
+  });
+
+  it("rejects unreliable positions without destroying an active session", () => {
+    const controller = createViewerController({ acquire: () => () => {} });
+    controller.open(entry, "b");
+    const first = controller.getSession();
+    expect(controller.open({ ...entry, totalCount: 26 }, "b").status).toBe(
+      "invalid",
+    );
+    expect(
+      controller.open(
+        {
+          ...entry,
+          variables: {
+            ...entry.variables,
+            filter: { ...entry.variables.filter, sort: "random" },
+          },
+        },
+        "b",
+      ).status,
+    ).toBe("invalid");
+    expect(controller.getSession()).toBe(first);
+  });
+
+  it("leaves no active session when required browser capability acquisition fails", () => {
+    const controller = createViewerController({
+      acquire: () => {
+        throw new Error("Unavailable browser capability");
+      },
+    });
+    expect(controller.open(entry, "b").status).toBe("invalid");
+    expect(controller.getSession()).toBeNull();
+  });
+
+  it("shows the bounded thumbnail and releases late media after closing", async () => {
+    let resolveDecode:
+      | ((value: {
+          url: string;
+          width: number;
+          height: number;
+          release(): void;
+        }) => void)
+      | undefined;
+    let released = false;
+    const controller = createViewerController({
+      acquire: () => () => {},
+      thumbnail: {
+        request: async () => new Response(new Uint8Array([1, 2, 3])),
+        decode: () =>
+          new Promise((resolve) => {
+            resolveDecode = resolve;
+          }),
+      },
+    });
+    controller.open(entry, "b");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const session = controller.getSession();
+    expect(session?.getSnapshot().media.status).toBe("loading");
+    session?.close("button");
+    resolveDecode?.({
+      url: "blob:late",
+      width: 128,
+      height: 96,
+      release() {
+        released = true;
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(released).toBe(true);
+    expect(session?.getSnapshot().media).toMatchObject({
+      url: null,
+      resources: {
+        thumbnailBytes: 0,
+        thumbnailDecodedBytes: 0,
+        pendingRequests: 0,
+      },
+    });
+  });
+
+  it("keeps at most 1000 initial records nearest the clicked position", () => {
+    const images = Array.from({ length: 1500 }, (_, index) => ({
+      id: String(index + 1),
+      paths: {},
+    }));
+    const controller = createViewerController({ acquire: () => () => {} });
+    controller.open(
+      {
+        ...entry,
+        variables: { ...entry.variables, filter: { page: 1, per_page: 1500 } },
+        images,
+        totalCount: 1500,
+      },
+      "1400",
+    );
+    const snapshot = controller.getSession()?.getSnapshot();
+    expect(snapshot?.position).toBe(1400);
+    expect(snapshot?.entry.images).toHaveLength(1000);
+    expect(snapshot?.entry.images[0]?.id).toBe("501");
+    expect(snapshot?.entry.images[999]?.id).toBe("1500");
+  });
+});

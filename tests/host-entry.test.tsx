@@ -1,0 +1,585 @@
+import React, { act, useMemo } from "react";
+import * as ReactDOM from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { installImageViewer } from "../src/host/install";
+import type {
+  HostFilterModel,
+  HostPatch,
+  StashPluginApi,
+} from "../src/host/types";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+let root: Root | undefined;
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+});
+
+function makeFilter(): HostFilterModel {
+  return {
+    currentPage: 2,
+    itemsPerPage: 25,
+    makeFindFilter: () => ({
+      q: "portrait",
+      page: 2,
+      per_page: 25,
+      sort: "random_12345",
+      direction: "DESC",
+    }),
+    makeFilter: () => ({ organized: true }),
+  };
+}
+
+function createHost(locale = "zh-CN") {
+  const patches = new Map<string, HostPatch[]>();
+  const notices: string[] = [];
+  const api: StashPluginApi = {
+    React,
+    ReactDOM: { createPortal: ReactDOM.createPortal },
+    libraries: { Intl: { useIntl: () => ({ locale }) } },
+    hooks: {
+      useToast: () => ({
+        toast: ({ content }) => {
+          notices.push(content);
+        },
+      }),
+    },
+    components: {},
+    Event: new EventTarget(),
+    patch: {
+      instead(name, patch) {
+        patches.set(name, [...(patches.get(name) ?? []), patch]);
+      },
+    },
+  };
+  function patched<P>(
+    name: string,
+    original: (props: P) => React.ReactNode,
+  ): React.FC<P> {
+    const component: React.FC<P> = (props) => {
+      const chain = patches.get(name) ?? [];
+      const run = (index: number, args: unknown[]): React.ReactNode => {
+        const patch = chain[index];
+        return patch
+          ? Reflect.apply(patch, undefined, [
+              ...args,
+              (...forwarded: unknown[]) => run(index + 1, forwarded),
+            ])
+          : original(args[0] as P);
+      };
+      return run(0, [props, undefined]);
+    };
+    if (api.components) api.components[name] = component;
+    return component;
+  }
+  return { api, patched, notices };
+}
+
+function hostPage(
+  host: ReturnType<typeof createHost>,
+  id = "images-1",
+  filterHook?: (filter: HostFilterModel) => HostFilterModel,
+) {
+  let previews = 0;
+  const filter = makeFilter();
+  const images = [{ id, title: id, paths: { thumbnail: `/${id}.jpg` } }];
+  const Card = host.patched<{
+    image: (typeof images)[number];
+    onPreview?: React.MouseEventHandler;
+  }>("ImageCard", (props) => (
+    <button data-image={props.image.id} type="button" onClick={props.onPreview}>
+      Preview {id}
+    </button>
+  ));
+  const List = host.patched<{
+    filter: HostFilterModel;
+    images: typeof images;
+    totalCount: number;
+  }>("ImageList", () => (
+    <Card
+      image={images[0] as (typeof images)[number]}
+      onPreview={(event) => {
+        previews += 1;
+        event.preventDefault();
+      }}
+    />
+  ));
+  const Filtered = host.patched<{
+    view: string;
+    filterHook?: typeof filterHook;
+  }>("FilteredImageList", (props) => {
+    useMemo(() => props.filterHook?.(filter), [props.filterHook]);
+    return <List filter={filter} images={images} totalCount={72} />;
+  });
+  return {
+    element: <Filtered view="images" filterHook={filterHook} />,
+    previews: () => previews,
+  };
+}
+
+describe("host entry", () => {
+  it("captures a host query made before the list becomes visible without rerunning its filter hook", async () => {
+    const host = createHost();
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+    });
+    const filter = makeFilter();
+    const images = [{ id: "a", paths: {} }];
+    let runs = 0;
+    const filterHook = (value: HostFilterModel) => {
+      runs += 1;
+      return {
+        ...value,
+        makeFilter: () => ({ galleries: { value: ["gallery-7"] } }),
+      };
+    };
+    const Card = host.patched<{
+      image: (typeof images)[number];
+      onPreview?: React.MouseEventHandler;
+    }>("ImageCard", ({ onPreview }) => (
+      <button data-image="a" type="button" onClick={onPreview}>
+        Preview
+      </button>
+    ));
+    const List = host.patched<{
+      filter: HostFilterModel;
+      images: typeof images;
+      totalCount: number;
+    }>("ImageList", () => (
+      <Card
+        image={images[0] as (typeof images)[number]}
+        onPreview={(event) => event.preventDefault()}
+      />
+    ));
+    const Filtered = host.patched<{
+      view: string;
+      sidebarLoading: boolean;
+      filterHook: typeof filterHook;
+    }>("FilteredImageList", (props) => {
+      useMemo(() => props.filterHook(filter), [props.filterHook]);
+      return props.sidebarLoading ? null : (
+        <List filter={filter} images={images} totalCount={72} />
+      );
+    });
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () =>
+      root?.render(
+        <Filtered
+          view="gallery_images"
+          sidebarLoading
+          filterHook={filterHook}
+        />,
+      ),
+    );
+    await act(async () =>
+      root?.render(
+        <Filtered
+          view="gallery_images"
+          sidebarLoading={false}
+          filterHook={filterHook}
+        />,
+      ),
+    );
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    expect(
+      controller.getSession()?.getSnapshot().entry.variables.image_filter,
+    ).toEqual({ galleries: { value: ["gallery-7"] } });
+    expect(runs).toBe(1);
+    expect(host.notices).toEqual([]);
+  });
+
+  it("replaces an entry when effective conditions change but the same image page is retained", async () => {
+    const host = createHost();
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+    });
+    const filter = makeFilter();
+    const images = [{ id: "a", paths: {} }];
+    const Card = host.patched<{
+      image: (typeof images)[number];
+      onPreview?: React.MouseEventHandler;
+    }>("ImageCard", ({ onPreview }) => (
+      <button data-image="a" type="button" onClick={onPreview}>
+        Preview
+      </button>
+    ));
+    const List = host.patched<{
+      filter: HostFilterModel;
+      images: typeof images;
+      totalCount: number;
+    }>("ImageList", () => (
+      <Card
+        image={images[0] as (typeof images)[number]}
+        onPreview={(event) => event.preventDefault()}
+      />
+    ));
+    const Filtered = host.patched<{
+      view: string;
+      filterHook: (filter: HostFilterModel) => HostFilterModel;
+    }>("FilteredImageList", (props) => {
+      useMemo(() => props.filterHook(filter), [props.filterHook]);
+      return <List filter={filter} images={images} totalCount={72} />;
+    });
+    const firstHook = (value: HostFilterModel) => ({
+      ...value,
+      makeFilter: () => ({ galleries: { value: ["one"] } }),
+    });
+    const secondHook = (value: HostFilterModel) => ({
+      ...value,
+      makeFilter: () => ({ galleries: { value: ["two"] } }),
+    });
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () =>
+      root?.render(<Filtered view="gallery_images" filterHook={firstHook} />),
+    );
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    const first = controller.getSession();
+    await act(async () =>
+      root?.render(<Filtered view="gallery_images" filterHook={secondHook} />),
+    );
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    expect(first?.getSnapshot().status).toBe("closed");
+    expect(
+      controller.getSession()?.getSnapshot().entry.variables.image_filter,
+    ).toEqual({ galleries: { value: ["two"] } });
+  });
+
+  it("keeps simultaneous list contexts separate and disposes the replaced session", async () => {
+    const host = createHost();
+    let leases = 0;
+    const controller = installImageViewer(host.api, {
+      acquire: () => {
+        leases += 1;
+        return () => {
+          leases -= 1;
+        };
+      },
+    });
+    const firstFilter = makeFilter();
+    const secondFilter = makeFilter();
+    const firstImages = [{ id: "a", title: "First list image", paths: {} }];
+    const secondImages = [{ id: "b", title: "Second list image", paths: {} }];
+    const Card = host.patched<{
+      image: (typeof firstImages)[number];
+      onPreview?: React.MouseEventHandler;
+    }>("ImageCard", ({ image, onPreview }) => (
+      <button data-image={image.id} type="button" onClick={onPreview}>
+        {image.title}
+      </button>
+    ));
+    const List = host.patched<{
+      filter: HostFilterModel;
+      images: typeof firstImages;
+      totalCount: number;
+    }>("ImageList", ({ images }) => (
+      <>
+        {images.map((image) => (
+          <Card
+            key={image.id}
+            image={image}
+            onPreview={(event) => event.preventDefault()}
+          />
+        ))}
+      </>
+    ));
+    const Filtered = host.patched<{
+      view: string;
+      filter: HostFilterModel;
+      images: typeof firstImages;
+      filterHook: (filter: HostFilterModel) => HostFilterModel;
+    }>("FilteredImageList", (props) => {
+      useMemo(
+        () => props.filterHook(props.filter),
+        [props.filterHook, props.filter],
+      );
+      return (
+        <List filter={props.filter} images={props.images} totalCount={72} />
+      );
+    });
+    const firstHook = (filter: HostFilterModel) => ({
+      ...filter,
+      makeFilter: () => ({
+        galleries: { value: ["gallery-one"], modifier: "INCLUDES_ALL" },
+      }),
+    });
+    const secondHook = (filter: HostFilterModel) => ({
+      ...filter,
+      makeFilter: () => ({
+        performers: { value: ["performer-two"], modifier: "INCLUDES_ALL" },
+      }),
+    });
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () =>
+      root?.render(
+        <>
+          <Filtered
+            view="gallery_images"
+            filter={firstFilter}
+            images={firstImages}
+            filterHook={firstHook}
+          />
+          <Filtered
+            view="performer_images"
+            filter={secondFilter}
+            images={secondImages}
+            filterHook={secondHook}
+          />
+        </>,
+      ),
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("button[data-image='a']")
+        ?.click(),
+    );
+    const first = controller.getSession();
+    expect(first?.getSnapshot().entry).toMatchObject({
+      kind: "gallery",
+      variables: { image_filter: { galleries: { value: ["gallery-one"] } } },
+    });
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("button[data-image='b']")
+        ?.click(),
+    );
+    expect(first?.getSnapshot()).toMatchObject({
+      status: "closed",
+      entry: { images: [] },
+    });
+    expect(controller.getSession()?.getSnapshot().entry).toMatchObject({
+      kind: "performer",
+      variables: { image_filter: { performers: { value: ["performer-two"] } } },
+    });
+    expect(leases).toBe(1);
+    await act(async () => root?.render(null));
+    expect(controller.getSession()).toBeNull();
+    expect(leases).toBe(0);
+  });
+
+  it("cleans a portal render failure and invokes the original preview even when the notice fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const host = createHost();
+    host.api.ReactDOM.createPortal = () => {
+      throw new Error("Portal unavailable");
+    };
+    host.api.hooks.useToast = () => ({
+      toast: () => {
+        throw new Error("Toast unavailable");
+      },
+    });
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+    });
+    const page = hostPage(host);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root?.render(page.element));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    expect(controller.getSession()).toBeNull();
+    expect(page.previews()).toBe(1);
+    expect(document.querySelector("button[data-image]")).not.toBeNull();
+  });
+
+  it("retains the patch chain, original preview eligibility, and page installation", async () => {
+    const host = createHost();
+    for (const name of ["FilteredImageList", "ImageList", "ImageCard"]) {
+      host.api.patch.instead(name, (props, second, third) => {
+        const next = (typeof second === "function" ? second : third) as (
+          props: unknown,
+        ) => React.ReactNode;
+        return next(props);
+      });
+    }
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+    });
+    expect(installImageViewer(host.api, { acquire: () => () => {} })).toBe(
+      controller,
+    );
+    host.api.patch.instead("ImageCard", (props, second, third) => (
+      <div data-other-plugin>{third?.(props, second)}</div>
+    ));
+    const page = hostPage(host);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root?.render(page.element));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    expect(controller.getSession()?.getSnapshot().image.id).toBe("images-1");
+    expect(document.querySelectorAll(".glide-image-viewer")).toHaveLength(1);
+    expect(document.querySelector("[data-other-plugin]")).not.toBeNull();
+    expect(page.previews()).toBe(0);
+    await act(async () => controller.getSession()?.close("button"));
+    const Card = host.patched<{
+      image: { id: string; paths: Record<string, never> };
+      onPreview?: React.MouseEventHandler;
+    }>("ImageCard", ({ onPreview }) => (
+      <button data-selection type="button" onClick={onPreview}>
+        Selected card
+      </button>
+    ));
+    await act(async () =>
+      root?.render(<Card image={{ id: "selected", paths: {} }} />),
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("button[data-selection]")
+        ?.click(),
+    );
+    expect(controller.getSession()).toBeNull();
+    expect(host.notices).toEqual([]);
+  });
+
+  it.each([
+    ["zh-CN", "关闭"],
+    ["zh-TW", "關閉"],
+    ["fr-FR", "Close"],
+  ])("inherits the host provider with %s and preserves focus", async (locale, closeLabel) => {
+    const context = React.createContext({ locale: "en-GB" });
+    const host = createHost();
+    host.api.libraries.Intl.useIntl = () => React.useContext(context);
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+    });
+    const page = hostPage(host);
+    const input = document.body.appendChild(document.createElement("input"));
+    input.focus();
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () =>
+      root?.render(
+        <context.Provider value={{ locale }}>{page.element}</context.Provider>,
+      ),
+    );
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    expect(document.activeElement).toBe(input);
+    expect(
+      document
+        .querySelector(".glide-image-viewer button")
+        ?.getAttribute("aria-label"),
+    ).toBe(closeLabel);
+    await act(async () => controller.getSession()?.close("button"));
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("falls back to the original preview with an explanation for an unverified entry", async () => {
+    const host = createHost("zh-TW");
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+    });
+    const page = hostPage(host);
+    if (host.api.components) delete host.api.components.ImageList;
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root?.render(page.element));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    expect(controller.getSession()).toBeNull();
+    expect(page.previews()).toBe(1);
+    expect(host.notices[0]).toContain("已改用 Stash 原預覽");
+  });
+
+  it.each([
+    ["images", undefined],
+    [
+      "gallery_images",
+      { galleries: { value: ["gallery-7"], modifier: "INCLUDES_ALL" } },
+    ],
+    [
+      "performer_images",
+      { performers: { value: ["performer-4"], modifier: "INCLUDES_ALL" } },
+    ],
+  ] as const)("opens and closes the clicked image in %s with the effective entry", async (view, implicit) => {
+    const host = createHost();
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+    });
+    const images = [
+      { id: "a", title: "First image", paths: { thumbnail: "/a.jpg" } },
+      { id: "b", title: "Clicked image", paths: { thumbnail: "/b.jpg" } },
+    ];
+    const Card = host.patched<{
+      image: (typeof images)[number];
+      onPreview?: React.MouseEventHandler;
+    }>("ImageCard", ({ image, onPreview }) => (
+      <a href={`/images/${image.id}`}>
+        {image.title}
+        <button type="button" onClick={onPreview}>
+          Preview {image.id}
+        </button>
+      </a>
+    ));
+    const List = host.patched<{
+      filter: HostFilterModel;
+      images: typeof images;
+      totalCount: number;
+    }>("ImageList", (props) => (
+      <>
+        {props.images.map((image) => (
+          <Card
+            key={image.id}
+            image={image}
+            onPreview={(event) => event.preventDefault()}
+          />
+        ))}
+      </>
+    ));
+    let hookRuns = 0;
+    const filterHook = implicit
+      ? (filter: HostFilterModel) => {
+          hookRuns += 1;
+          return {
+            ...filter,
+            makeFilter: () => ({ organized: true, ...implicit }),
+          };
+        }
+      : undefined;
+    const filter = makeFilter();
+    const Filtered = host.patched<{
+      view: string;
+      filterHook?: typeof filterHook;
+    }>("FilteredImageList", (props) => {
+      useMemo(() => props.filterHook?.(filter), [props.filterHook]);
+      return <List filter={filter} images={images} totalCount={72} />;
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(<Filtered view={view} filterHook={filterHook} />),
+    );
+    const url = location.href;
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("a[href='/images/b'] button")
+        ?.click(),
+    );
+    expect(controller.getSession()?.getSnapshot()).toMatchObject({
+      image: { id: "b" },
+      position: 27,
+      entry: { variables: { image_filter: { organized: true, ...implicit } } },
+    });
+    expect(
+      document.querySelector(".glide-image-viewer img")?.getAttribute("alt"),
+    ).toBe("Clicked image");
+    expect(location.href).toBe(url);
+    expect(hookRuns).toBe(implicit ? 1 : 0);
+    expect(document.querySelector("a[href='/images/b']")).not.toBeNull();
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("button[aria-label='关闭']")
+        ?.click(),
+    );
+    expect(controller.getSession()).toBeNull();
+    expect(document.querySelector(".glide-image-viewer")).toBeNull();
+  });
+});

@@ -1,0 +1,95 @@
+import { afterEach, expect, it } from "vitest";
+import { createBrowserLease } from "../src/host/browser";
+import {
+  createViewerController,
+  type EntrySnapshot,
+} from "../src/viewer-session";
+
+const entry: EntrySnapshot = {
+  listId: "images-1",
+  generation: 1,
+  kind: "images",
+  variables: { filter: { page: 1, per_page: 25 }, image_filter: {} },
+  totalCount: 1,
+  images: [{ id: "a", paths: {} }],
+};
+
+afterEach(() => {
+  document.body.replaceChildren();
+  document.body.style.overflow = "";
+});
+
+it("repeatedly isolates host shortcuts and restores the exact scroll value without moving focus", () => {
+  const events = new EventTarget();
+  const controller = createViewerController(
+    createBrowserLease(document, events),
+  );
+  const input = document.body.appendChild(document.createElement("input"));
+  input.focus();
+  document.body.style.setProperty("overflow", "clip", "important");
+  let hostKeys = 0;
+  const onHostKey = () => {
+    hostKeys += 1;
+  };
+  document.addEventListener("keydown", onHostKey);
+  try {
+    for (let index = 0; index < 20; index += 1) {
+      controller.open(entry, "a");
+      expect(document.activeElement).toBe(input);
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "e", bubbles: true }),
+      );
+      const session = controller.getSession();
+      session?.close("button");
+      session?.close("unmount");
+      expect(document.body.style.getPropertyValue("overflow")).toBe("clip");
+      expect(document.body.style.getPropertyPriority("overflow")).toBe(
+        "important",
+      );
+    }
+    expect(hostKeys).toBe(0);
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "e", bubbles: true }),
+    );
+    expect(hostKeys).toBe(1);
+  } finally {
+    document.removeEventListener("keydown", onHostKey);
+  }
+});
+
+it("honors editing and consumed Esc then closes and restores only its browser state", () => {
+  const events = new EventTarget();
+  const controller = createViewerController(
+    createBrowserLease(document, events),
+  );
+  document.body.style.overflow = "clip";
+  controller.open(entry, "a");
+  expect(document.body.style.overflow).toBe("hidden");
+  const input = document.body.appendChild(document.createElement("input"));
+  input.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  expect(controller.getSession()).not.toBeNull();
+  const consumed = new KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
+  consumed.preventDefault();
+  document.body.dispatchEvent(consumed);
+  expect(controller.getSession()).not.toBeNull();
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  expect(controller.getSession()).toBeNull();
+  expect(document.body.style.overflow).toBe("clip");
+  controller.open(entry, "a");
+  document.body.style.overflow = "scroll";
+  events.dispatchEvent(new Event("stash:location"));
+  expect(controller.getSession()).toBeNull();
+  expect(document.body.style.overflow).toBe("scroll");
+});

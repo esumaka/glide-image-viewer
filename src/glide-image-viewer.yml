@@ -1,0 +1,8 @@
+name: Glide Image Viewer
+description: View images directly from Stash image lists.
+version: 0.1.0
+ui:
+  javascript:
+    - main.js
+  css:
+    - style.css

@@ -6,3 +6,7 @@
 # AGENTS.md
 # GLOSSARY.md
 skills-lock.json
+node_modules/
+dist/
+.pnpm-store/
+coverage/
