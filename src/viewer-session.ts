@@ -13,10 +13,44 @@ export type JsonValue =
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
 
+export interface ViewerVisualFile {
+  readonly __typename?: "ImageFile" | "VideoFile";
+  readonly path?: string;
+  readonly basename?: string;
+  readonly width: number;
+  readonly height: number;
+  readonly size: number;
+  readonly video_codec?: string;
+}
+
+export interface ViewerEntity {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface ViewerGallery {
+  readonly id: string;
+  readonly title?: string | null;
+  readonly files?: readonly { readonly path: string }[];
+  readonly folder?: { readonly path: string } | null;
+}
+
 export interface ViewerImage {
   readonly id: string;
   readonly title?: string | null;
   readonly paths: { readonly thumbnail?: string | null };
+  readonly code?: string | null;
+  readonly date?: string | null;
+  readonly photographer?: string | null;
+  readonly details?: string | null;
+  readonly urls?: readonly string[];
+  readonly rating100?: number | null;
+  readonly o_counter?: number | null;
+  readonly visual_files?: readonly ViewerVisualFile[];
+  readonly performers?: readonly ViewerEntity[];
+  readonly galleries?: readonly ViewerGallery[];
+  readonly studio?: ViewerEntity | null;
+  readonly tags?: readonly ViewerEntity[];
 }
 
 export interface EntrySnapshot {
@@ -40,6 +74,7 @@ export interface EntrySnapshot {
 
 export type CloseReason =
   | "button"
+  | "link"
   | "escape"
   | "unmount"
   | "navigation"
@@ -63,6 +98,14 @@ export interface ViewerSnapshot {
     | "wrap-end"
     | null;
   readonly media: MediaSnapshot;
+  readonly informationOpen: boolean;
+  readonly canvas: { readonly width: number; readonly height: number } | null;
+  readonly metadataStatus:
+    | "ready"
+    | "loading"
+    | "failed"
+    | "unavailable"
+    | "empty";
   readonly resources: {
     readonly cachedRecords: number;
     readonly dataRequests: number;
@@ -75,9 +118,21 @@ export interface ViewerSession {
   subscribe(listener: () => void): () => void;
   dispatch(command: ViewerCommand): "accepted" | "ignored" | "invalid";
   close(reason: CloseReason): void;
+  whenClosed(): Promise<void>;
 }
 
 export type ViewerCommand =
+  | {
+      readonly type: "measure-canvas";
+      readonly source: "layout";
+      readonly width: number;
+      readonly height: number;
+    }
+  | {
+      readonly type: "toggle-information";
+      readonly source: "button" | "keyboard";
+    }
+  | { readonly type: "retry-metadata"; readonly source: "button" }
   | { readonly type: "close"; readonly source: "button" | "keyboard" }
   | { readonly type: "retry-data"; readonly source: "button" }
   | {
@@ -107,6 +162,7 @@ export interface BrowserLease {
   ): (reason: CloseReason) => void | Promise<void>;
   readonly thumbnail?: ThumbnailBoundary;
   readonly data?: ImageDataBoundary;
+  viewport?(): { readonly width: number; readonly height: number };
 }
 
 export interface ViewerLifecycleBoundary {
@@ -166,6 +222,8 @@ export function createViewerController(
         status: "open",
         ...collection.getSnapshot(),
         media: media.getSnapshot(),
+        informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
+        canvas: null,
       });
       const listeners = new Set<() => void>();
       const publishSession = () => {
@@ -203,8 +261,13 @@ export function createViewerController(
       let release: (reason: CloseReason) => void | Promise<void> = () => {};
       const exitAbort = new AbortController();
       let finish: (() => void) | undefined;
+      let resolveClosed: () => void = () => {};
+      const closed = new Promise<void>((resolve) => {
+        resolveClosed = resolve;
+      });
       const session: ViewerSession = {
         getSnapshot: () => snapshot,
+        whenClosed: () => closed,
         subscribe(listener) {
           listeners.add(listener);
           return () => {
@@ -213,6 +276,37 @@ export function createViewerController(
         },
         dispatch(command) {
           if (snapshot.status !== "open") return "ignored";
+          if (command.type === "measure-canvas") {
+            if (
+              ![command.width, command.height].every(
+                (value) => Number.isFinite(value) && value >= 0,
+              )
+            )
+              return "invalid";
+            if (
+              snapshot.canvas?.width === command.width &&
+              snapshot.canvas.height === command.height
+            )
+              return "ignored";
+            snapshot = Object.freeze({
+              ...snapshot,
+              canvas: Object.freeze({
+                width: command.width,
+                height: command.height,
+              }),
+            });
+            publishSession();
+            return "accepted";
+          }
+          if (command.type === "toggle-information") {
+            snapshot = Object.freeze({
+              ...snapshot,
+              informationOpen: !snapshot.informationOpen,
+            });
+            collection.requireMetadata(snapshot.informationOpen);
+            publishSession();
+            return "accepted";
+          }
           if (command.type !== "close") return collection.select(command);
           session.close(command.source === "button" ? "button" : "escape");
           return "accepted";
@@ -255,6 +349,7 @@ export function createViewerController(
             const next = pending;
             pending = null;
             if (next) controller.open(next.entry, next.imageId);
+            resolveClosed();
           };
           finish = () => {
             if (snapshot.status === "closed") return;
@@ -302,6 +397,7 @@ export function createViewerController(
         return { status: "invalid" };
       }
       media.start(mediaSource(snapshot));
+      collection.requireMetadata(snapshot.informationOpen);
       collection.start();
       publish();
       return { status: "accepted", session };

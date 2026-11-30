@@ -6,11 +6,16 @@ import type {
   ViewerSnapshot,
 } from "./viewer-session";
 
-type CollectionSnapshot = Omit<ViewerSnapshot, "status" | "media">;
+type CollectionSnapshot = Omit<
+  ViewerSnapshot,
+  "status" | "media" | "informationOpen" | "canvas"
+>;
 interface CachedImage {
   readonly image: ViewerImage | null;
   readonly status: "ready" | "failed" | "unavailable" | "retrying";
   readonly version: number;
+  readonly metadataFailed?: boolean;
+  readonly fieldVersions?: Readonly<Record<string, number>>;
 }
 interface DataRequest {
   readonly abort: AbortController;
@@ -84,6 +89,7 @@ export function createBrowsingSet(
   }
   const listeners = new Set<() => void>();
   const requests = new Map<string, DataRequest>();
+  let metadataRequired = false;
   let disposed = false;
   let stopped = false;
   let sequence = 0;
@@ -95,6 +101,7 @@ export function createBrowsingSet(
     entry: context,
     image: records.get(position)?.image ?? null,
     dataStatus: "ready",
+    metadataStatus: "ready",
     dataRetrying: false,
     positionValid: true,
     notice: null,
@@ -131,6 +138,34 @@ export function createBrowsingSet(
       ? "loading"
       : "ready";
   }
+  function hasMetadata(image: ViewerImage) {
+    return [
+      "title",
+      "code",
+      "date",
+      "photographer",
+      "details",
+      "urls",
+      "rating100",
+      "o_counter",
+      "visual_files",
+      "performers",
+      "galleries",
+      "studio",
+      "tags",
+    ].every((key) => key in image);
+  }
+  function metadataStatus(): CollectionSnapshot["metadataStatus"] {
+    if (snapshot.totalCount === 0) return "empty";
+    const record = records.get(position);
+    if (record?.status === "unavailable") return "unavailable";
+    if (record?.metadataFailed) return "failed";
+    return !metadataRequired ||
+      !boundary ||
+      (record?.image && hasMetadata(record.image))
+      ? "ready"
+      : "loading";
+  }
   function publish() {
     trim();
     snapshot = Object.freeze({
@@ -138,6 +173,7 @@ export function createBrowsingSet(
       position,
       positionValid: snapshot.totalCount > 0 && position <= snapshot.totalCount,
       dataStatus: dataStatus(),
+      metadataStatus: metadataStatus(),
       dataRetrying: !stopped && records.get(position)?.status === "retrying",
       entry: Object.freeze({
         ...context,
@@ -182,6 +218,8 @@ export function createBrowsingSet(
         ? position
         : request.requestedAt;
     const record = records.get(at);
+    if (record?.image && "thumbnail" in record.image.paths)
+      records.set(at, { ...record, metadataFailed: true });
     if (!record?.image || !("thumbnail" in record.image.paths))
       records.set(at, {
         image: record?.image ?? null,
@@ -192,16 +230,30 @@ export function createBrowsingSet(
   function merge(at: number, value: ViewerImage, order: number) {
     const previous = records.get(at);
     if (previous?.image && previous.image.id !== value.id) return;
-    if (previous && previous.version > order) return;
     const update = readonlyCopy(value);
+    const merged: Record<string, unknown> = { ...previous?.image };
+    const versions: Record<string, number> = { ...previous?.fieldVersions };
+    for (const [field, incoming] of Object.entries(update)) {
+      if (field === "paths") {
+        const paths = { ...previous?.image?.paths };
+        for (const [name, path] of Object.entries(update.paths)) {
+          const key = `paths.${name}`;
+          if ((versions[key] ?? 0) <= order) {
+            Object.assign(paths, { [name]: path });
+            versions[key] = order;
+          }
+        }
+        merged.paths = paths;
+      } else if ((versions[field] ?? 0) <= order) {
+        merged[field] = incoming;
+        versions[field] = order;
+      }
+    }
     records.set(at, {
-      image: readonlyCopy({
-        ...previous?.image,
-        ...update,
-        paths: { ...previous?.image?.paths, ...update.paths },
-      }),
+      image: readonlyCopy(merged as unknown as ViewerImage),
       status: previous?.status === "unavailable" ? "unavailable" : "ready",
-      version: order,
+      version: Math.max(previous?.version ?? 0, order),
+      fieldVersions: versions,
     });
   }
   function ensure() {
@@ -215,7 +267,15 @@ export function createBrowsingSet(
     const record = records.get(position);
     if (record?.status === "failed" || record?.status === "unavailable") return;
     const existing = record?.image;
-    if (existing && ("thumbnail" in existing.paths || !boundary)) return;
+    if (
+      existing &&
+      ("thumbnail" in existing.paths || !boundary) &&
+      (!metadataRequired ||
+        !boundary ||
+        hasMetadata(existing) ||
+        record?.metadataFailed)
+    )
+      return;
     if (!boundary) {
       records.set(position, { image: null, status: "failed", version: 0 });
       publish();
@@ -309,10 +369,15 @@ export function createBrowsingSet(
             "The image response is incomplete or has an unexpected ID.",
           );
         for (const [at, record] of records) {
-          if (record.image?.id !== request.imageId || record.version > order)
-            continue;
-          if (response) merge(at, response, order);
-          else
+          if (record.image?.id !== request.imageId) continue;
+          if (response) {
+            merge(at, response, order);
+            if (metadataRequired && !hasMetadata(response)) {
+              const accepted = records.get(at);
+              if (accepted)
+                records.set(at, { ...accepted, metadataFailed: true });
+            }
+          } else
             records.set(at, {
               ...record,
               status: "unavailable",
@@ -353,7 +418,9 @@ export function createBrowsingSet(
         ) {
           if (!records.get(position)?.image) markFailed(request);
           else if (
-            !("thumbnail" in (records.get(position)?.image?.paths ?? {}))
+            !("thumbnail" in (records.get(position)?.image?.paths ?? {})) ||
+            (metadataRequired &&
+              !hasMetadata(records.get(position)?.image as ViewerImage))
           )
             followup = true;
         }
@@ -390,6 +457,11 @@ export function createBrowsingSet(
   return {
     getSnapshot: () => snapshot,
     start: ensure,
+    requireMetadata(required: boolean) {
+      metadataRequired = required;
+      ensure();
+      publish();
+    },
     stop,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -398,9 +470,20 @@ export function createBrowsingSet(
       };
     },
     select(
-      command: Exclude<ViewerCommand, { type: "close" }>,
+      command: Exclude<
+        ViewerCommand,
+        { type: "close" | "toggle-information" | "measure-canvas" }
+      >,
     ): "accepted" | "ignored" | "invalid" {
       if (stopped || disposed) return "ignored";
+      if (command.type === "retry-metadata") {
+        const failed = records.get(position);
+        if (!failed?.metadataFailed) return "ignored";
+        records.set(position, { ...failed, metadataFailed: false });
+        ensure();
+        publish();
+        return "accepted";
+      }
       if (command.type === "retry-data") {
         const failed = records.get(position);
         if (failed?.status !== "failed") return "ignored";

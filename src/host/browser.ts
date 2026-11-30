@@ -7,6 +7,10 @@ export function createBrowserLease(
   events: EventTarget,
 ): BrowserLease {
   return {
+    viewport: () => ({
+      width: document.defaultView?.innerWidth ?? 0,
+      height: document.defaultView?.innerHeight ?? 0,
+    }),
     acquire(session) {
       const body = document.body;
       if (
@@ -91,6 +95,10 @@ export function createBrowserLease(
           event.preventDefault();
           session.close("escape");
         }
+        if (event.type === "keydown" && event.key.toLowerCase() === "i") {
+          event.preventDefault();
+          session.dispatch({ type: "toggle-information", source: "keyboard" });
+        }
         if (
           event.type === "keydown" &&
           (event.key === "ArrowLeft" || event.key === "ArrowRight")
@@ -134,7 +142,7 @@ export function createBrowserLease(
           detachNavigation();
           return;
         }
-        if (["button", "escape", "replaced"].includes(reason)) {
+        if (["button", "escape", "replaced", "link"].includes(reason)) {
           return new Promise<void>((resolve) => {
             finishReclaim = () => {
               window.removeEventListener("popstate", completed, true);

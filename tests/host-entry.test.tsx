@@ -680,3 +680,155 @@ describe("host entry", () => {
     expect(document.querySelector(".glide-image-viewer")).toBeNull();
   });
 });
+
+it("shows real metadata, preserves original text and native modified links, and navigates after cleanup", async () => {
+  const host = createHost("zh-TW");
+  const destinations: string[] = [];
+  Object.assign(host.api.libraries, {
+    ReactRouterDOM: {
+      useHistory: () => ({
+        push: (path: string) => destinations.push(path),
+        createHref: ({ pathname }: { pathname: string }) => `/stash${pathname}`,
+      }),
+    },
+  });
+  let finishHistory: (() => void) | undefined;
+  const controller = installImageViewer(host.api, {
+    viewport: () => ({ width: 1440, height: 900 }),
+    acquire: () => () =>
+      new Promise<void>((resolve) => {
+        finishHistory = resolve;
+      }),
+    data: {
+      page: async () => ({ totalCount: 72, images: [] }),
+      image: async (id) => ({
+        id,
+        title: "",
+        paths: { thumbnail: null },
+        code: "CODE-001",
+        date: "2026-11-01",
+        photographer: "Original Photographer",
+        details: "Untranslated description",
+        urls: ["https://example.org/one", "https://example.org/two"],
+        rating100: null,
+        o_counter: 0,
+        visual_files: [
+          {
+            basename: "primary-file.jpg",
+            width: 2400,
+            height: 1600,
+            size: 2097152,
+          },
+          { basename: "secondary.jpg", width: 1, height: 1, size: 1 },
+        ],
+        performers: [
+          { id: "p1", name: "First Performer" },
+          { id: "p2", name: "Second Performer" },
+        ],
+        galleries: [
+          { id: "g1", title: null, files: [{ path: "C:/media/gallery.zip" }] },
+        ],
+        studio: { id: "s1", name: "Original Studio" },
+        tags: [{ id: "t1", name: "Original Tag" }],
+      }),
+    },
+  });
+  const page = hostPage(host);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  const panel = document.querySelector(".glide-information-panel");
+  expect(panel?.textContent).toContain("primary-file.jpg");
+  expect(panel?.textContent).toContain("2400 × 1600");
+  expect(panel?.textContent).toContain("2 MiB");
+  expect(panel?.textContent).toContain("未評分");
+  expect(panel?.textContent).toContain("Untranslated description");
+  expect(panel?.textContent).toContain("gallery.zip");
+  expect(panel?.querySelectorAll("a[target='_blank']")).toHaveLength(2);
+  const performer = panel?.querySelector<HTMLAnchorElement>(
+    "a[href='/stash/performers/p1']",
+  );
+  const modified = new MouseEvent("click", {
+    bubbles: true,
+    cancelable: true,
+    ctrlKey: true,
+  });
+  const nativeDefaults: boolean[] = [];
+  document.addEventListener(
+    "click",
+    (event) => {
+      nativeDefaults.push(event.defaultPrevented);
+      event.preventDefault();
+    },
+    { once: true },
+  );
+  await act(async () => performer?.dispatchEvent(modified));
+  expect(nativeDefaults).toEqual([false]);
+  expect(controller.getSession()?.getSnapshot().status).toBe("open");
+  await act(async () => performer?.click());
+  expect(destinations).toEqual([]);
+  await act(async () => finishHistory?.());
+  expect(destinations).toEqual(["/performers/p1"]);
+});
+
+it.each([
+  ["zh-CN", "信息", "未评分", "关闭面板"],
+  ["zh-TW", "資訊", "未評分", "關閉面板"],
+  ["fr-FR", "Information", "Unrated", "Close panel"],
+])("hides absent metadata and exposes read-only zero semantics with working information controls for %s", async (locale, information, unrated, closePanel) => {
+  const host = createHost(locale);
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: {
+      page: async () => ({ totalCount: 72, images: [] }),
+      image: async (id) => ({
+        id,
+        title: null,
+        paths: { thumbnail: null },
+        code: null,
+        date: null,
+        photographer: null,
+        details: null,
+        urls: [],
+        rating100: 0,
+        o_counter: 0,
+        visual_files: [],
+        performers: [],
+        galleries: [],
+        studio: null,
+        tags: [],
+      }),
+    },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(hostPage(host).element));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  const toggle = document.querySelector<HTMLButtonElement>(
+    `button[aria-label='${information}']`,
+  );
+  expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => toggle?.click());
+  const panel = document.querySelector<HTMLElement>(".glide-information-panel");
+  expect(panel?.hidden).toBe(false);
+  expect(panel?.querySelector(".glide-rating")?.textContent).toContain(unrated);
+  expect(
+    panel?.querySelector(".glide-o-count")?.getAttribute("aria-label"),
+  ).toBe("O Count: 0");
+  expect(panel?.querySelectorAll(".glide-meta-row")).toHaveLength(0);
+  expect(
+    panel?.querySelectorAll(
+      "a, input, .glide-rating button, .glide-o-count button",
+    ),
+  ).toHaveLength(0);
+  await act(async () =>
+    panel
+      ?.querySelector<HTMLButtonElement>(`button[aria-label='${closePanel}']`)
+      ?.click(),
+  );
+  expect(panel?.hidden).toBe(true);
+  await act(async () => controller.getSession()?.close("unmount"));
+});

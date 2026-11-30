@@ -44,6 +44,12 @@ export interface StashPluginApi extends HostDataApi {
   readonly ReactDOM: Pick<typeof import("react-dom"), "createPortal">;
   readonly libraries: {
     readonly Intl: { useIntl(): { readonly locale: string } };
+    readonly ReactRouterDOM?: {
+      useHistory(): {
+        push(path: string): void;
+        createHref(location: { pathname: string }): string;
+      };
+    };
   };
   readonly hooks: {
     useToast(): {
