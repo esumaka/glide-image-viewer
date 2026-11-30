@@ -312,7 +312,10 @@ export function createImageView() {
                 : bounds.base;
       const zoom = clamp(requested, bounds.lower, bounds.upper);
       if (
-        (command.type === "zoom-in" || command.type === "zoom-out") &&
+        (command.type === "zoom-in" ||
+          command.type === "zoom-out" ||
+          (command.type === "double-zoom" &&
+            Math.abs(current / bounds.base - 1) <= 0.001)) &&
         zoom === current
       )
         return "ignored";
