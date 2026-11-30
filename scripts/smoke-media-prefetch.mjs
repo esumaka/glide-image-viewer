@@ -171,6 +171,11 @@ try {
     `${state}.position === 2 && ${state}.media.display === 'original'`,
   );
   const next = await sample();
+  await evaluate(`(() => {
+    const session=${session};
+    for(let index=0;index<8;index++) session.dispatch({type:'next',source:'keyboard'});
+    for(let index=0;index<8;index++) session.dispatch({type:'previous',source:'keyboard'});
+  })()`);
   await evaluate(`${session}.dispatch({type:'previous',source:'keyboard'})`);
   await waitFor(
     `${state}.position === 1 && ${state}.media.display === 'original'`,

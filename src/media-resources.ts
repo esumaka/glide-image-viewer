@@ -266,6 +266,10 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
           ? thumbnailDecodedBudget
           : originalDecodedBudget;
     const isCurrent = current.imageIds.has(image?.id ?? "");
+    if (current.type === "original" && isCurrent && amount > budget) {
+      for (const other of resources.values())
+        if (other !== current && other.type === "original") release(other);
+    }
     const limit =
       current.type === "original" && isCurrent
         ? Math.max(budget, amount)
@@ -303,6 +307,15 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
           .filter((r) => r.type === type && r.demanded && r.phase === "queued")
           .sort((a, b) => a.priority - b.priority)[0];
         if (!next || disposed || stopped) break;
+        const currentOriginal = image ? originals.get(image.id) : undefined;
+        if (
+          type === "original" &&
+          next !== currentOriginal &&
+          (currentOriginal?.estimate ?? 0) > originalDecodedBudget
+        ) {
+          next.phase = null;
+          continue;
+        }
         if (type === "original" && next.estimate) {
           if (!makeRoom(next, "decodedBytes", next.estimate)) {
             next.phase = null;

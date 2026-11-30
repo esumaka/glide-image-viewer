@@ -841,3 +841,54 @@ it("releases the previous resource when field completion changes a thumbnail URL
     session?.close("unmount");
   }
 });
+
+it("cancels neighbors with unknown dimensions when the current header reveals an oversized original", async () => {
+  const png = new Uint8Array(24);
+  png.set([137, 80, 78, 71, 13, 10, 26, 10]);
+  png.set([73, 72, 68, 82], 12);
+  new DataView(png.buffer).setUint32(16, 16384);
+  new DataView(png.buffer).setUint32(20, 16384);
+  let neighbor: AbortSignal | undefined;
+  const controller = createViewerController({
+    acquire: () => () => {},
+    thumbnail: {
+      request: async (url, signal) => {
+        if (url === "/original/1") return new Response(png);
+        neighbor = signal;
+        return new Promise<Response>(() => {});
+      },
+      decode: async () => ({
+        url: "data:oversized",
+        width: 16384,
+        height: 16384,
+        release() {},
+      }),
+    },
+  });
+  controller.open(
+    entry(
+      images(2).map((image) => ({
+        ...image,
+        paths: { ...image.paths, thumbnail: null },
+        visual_files: [
+          { __typename: "ImageFile", id: image.id, width: 0, height: 0 },
+        ],
+      })),
+    ),
+    "1",
+  );
+  const session = controller.getSession();
+  try {
+    await vi.waitFor(() =>
+      expect(session?.getSnapshot().media.display).toBe("original"),
+    );
+    expect(neighbor?.aborted).toBe(true);
+    expect(session?.getSnapshot().media.resources).toMatchObject({
+      originalDecodedBytes: 1073741824,
+      currentOriginalOversized: true,
+      pendingOriginalRequests: 0,
+    });
+  } finally {
+    session?.close("unmount");
+  }
+});
