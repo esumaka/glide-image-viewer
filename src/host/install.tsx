@@ -265,6 +265,17 @@ export function installImageViewer(
               : null;
     const indicatorText = React.useRef("");
     if (indicator) indicatorText.current = indicator;
+    const mediaIssues = (["thumbnail", "original"] as const).filter(
+      (target) =>
+        snapshot.media[target].status === "failed" ||
+        snapshot.media[target].retrying,
+    );
+    const retries =
+      mediaIssues.length === 2 ? ["failed" as const] : mediaIssues;
+    const showMedia =
+      snapshot.dataStatus !== "empty" &&
+      snapshot.dataStatus !== "unavailable" &&
+      snapshot.media.kind !== "no-file";
     if (snapshot.status === "closed") return null;
     return api.ReactDOM.createPortal(
       <div
@@ -281,7 +292,7 @@ export function installImageViewer(
             <p className="glide-empty-message">{messages.empty}</p>
           ) : (
             <img
-              className={snapshot.media.url ? undefined : "glide-placeholder"}
+              className={`glide-main-media${snapshot.media.url ? "" : " glide-placeholder"}`}
               src={
                 snapshot.media.url ??
                 `data:image/svg+xml,${encodeURIComponent(placeholderSvg)}`
@@ -290,6 +301,88 @@ export function installImageViewer(
               draggable={false}
             />
           )}
+          <div
+            className="glide-media-feedback"
+            data-image-id={snapshot.image?.id}
+            aria-live="polite"
+          >
+            {snapshot.dataStatus === "failed" || snapshot.dataRetrying ? (
+              <button
+                className="glide-media-message glide-retry-message"
+                type="button"
+                disabled={snapshot.dataRetrying || snapshot.status !== "open"}
+                onClick={() =>
+                  session.dispatch({ type: "retry-data", source: "button" })
+                }
+              >
+                {snapshot.dataRetrying
+                  ? messages.retrying
+                  : messages.dataFailed}
+              </button>
+            ) : null}
+            {snapshot.dataStatus === "empty" ? null : snapshot.dataStatus ===
+              "unavailable" ? (
+              <output className="glide-media-message">
+                {messages.unavailable}
+              </output>
+            ) : snapshot.media.kind === "no-file" ? (
+              <output className="glide-media-message">{messages.noFile}</output>
+            ) : null}
+            {showMedia
+              ? retries.map((target) => {
+                  const retrying =
+                    target === "failed"
+                      ? mediaIssues.some(
+                          (part) => snapshot.media[part].retrying,
+                        )
+                      : snapshot.media[target].retrying;
+                  return (
+                    <button
+                      key={target}
+                      className="glide-media-message glide-retry-message"
+                      type="button"
+                      disabled={retrying || snapshot.status !== "open"}
+                      onClick={() =>
+                        session.dispatch({
+                          type: "retry-media",
+                          target,
+                          source: "button",
+                        })
+                      }
+                    >
+                      {retrying
+                        ? messages.retrying
+                        : target === "failed"
+                          ? messages.mediaFailed
+                          : target === "thumbnail"
+                            ? messages.thumbnailFailed
+                            : messages.originalFailed}
+                    </button>
+                  );
+                })
+              : null}
+            {showMedia &&
+            !retries.length &&
+            snapshot.dataStatus !== "failed" &&
+            !snapshot.dataRetrying &&
+            snapshot.media.status !== "ready" ? (
+              <output className="glide-media-message">
+                {snapshot.dataStatus === "loading"
+                  ? messages.loadingData
+                  : snapshot.media.status === "loading"
+                    ? messages.loading
+                    : snapshot.media.kind === "video"
+                      ? messages.video
+                      : messages.unavailable}
+              </output>
+            ) : null}
+            {showMedia &&
+            !retries.length &&
+            snapshot.media.kind === "video" &&
+            snapshot.media.status === "ready" ? (
+              <output className="glide-media-message">{messages.video}</output>
+            ) : null}
+          </div>
         </div>
         {snapshot.totalCount > 1 ? (
           <>
@@ -419,33 +512,6 @@ export function installImageViewer(
         >
           <span>{indicatorText.current}</span>
         </output>
-        {snapshot.dataStatus === "failed" || snapshot.dataRetrying ? (
-          <button
-            className="glide-media-message glide-retry-message"
-            type="button"
-            disabled={snapshot.dataRetrying || snapshot.status !== "open"}
-            onClick={() =>
-              session.dispatch({ type: "retry-data", source: "button" })
-            }
-          >
-            {snapshot.dataRetrying ? messages.retrying : messages.dataFailed}
-          </button>
-        ) : snapshot.dataStatus === "empty" ? null : snapshot.dataStatus ===
-          "unavailable" ? (
-          <output className="glide-media-message">
-            {messages.unavailable}
-          </output>
-        ) : snapshot.media.status !== "ready" ? (
-          <output className="glide-media-message">
-            {snapshot.dataStatus === "loading"
-              ? messages.loadingData
-              : snapshot.media.status === "loading"
-                ? messages.loading
-                : snapshot.media.status === "failed"
-                  ? messages.thumbnailFailed
-                  : messages.unavailable}
-          </output>
-        ) : null}
       </div>,
       document.body,
     );

@@ -8,6 +8,7 @@ import type {
   HostPatch,
   StashPluginApi,
 } from "../src/host/types";
+import type { ViewerImage } from "../src/viewer-session";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: Root | undefined;
@@ -80,10 +81,13 @@ function hostPage(
   host: ReturnType<typeof createHost>,
   id = "images-1",
   filterHook?: (filter: HostFilterModel) => HostFilterModel,
+  media?: Partial<ViewerImage>,
 ) {
   let previews = 0;
   const filter = makeFilter();
-  const images = [{ id, title: id, paths: { thumbnail: `/${id}.jpg` } }];
+  const images = [
+    { id, title: id, paths: { thumbnail: `/${id}.jpg` }, ...media },
+  ];
   const Card = host.patched<{
     image: (typeof images)[number];
     onPreview?: React.MouseEventHandler;
@@ -119,6 +123,97 @@ function hostPage(
 }
 
 describe("host entry", () => {
+  it.each([
+    ["zh-CN", "图片加载失败，点击重试", "正在重试…"],
+    ["zh-TW", "圖片載入失敗，點擊重試", "正在重試…"],
+    ["fr-FR", "Image loading failed. Click to retry.", "Retrying…"],
+  ])("offers one working combined media retry for %s outside the image transform", async (locale, failedLabel, retryingLabel) => {
+    const host = createHost(locale);
+    let failing = true;
+    const finishes: Array<() => void> = [];
+    const requests: string[] = [];
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+      thumbnail: {
+        request: async (url) => {
+          requests.push(url);
+          if (failing) throw new Error("Network failure");
+          await new Promise<void>((resolve) => {
+            finishes.push(resolve);
+          });
+          return new Response(new Uint8Array([1]));
+        },
+        decode: async () => ({
+          url: "data:recovered",
+          width: 120,
+          height: 80,
+          release() {},
+        }),
+      },
+    });
+    const page = hostPage(host, "images-1", undefined, {
+      paths: { thumbnail: "/thumb", image: "/original" },
+      visual_files: [
+        { __typename: "ImageFile", id: "file", width: 120, height: 80 },
+      ],
+    });
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root?.render(page.element));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    const retry = document.querySelector<HTMLButtonElement>(
+      ".glide-retry-message",
+    );
+    expect(retry?.textContent).toBe(failedLabel);
+    expect(retry?.closest(".glide-main-media")).toBeNull();
+    expect(retry?.closest(".glide-main-canvas")).not.toBeNull();
+    failing = false;
+    await act(async () => retry?.click());
+    expect(retry?.disabled).toBe(true);
+    expect(retry?.textContent).toBe(retryingLabel);
+    expect(
+      document.querySelector<HTMLButtonElement>(".glide-close-btn")?.disabled,
+    ).toBe(false);
+    expect(
+      document.querySelector<HTMLButtonElement>(".glide-nav-right")?.disabled,
+    ).toBe(false);
+    await act(async () => {
+      for (const finish of finishes) finish();
+    });
+    expect(document.querySelector(".glide-retry-message")).toBeNull();
+    expect(requests.sort()).toEqual([
+      "/original",
+      "/original",
+      "/thumb",
+      "/thumb",
+    ]);
+    await act(async () => controller.getSession()?.close("button"));
+  });
+
+  it.each([
+    ["zh-CN", "此图片没有可用文件"],
+    ["zh-TW", "此圖片沒有可用檔案"],
+    ["es-ES", "No file is available for this image"],
+  ])("shows an explanatory no-file placeholder without a retry action for %s", async (locale, label) => {
+    const host = createHost(locale);
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+    });
+    const page = hostPage(host, "images-1", undefined, { visual_files: [] });
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root?.render(page.element));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    expect(document.querySelector(".glide-media-feedback")?.textContent).toBe(
+      label,
+    );
+    expect(document.querySelector(".glide-placeholder")).not.toBeNull();
+    expect(document.querySelector(".glide-retry-message")).toBeNull();
+    expect(controller.getSession()?.getSnapshot().dataStatus).toBe("ready");
+    await act(async () => controller.getSession()?.close("button"));
+  });
   it("does not reopen a queued session after its entry unmounts during history cleanup", async () => {
     let completeHistory: (() => void) | undefined;
     const host = createHost();

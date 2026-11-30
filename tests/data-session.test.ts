@@ -58,7 +58,9 @@ it("reads through the host client without cache side effects before accepting a 
       kind: "images",
       variables: { filter: { page: 1, per_page: 1 }, image_filter: {} },
       totalCount: 100,
-      images: [{ id: "1", paths: { thumbnail: null } }],
+      images: [
+        { id: "1", paths: { thumbnail: null, image: null }, visual_files: [] },
+      ],
     },
     "1",
   );

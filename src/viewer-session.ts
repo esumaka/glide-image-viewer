@@ -16,7 +16,19 @@ export type JsonValue =
 export interface ViewerImage {
   readonly id: string;
   readonly title?: string | null;
-  readonly paths: { readonly thumbnail?: string | null };
+  readonly paths: {
+    readonly thumbnail?: string | null;
+    readonly image?: string | null;
+  };
+  readonly visual_files?: readonly {
+    readonly __typename?: "ImageFile" | "VideoFile";
+    readonly id: string;
+    readonly width: number;
+    readonly height: number;
+    readonly video_codec?: string | null;
+    readonly path?: string;
+    readonly size?: number;
+  }[];
 }
 
 export interface EntrySnapshot {
@@ -81,6 +93,11 @@ export type ViewerCommand =
   | { readonly type: "close"; readonly source: "button" | "keyboard" }
   | { readonly type: "retry-data"; readonly source: "button" }
   | {
+      readonly type: "retry-media";
+      readonly target: "thumbnail" | "original" | "failed";
+      readonly source: "button";
+    }
+  | {
       readonly type: "next" | "previous";
       readonly source: "button" | "keyboard";
     }
@@ -91,6 +108,7 @@ export type ViewerCommand =
     };
 
 export interface ImageDataBoundary {
+  readonly mediaFields?: boolean;
   page(
     variables: EntrySnapshot["variables"],
     signal: AbortSignal,
@@ -181,14 +199,14 @@ export function createViewerController(
         state: Pick<ViewerSnapshot, "image" | "dataStatus">,
       ) =>
         state.dataStatus === "empty" || state.dataStatus === "unavailable"
-          ? undefined
-          : state.image?.paths.thumbnail;
+          ? null
+          : state.image;
       const unsubscribeCollection = collection.subscribe(() => {
         if (snapshot.status !== "open") return;
         const next = collection.getSnapshot();
         const changed =
           next.image?.id !== snapshot.image?.id ||
-          mediaSource(next) !== mediaSource(snapshot);
+          (mediaSource(next) === null && mediaSource(snapshot) !== null);
         snapshot = Object.freeze({ ...snapshot, ...next });
         if (changed) {
           unsubscribeMedia();
@@ -196,8 +214,8 @@ export function createViewerController(
           media = createMediaResources(browser.thumbnail);
           snapshot = Object.freeze({ ...snapshot, media: media.getSnapshot() });
           unsubscribeMedia = media.subscribe(onMedia);
-          media.start(mediaSource(next));
         }
+        media.start(mediaSource(next));
         publishSession();
       });
       let release: (reason: CloseReason) => void | Promise<void> = () => {};
@@ -213,6 +231,8 @@ export function createViewerController(
         },
         dispatch(command) {
           if (snapshot.status !== "open") return "ignored";
+          if (command.type === "retry-media")
+            return media.retry(command.target);
           if (command.type !== "close") return collection.select(command);
           session.close(command.source === "button" ? "button" : "escape");
           return "accepted";

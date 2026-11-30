@@ -127,9 +127,17 @@ export function createBrowsingSet(
     const record = records.get(position);
     if (record?.status === "failed" || record?.status === "unavailable")
       return record.status;
-    return !record?.image || (boundary && !("thumbnail" in record.image.paths))
+    return !record?.image || (boundary && !complete(record.image))
       ? "loading"
       : "ready";
+  }
+  function complete(image?: ViewerImage | null) {
+    return (
+      !!image &&
+      "thumbnail" in image.paths &&
+      (!boundary?.mediaFields ||
+        ("image" in image.paths && Array.isArray(image.visual_files)))
+    );
   }
   function publish() {
     trim();
@@ -182,7 +190,7 @@ export function createBrowsingSet(
         ? position
         : request.requestedAt;
     const record = records.get(at);
-    if (!record?.image || !("thumbnail" in record.image.paths))
+    if (!record?.image || !complete(record.image))
       records.set(at, {
         image: record?.image ?? null,
         status: "failed",
@@ -215,7 +223,7 @@ export function createBrowsingSet(
     const record = records.get(position);
     if (record?.status === "failed" || record?.status === "unavailable") return;
     const existing = record?.image;
-    if (existing && ("thumbnail" in existing.paths || !boundary)) return;
+    if (existing && (complete(existing) || !boundary)) return;
     if (!boundary) {
       records.set(position, { image: null, status: "failed", version: 0 });
       publish();
@@ -303,7 +311,7 @@ export function createBrowsingSet(
         if (!valid()) return;
         if (
           response &&
-          (response.id !== request.imageId || !("thumbnail" in response.paths))
+          (response.id !== request.imageId || !complete(response))
         )
           throw new Error(
             "The image response is incomplete or has an unexpected ID.",
@@ -352,10 +360,7 @@ export function createBrowsingSet(
           position <= snapshot.totalCount
         ) {
           if (!records.get(position)?.image) markFailed(request);
-          else if (
-            !("thumbnail" in (records.get(position)?.image?.paths ?? {}))
-          )
-            followup = true;
+          else if (!complete(records.get(position)?.image)) followup = true;
         }
       }
       snapshot = Object.freeze({
@@ -398,7 +403,7 @@ export function createBrowsingSet(
       };
     },
     select(
-      command: Exclude<ViewerCommand, { type: "close" }>,
+      command: Exclude<ViewerCommand, { type: "close" | "retry-media" }>,
     ): "accepted" | "ignored" | "invalid" {
       if (stopped || disposed) return "ignored";
       if (command.type === "retry-data") {

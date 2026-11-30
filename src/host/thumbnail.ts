@@ -28,10 +28,11 @@ export function createBrowserThumbnailBoundary(
           if (reader.readyState === FileReader.LOADING) reader.abort();
           release();
           reject(
-            new DOMException("Thumbnail loading was cancelled.", "AbortError"),
+            new DOMException("Image loading was cancelled.", "AbortError"),
           );
         }
-        image.onload = () => {
+        function complete() {
+          if (released || signal.aborted) return;
           detach();
           resolve({
             url: image.src,
@@ -39,12 +40,24 @@ export function createBrowserThumbnailBoundary(
             height: image.naturalHeight,
             release,
           });
-        };
-        image.onerror = () => {
+        }
+        function fail() {
           detach();
           release();
-          reject(new Error("The thumbnail could not be decoded."));
+          reject(new Error("The image could not be decoded."));
+        }
+        image.onload = () => {
+          if (typeof image.decode !== "function") {
+            complete();
+            return;
+          }
+          try {
+            void image.decode().then(complete, fail);
+          } catch {
+            fail();
+          }
         };
+        image.onerror = fail;
         reader.onload = () => {
           if (typeof reader.result !== "string") {
             onAbort();
@@ -56,7 +69,7 @@ export function createBrowserThumbnailBoundary(
         reader.onerror = () => {
           detach();
           release();
-          reject(new Error("The thumbnail could not be read."));
+          reject(new Error("The image could not be read."));
         };
         signal.addEventListener("abort", onAbort, { once: true });
         if (signal.aborted) {

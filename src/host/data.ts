@@ -41,6 +41,7 @@ export function createHostDataBoundary(
   )
     return undefined;
   return {
+    mediaFields: true,
     async page(variables, signal) {
       const result = await service
         .getClient()
