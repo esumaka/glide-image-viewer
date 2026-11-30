@@ -42,6 +42,16 @@ it("keeps placeholder operations disabled even when original dimensions are alre
   const controller = createViewerController({ acquire: () => () => {} });
   controller.open(entry(), "1");
   const session = controller.getSession();
+  session?.dispatch({
+    type: "measure-canvas",
+    source: "layout",
+    width: 320,
+    height: 240,
+  });
+  expect(session?.getSnapshot().view).toMatchObject({
+    enabled: false,
+    zoom: null,
+  });
   expect(session?.getSnapshot().media).toMatchObject({
     display: "placeholder",
     dimensions: { width: 1200, height: 800 },

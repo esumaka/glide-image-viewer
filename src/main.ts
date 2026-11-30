@@ -1,5 +1,6 @@
 import { createBrowserLease } from "./host/browser";
 import { createHostDataBoundary } from "./host/data";
+import { createBrowserImageMotionBoundary } from "./host/image-motion";
 import { installImageViewer } from "./host/install";
 import { createBrowserThumbnailBoundary } from "./host/thumbnail";
 import type { StashPluginApi } from "./host/types";
@@ -15,5 +16,6 @@ if (api?.React && typeof api.patch?.instead === "function") {
     ...createBrowserLease(document, api.Event),
     thumbnail: createBrowserThumbnailBoundary(document),
     data: createHostDataBoundary(api),
+    motion: createBrowserImageMotionBoundary(document),
   });
 }

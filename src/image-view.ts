@@ -1,0 +1,284 @@
+import type { MediaSnapshot } from "./media-resources";
+
+export type ViewMode = "fit-window" | "fit-width" | "fit-height" | "original";
+export type Rotation = 0 | -90 | 90 | 180;
+export type ImageViewCommand =
+  | {
+      readonly type:
+        | "zoom-in"
+        | "zoom-out"
+        | "reset-zoom"
+        | "actual-size"
+        | "toggle-zoom-lock";
+      readonly source: "button" | "menu";
+    }
+  | {
+      readonly type: "set-view-mode";
+      readonly mode: ViewMode;
+      readonly source: "button" | "menu";
+    }
+  | {
+      readonly type: "set-rotation";
+      readonly rotation: Rotation;
+      readonly source: "button" | "menu";
+    };
+export function isImageViewCommand(command: {
+  readonly type: string;
+}): command is ImageViewCommand {
+  return [
+    "zoom-in",
+    "zoom-out",
+    "reset-zoom",
+    "actual-size",
+    "set-view-mode",
+    "set-rotation",
+    "toggle-zoom-lock",
+  ].includes(command.type);
+}
+export interface ImageViewSnapshot {
+  readonly enabled: boolean;
+  readonly mode: ViewMode;
+  readonly rotation: Rotation;
+  readonly zoom: number | null;
+  readonly defaultZoom: number | null;
+  readonly minZoom: number | null;
+  readonly maxZoom: number | null;
+  readonly relativeZoom: number;
+  readonly offset: { readonly x: number; readonly y: number };
+  readonly locked: boolean;
+  readonly lockedZoom: number | null;
+  readonly feedback:
+    | { readonly type: "zoom"; readonly zoom: number }
+    | { readonly type: "mode"; readonly mode: ViewMode }
+    | { readonly type: "rotation"; readonly rotation: Rotation }
+    | { readonly type: "lock"; readonly locked: boolean }
+    | null;
+}
+export interface ImageViewContext {
+  readonly canvas: { readonly width: number; readonly height: number } | null;
+  readonly media: MediaSnapshot;
+}
+
+export interface ImagePose {
+  readonly zoom: number;
+  readonly rotation: number;
+  readonly offset: { readonly x: number; readonly y: number };
+}
+
+export function imageOffset({
+  canvas,
+  dimensions,
+  from,
+  to,
+  anchor = { x: 0, y: 0 },
+}: {
+  readonly canvas: { readonly width: number; readonly height: number };
+  readonly dimensions: { readonly width: number; readonly height: number };
+  readonly from: ImagePose;
+  readonly to: Pick<ImagePose, "zoom" | "rotation">;
+  readonly anchor?: { readonly x: number; readonly y: number };
+}) {
+  const angle = ((to.rotation - from.rotation) * Math.PI) / 180;
+  const cosine = Math.round(Math.cos(angle));
+  const sine = Math.round(Math.sin(angle));
+  const ratio = to.zoom / from.zoom;
+  const x = anchor.x - from.offset.x;
+  const y = anchor.y - from.offset.y;
+  const sideways = Math.abs(to.rotation) % 180 === 90;
+  const limitX = Math.max(
+    0,
+    ((sideways ? dimensions.height : dimensions.width) * to.zoom -
+      canvas.width) /
+      2,
+  );
+  const limitY = Math.max(
+    0,
+    ((sideways ? dimensions.width : dimensions.height) * to.zoom -
+      canvas.height) /
+      2,
+  );
+  return Object.freeze({
+    x:
+      Math.max(
+        -limitX,
+        Math.min(limitX, anchor.x - (x * cosine - y * sine) * ratio),
+      ) || 0,
+    y:
+      Math.max(
+        -limitY,
+        Math.min(limitY, anchor.y - (x * sine + y * cosine) * ratio),
+      ) || 0,
+  });
+}
+
+export function createImageView() {
+  let snapshot: ImageViewSnapshot = Object.freeze({
+    enabled: false,
+    mode: "fit-window",
+    rotation: 0,
+    zoom: null,
+    defaultZoom: null,
+    minZoom: null,
+    maxZoom: null,
+    relativeZoom: 1,
+    offset: Object.freeze({ x: 0, y: 0 }),
+    locked: false,
+    lockedZoom: null,
+    feedback: null,
+  });
+  const clamp = (value: number, lower: number, upper: number) =>
+    Math.min(upper, Math.max(lower, value));
+  function geometry({ canvas, media }: ImageViewContext) {
+    const size = media.dimensions;
+    if (
+      !media.imageOperationsEnabled ||
+      !size ||
+      !canvas?.width ||
+      !canvas.height
+    )
+      return null;
+    const sideways = Math.abs(snapshot.rotation) === 90;
+    const width = sideways ? size.height : size.width;
+    const height = sideways ? size.width : size.height;
+    const fit = Math.min(canvas.width / width, canvas.height / height);
+    const lower = Math.min(fit, 1);
+    const upper = Math.max(fit, 4);
+    const base = {
+      "fit-window": fit,
+      "fit-width": canvas.width / width,
+      "fit-height": canvas.height / height,
+      original: 1,
+    }[snapshot.mode];
+    return { lower, upper, base: clamp(base, lower, upper) };
+  }
+  return {
+    getSnapshot: () => snapshot,
+    clearFeedback() {
+      snapshot = Object.freeze({ ...snapshot, feedback: null });
+      return snapshot;
+    },
+    update(
+      context: ImageViewContext,
+      reason: "media" | "geometry" | "selection" = "media",
+      previous = snapshot,
+    ) {
+      const bounds = geometry(context);
+      const initializing = !snapshot.enabled || reason === "selection";
+      const requested = initializing
+        ? (snapshot.lockedZoom ?? bounds?.base ?? 1)
+        : (bounds?.base ?? 1) * snapshot.relativeZoom;
+      const zoom = bounds ? clamp(requested, bounds.lower, bounds.upper) : null;
+      snapshot = Object.freeze({
+        ...snapshot,
+        enabled: bounds !== null,
+        zoom,
+        relativeZoom: bounds && zoom !== null ? zoom / bounds.base : 1,
+        defaultZoom: bounds?.base ?? null,
+        minZoom: bounds?.lower ?? null,
+        maxZoom: bounds?.upper ?? null,
+        offset:
+          initializing ||
+          zoom === null ||
+          !previous.zoom ||
+          !context.canvas ||
+          !context.media.dimensions
+            ? Object.freeze({ x: 0, y: 0 })
+            : imageOffset({
+                canvas: context.canvas,
+                dimensions: context.media.dimensions,
+                from: { ...previous, zoom: previous.zoom },
+                to: { zoom, rotation: snapshot.rotation },
+              }),
+        lockedZoom:
+          snapshot.locked && reason === "geometry" && zoom !== null
+            ? zoom
+            : snapshot.lockedZoom,
+      });
+      return snapshot;
+    },
+    dispatch(
+      command: ImageViewCommand,
+      context: ImageViewContext,
+    ): "accepted" | "ignored" | "invalid" {
+      const previous = snapshot;
+      if (command.type === "toggle-zoom-lock") {
+        if (!snapshot.enabled && !snapshot.locked) return "ignored";
+        snapshot = Object.freeze({
+          ...snapshot,
+          locked: !snapshot.locked,
+          lockedZoom: snapshot.locked ? null : snapshot.zoom,
+          feedback: Object.freeze({ type: "lock", locked: !snapshot.locked }),
+        });
+        return "accepted";
+      }
+      if (command.type === "set-rotation") {
+        if (![0, -90, 90, 180].includes(command.rotation)) return "invalid";
+        if (!snapshot.enabled) return "ignored";
+        snapshot = Object.freeze({ ...snapshot, rotation: command.rotation });
+        this.update(context, "geometry", previous);
+        snapshot = Object.freeze({
+          ...snapshot,
+          feedback: Object.freeze({
+            type: "rotation",
+            rotation: command.rotation,
+          }),
+        });
+        return "accepted";
+      }
+      if (command.type === "set-view-mode") {
+        if (
+          !["fit-window", "fit-width", "fit-height", "original"].includes(
+            command.mode,
+          )
+        )
+          return "invalid";
+        if (command.mode === "original" && !snapshot.enabled) return "ignored";
+        snapshot = Object.freeze({ ...snapshot, mode: command.mode });
+      } else if (!snapshot.enabled) return "ignored";
+      const bounds = geometry(context);
+      const current = snapshot.zoom;
+      if (!bounds || current === null) return "accepted";
+      const requested =
+        command.type === "zoom-in"
+          ? (Math.floor(current * 10 + 1e-9) + 1) / 10
+          : command.type === "zoom-out"
+            ? (Math.ceil(current * 10 - 1e-9) - 1) / 10
+            : command.type === "actual-size"
+              ? 1
+              : bounds.base;
+      const zoom = clamp(requested, bounds.lower, bounds.upper);
+      if (
+        (command.type === "zoom-in" || command.type === "zoom-out") &&
+        zoom === current
+      )
+        return "ignored";
+      snapshot = Object.freeze({
+        ...snapshot,
+        zoom,
+        defaultZoom: bounds.base,
+        minZoom: bounds.lower,
+        maxZoom: bounds.upper,
+        relativeZoom: zoom / bounds.base,
+        lockedZoom: snapshot.locked ? zoom : null,
+        feedback:
+          command.type === "set-view-mode"
+            ? Object.freeze({ type: "mode", mode: command.mode })
+            : Object.freeze({ type: "zoom", zoom }),
+        offset:
+          command.type === "reset-zoom" ||
+          command.type === "set-view-mode" ||
+          !previous.zoom ||
+          !context.canvas ||
+          !context.media.dimensions
+            ? Object.freeze({ x: 0, y: 0 })
+            : imageOffset({
+                canvas: context.canvas,
+                dimensions: context.media.dimensions,
+                from: { ...previous, zoom: previous.zoom },
+                to: { zoom, rotation: snapshot.rotation },
+              }),
+      });
+      return "accepted";
+    },
+  };
+}
