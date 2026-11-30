@@ -200,6 +200,7 @@ try {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Network.enable");
+  await send("Network.setCacheDisabled", { cacheDisabled: true });
   await viewport(1440, 900);
   await send("Page.navigate", { url: `${host}/images` });
   await waitFor(
@@ -387,20 +388,38 @@ try {
     name: "filename-fallback-and-actual-description-overflow",
     fallbackTitle,
   });
-  await send("Page.navigate", {
-    url: `${host}/images?q=GLIDE06&sortby=title&perPage=25`,
-  });
-  await waitFor(
-    "document.querySelector('.image-card .preview-button button')",
-    "offline-test list",
+  const incompleteEntry = `(() => {
+    const controller = PluginApi[Symbol.for('glide-image-viewer.installation')];
+    const state = controller.getSession().getSnapshot();
+    return controller.open({...state.entry,generation:state.entry.generation+1,images:[{id:state.image.id,paths:{thumbnail:state.image.paths.thumbnail}}]},state.image.id).status;
+  })()`;
+  const hostCacheBeforeSupplement = await evaluate(
+    `JSON.stringify(PluginApi.utils.StashService.getClient().cache.extract()['Image:${imageId}'])`,
   );
+  const metadataCount = metadataRequests.length;
+  assert.equal(await evaluate(incompleteEntry), "accepted");
+  await waitFor(
+    "document.querySelector('.glide-description')?.textContent === 'GLIDE06 Short original description' && !document.querySelector('.glide-information-status')",
+    "real metadata supplementation",
+  );
+  assert.ok(metadataRequests.length > metadataCount);
+  assert.equal(
+    await evaluate(
+      `JSON.stringify(PluginApi.utils.StashService.getClient().cache.extract()['Image:${imageId}'])`,
+    ),
+    hostCacheBeforeSupplement,
+  );
+  results.push({
+    name: "public-session-incomplete-entry-real-no-cache-query",
+    newRequests: metadataRequests.length - metadataCount,
+  });
   await send("Network.emulateNetworkConditions", {
     offline: true,
     latency: 0,
     downloadThroughput: -1,
     uploadThroughput: -1,
   });
-  await click(".image-card .preview-button button");
+  assert.equal(await evaluate(incompleteEntry), "accepted");
   await waitFor(
     "document.querySelector('.glide-information-retry')",
     "local information failure",
