@@ -1,4 +1,17 @@
 const english = {
+  fullscreen: "Fullscreen (F)",
+  exitFullscreen: "Exit fullscreen (F)",
+  fullscreenUnavailable: "Fullscreen unavailable",
+  fullscreenPermission: "The embedding page does not allow fullscreen.",
+  fullscreenUnsupported: "This browser does not support native fullscreen.",
+  fullscreenDenied:
+    "The browser denied the fullscreen request. You can try again.",
+  fullscreenUnknown: "Fullscreen is unavailable on this page.",
+  download: "Download original file",
+  downloadUnavailable: "The original file is unavailable for download.",
+  downloadFailed:
+    "The browser could not start the download. You can try again.",
+  downloadError: "Download unavailable",
   menu: "More options",
   zoom: "Zoom",
   zoomIn: "Zoom in 10%",
@@ -65,6 +78,17 @@ const english = {
 };
 
 const simplified: typeof english = {
+  fullscreen: "全屏 (F)",
+  exitFullscreen: "退出全屏 (F)",
+  fullscreenUnavailable: "全屏不可用",
+  fullscreenPermission: "嵌入页面未允许全屏",
+  fullscreenUnsupported: "此浏览器不支持原生全屏",
+  fullscreenDenied: "浏览器拒绝了全屏请求，可以重试",
+  fullscreenUnknown: "当前页面无法使用全屏",
+  download: "下载原文件",
+  downloadUnavailable: "没有可供下载的原文件",
+  downloadFailed: "浏览器无法发起下载，可以重试",
+  downloadError: "下载不可用",
   menu: "更多选项",
   zoom: "缩放",
   zoomIn: "放大 10%",
@@ -131,6 +155,17 @@ const simplified: typeof english = {
 };
 
 const traditional: typeof english = {
+  fullscreen: "全螢幕 (F)",
+  exitFullscreen: "結束全螢幕 (F)",
+  fullscreenUnavailable: "無法使用全螢幕",
+  fullscreenPermission: "嵌入頁面未允許全螢幕",
+  fullscreenUnsupported: "此瀏覽器不支援原生全螢幕",
+  fullscreenDenied: "瀏覽器拒絕了全螢幕要求，可以重試",
+  fullscreenUnknown: "目前頁面無法使用全螢幕",
+  download: "下載原始檔案",
+  downloadUnavailable: "沒有可供下載的原始檔案",
+  downloadFailed: "瀏覽器無法開始下載，可以重試",
+  downloadError: "無法下載",
   menu: "更多選項",
   zoom: "縮放",
   zoomIn: "放大 10%",

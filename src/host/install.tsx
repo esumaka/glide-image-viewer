@@ -6,6 +6,7 @@ import IconInfoCircle from "@tabler/icons-react/dist/esm/icons/IconInfoCircle.mj
 import IconX from "@tabler/icons-react/dist/esm/icons/IconX.mjs";
 import type { ReactNode } from "react";
 import placeholderSvg from "../assets/placeholder-main.svg?raw";
+import { createBrowserActionDialog } from "../ui/browser-action-dialog";
 import { createImageControls, imageViewFeedback } from "../ui/image-controls";
 import { createInformationPanel } from "../ui/information-panel";
 import { messagesFor } from "../ui/messages";
@@ -15,6 +16,7 @@ import {
   type EntrySnapshot,
   type ViewerSession,
 } from "../viewer-session";
+import { createBrowserFullscreenTarget } from "./capabilities";
 import { createBrowserImageDisplayTarget } from "./image-motion";
 import type {
   FilteredListProps,
@@ -92,6 +94,7 @@ export function installImageViewer(
   installed[installation] = controller;
   const InformationPanel = createInformationPanel(api);
   const ImageControls = createImageControls(api);
+  const BrowserActionDialog = createBrowserActionDialog(api);
   const Scope = React.createContext<ListScope | null>(null);
   const Entry = React.createContext<EntrySnapshot | null>(null);
   const recoveries = new WeakMap<ViewerSession, () => void>();
@@ -238,7 +241,14 @@ export function installImageViewer(
     );
     const { locale } = api.libraries.Intl.useIntl();
     const messages = messagesFor(locale);
+    const viewer = React.useRef<HTMLDivElement>(null);
     const canvas = React.useRef<HTMLDivElement>(null);
+    React.useLayoutEffect(() => {
+      if (viewer.current)
+        return session.attachFullscreenTarget(
+          createBrowserFullscreenTarget(viewer.current),
+        );
+    }, [session]);
     const imageDisplay = React.useRef<HTMLImageElement>(null);
     const empty = snapshot.dataStatus === "empty";
     React.useLayoutEffect(() => {
@@ -266,9 +276,11 @@ export function installImageViewer(
           : undefined;
       observer?.observe(node);
       window.addEventListener("resize", measure);
+      document.addEventListener("fullscreenchange", measure);
       return () => {
         observer?.disconnect();
         window.removeEventListener("resize", measure);
+        document.removeEventListener("fullscreenchange", measure);
       };
     }, [session, snapshot.informationOpen]);
     const [jumpOpen, setJumpOpen] = React.useState(false);
@@ -320,6 +332,7 @@ export function installImageViewer(
     return api.ReactDOM.createPortal(
       <div
         className={`glide-image-viewer${snapshot.informationOpen ? " glide-information-open" : ""}${snapshot.extensionOpen ? " glide-extension-open" : ""}`}
+        ref={viewer}
         role="dialog"
         aria-modal="true"
         aria-label={messages.viewer}
@@ -327,6 +340,13 @@ export function installImageViewer(
         onKeyUp={(event) => event.stopPropagation()}
         onKeyPress={(event) => event.stopPropagation()}
       >
+        {snapshot.browserActions.error ? (
+          <BrowserActionDialog
+            session={session}
+            error={snapshot.browserActions.error}
+            locale={locale}
+          />
+        ) : null}
         <InformationPanel
           session={session}
           snapshot={snapshot}

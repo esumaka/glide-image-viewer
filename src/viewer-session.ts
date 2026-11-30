@@ -1,3 +1,9 @@
+import {
+  type BrowserActionsSnapshot,
+  createBrowserActions,
+  type FullscreenTarget,
+  type OriginalDownloadBoundary,
+} from "./browser-actions";
 import { createBrowsingSet } from "./browsing-set";
 import {
   createImageMotion,
@@ -113,6 +119,7 @@ export interface ViewerSnapshot {
     | "wrap-end"
     | null;
   readonly media: MediaSnapshot;
+  readonly browserActions: BrowserActionsSnapshot;
   readonly informationOpen: boolean;
   readonly extensionOpen: boolean;
   readonly canvas: { readonly width: number; readonly height: number } | null;
@@ -137,10 +144,17 @@ export interface ViewerSession {
   close(reason: CloseReason): void;
   whenClosed(): Promise<void>;
   attachImageDisplay(target: ImageDisplayTarget): () => void;
+  attachFullscreenTarget(target: FullscreenTarget): () => void;
 }
 
 export type ViewerCommand =
   | ImageViewCommand
+  | { readonly type: "download-original"; readonly source: "menu" }
+  | { readonly type: "dismiss-browser-error"; readonly source: "button" }
+  | {
+      readonly type: "toggle-fullscreen";
+      readonly source: "button" | "keyboard";
+    }
   | { readonly type: "toggle-extension"; readonly source: "menu" }
   | {
       readonly type: "measure-canvas";
@@ -183,6 +197,7 @@ export interface ImageDataBoundary {
 }
 
 export interface BrowserLease {
+  readonly download?: OriginalDownloadBoundary;
   acquire(
     session: ViewerSession,
   ): (reason: CloseReason) => void | Promise<void>;
@@ -247,10 +262,19 @@ export function createViewerController(
       let media = createMediaResources(browser.thumbnail);
       const view = createImageView();
       const imageMotion = createImageMotion(browser.motion);
+      const browserActions = createBrowserActions(() => {
+        if (snapshot.status !== "open") return;
+        snapshot = Object.freeze({
+          ...snapshot,
+          browserActions: browserActions.getSnapshot(),
+        });
+        publishSession();
+      }, browser.download);
       let snapshot: ViewerSnapshot = Object.freeze({
         status: "open",
         ...collection.getSnapshot(),
         media: media.getSnapshot(),
+        browserActions: browserActions.getSnapshot(),
         informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
         extensionOpen: (browser.viewport?.().width ?? 0) >= 1024,
         canvas: null,
@@ -322,6 +346,8 @@ export function createViewerController(
       });
       const session: ViewerSession = {
         getSnapshot: () => snapshot,
+        attachFullscreenTarget: (target) =>
+          snapshot.status === "open" ? browserActions.attach(target) : () => {},
         whenClosed: () => closed,
         attachImageDisplay: (target) =>
           snapshot.status === "open" ? imageMotion.attach(target) : () => {},
@@ -333,6 +359,25 @@ export function createViewerController(
         },
         dispatch(command) {
           if (snapshot.status !== "open") return "ignored";
+          if (command.type === "download-original") {
+            const file = snapshot.image?.visual_files?.[0];
+            const url = snapshot.image?.paths.image;
+            return browserActions.download(
+              file && url
+                ? {
+                    url,
+                    filename:
+                      file.basename || file.path?.split(/[\\/]/).pop() || "",
+                  }
+                : null,
+            );
+          }
+          if (command.type === "dismiss-browser-error") {
+            browserActions.dismissError();
+            return "accepted";
+          }
+          if (command.type === "toggle-fullscreen")
+            return browserActions.toggle();
           if (isImageViewCommand(command)) {
             const result = view.dispatch(command, snapshot);
             if (result === "accepted") {
@@ -431,6 +476,7 @@ export function createViewerController(
           unsubscribeMedia();
           unsubscribeCollection();
           imageMotion.dispose();
+          const browserCompletion = browserActions.stop();
           clearTimeout(feedbackTimer);
           media.stop();
           collection.stop();
@@ -471,7 +517,10 @@ export function createViewerController(
             for (const listener of listeners) listener();
             listeners.clear();
             publish();
-            if (completion) void completion.then(drain, drain);
+            if (completion || browserCompletion)
+              void Promise.allSettled([completion, browserCompletion]).then(
+                drain,
+              );
             else drain();
           };
           for (const listener of listeners) listener();
