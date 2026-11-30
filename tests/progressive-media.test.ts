@@ -38,6 +38,18 @@ function deferred<T>() {
 
 const downloaded = () => new Response(new Uint8Array([1, 2, 3]));
 
+it("keeps placeholder operations disabled even when original dimensions are already known", () => {
+  const controller = createViewerController({ acquire: () => () => {} });
+  controller.open(entry(), "1");
+  const session = controller.getSession();
+  expect(session?.getSnapshot().media).toMatchObject({
+    display: "placeholder",
+    dimensions: { width: 1200, height: 800 },
+    imageOperationsEnabled: false,
+  });
+  session?.close("button");
+});
+
 it("keeps the thumbnail visible until the original has decoded", async () => {
   const original = deferred<{
     url: string;

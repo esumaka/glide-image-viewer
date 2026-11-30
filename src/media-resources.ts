@@ -130,7 +130,9 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
       kind,
       dimensions: size,
       imageOperationsEnabled:
-        size !== null && (kind === "image" || kind === "gif"),
+        content !== null &&
+        size !== null &&
+        (kind === "image" || kind === "gif"),
       thumbnail: thumbnail.state,
       original: original.state,
       resources: Object.freeze({
