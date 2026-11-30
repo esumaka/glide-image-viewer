@@ -4,13 +4,19 @@ export type ViewMode = "fit-window" | "fit-width" | "fit-height" | "original";
 export type Rotation = 0 | -90 | 90 | 180;
 export type ImageViewCommand =
   | {
+      readonly type: "double-zoom";
+      readonly source: "pointer";
+      readonly anchor: { readonly x: number; readonly y: number };
+    }
+  | {
       readonly type:
         | "zoom-in"
         | "zoom-out"
         | "reset-zoom"
         | "actual-size"
         | "toggle-zoom-lock";
-      readonly source: "button" | "menu";
+      readonly source: "button" | "menu" | "wheel";
+      readonly anchor?: { readonly x: number; readonly y: number };
     }
   | {
       readonly type: "set-view-mode";
@@ -26,6 +32,7 @@ export function isImageViewCommand(command: {
   readonly type: string;
 }): command is ImageViewCommand {
   return [
+    "double-zoom",
     "zoom-in",
     "zoom-out",
     "reset-zoom",
@@ -71,12 +78,14 @@ export function imageOffset({
   from,
   to,
   anchor = { x: 0, y: 0 },
+  translation = { x: 0, y: 0 },
 }: {
   readonly canvas: { readonly width: number; readonly height: number };
   readonly dimensions: { readonly width: number; readonly height: number };
   readonly from: ImagePose;
   readonly to: Pick<ImagePose, "zoom" | "rotation">;
   readonly anchor?: { readonly x: number; readonly y: number };
+  readonly translation?: { readonly x: number; readonly y: number };
 }) {
   const angle = ((to.rotation - from.rotation) * Math.PI) / 180;
   const cosine = Math.round(Math.cos(angle));
@@ -101,12 +110,18 @@ export function imageOffset({
     x:
       Math.max(
         -limitX,
-        Math.min(limitX, anchor.x - (x * cosine - y * sine) * ratio),
+        Math.min(
+          limitX,
+          anchor.x + translation.x - (x * cosine - y * sine) * ratio,
+        ),
       ) || 0,
     y:
       Math.max(
         -limitY,
-        Math.min(limitY, anchor.y - (x * sine + y * cosine) * ratio),
+        Math.min(
+          limitY,
+          anchor.y + translation.y - (x * sine + y * cosine) * ratio,
+        ),
       ) || 0,
   });
 }
@@ -196,6 +211,52 @@ export function createImageView() {
       });
       return snapshot;
     },
+    pinch(
+      context: ImageViewContext,
+      from: ImagePose,
+      requested: number,
+      anchor: { readonly x: number; readonly y: number },
+      translation: { readonly x: number; readonly y: number },
+    ) {
+      const bounds = geometry(context);
+      if (!bounds || !context.canvas || !context.media.dimensions) return;
+      const zoom = clamp(requested, bounds.lower, bounds.upper);
+      const offset = imageOffset({
+        canvas: context.canvas,
+        dimensions: context.media.dimensions,
+        from,
+        to: { zoom, rotation: snapshot.rotation },
+        anchor,
+        translation,
+      });
+      snapshot = Object.freeze({
+        ...snapshot,
+        zoom,
+        relativeZoom: zoom / bounds.base,
+        lockedZoom:
+          snapshot.locked && zoom !== snapshot.zoom
+            ? zoom
+            : snapshot.lockedZoom,
+        feedback: null,
+        offset,
+      });
+    },
+    pan(
+      context: ImageViewContext,
+      offset: { readonly x: number; readonly y: number },
+    ) {
+      if (!snapshot.zoom || !context.canvas || !context.media.dimensions)
+        return;
+      snapshot = Object.freeze({
+        ...snapshot,
+        offset: imageOffset({
+          canvas: context.canvas,
+          dimensions: context.media.dimensions,
+          from: { ...snapshot, zoom: snapshot.zoom, offset },
+          to: { zoom: snapshot.zoom, rotation: snapshot.rotation },
+        }),
+      });
+    },
     dispatch(
       command: ImageViewCommand,
       context: ImageViewContext,
@@ -245,7 +306,10 @@ export function createImageView() {
             ? (Math.ceil(current * 10 - 1e-9) - 1) / 10
             : command.type === "actual-size"
               ? 1
-              : bounds.base;
+              : command.type === "double-zoom" &&
+                  Math.abs(current / bounds.base - 1) <= 0.001
+                ? Math.max(bounds.base * 2, 1)
+                : bounds.base;
       const zoom = clamp(requested, bounds.lower, bounds.upper);
       if (
         (command.type === "zoom-in" || command.type === "zoom-out") &&
@@ -265,6 +329,8 @@ export function createImageView() {
             ? Object.freeze({ type: "mode", mode: command.mode })
             : Object.freeze({ type: "zoom", zoom }),
         offset:
+          (command.type === "double-zoom" &&
+            Math.abs(current / bounds.base - 1) > 0.001) ||
           command.type === "reset-zoom" ||
           command.type === "set-view-mode" ||
           !previous.zoom ||
@@ -276,6 +342,7 @@ export function createImageView() {
                 dimensions: context.media.dimensions,
                 from: { ...previous, zoom: previous.zoom },
                 to: { zoom, rotation: snapshot.rotation },
+                anchor: "anchor" in command ? command.anchor : undefined,
               }),
       });
       return "accepted";

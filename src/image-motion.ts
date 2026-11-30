@@ -136,6 +136,7 @@ export function createImageMotion(boundary?: ImageMotionBoundary) {
       };
       frame = boundary.requestFrame(step);
     },
+    settle: finish,
     dispose() {
       if (stopped) return;
       finish();
