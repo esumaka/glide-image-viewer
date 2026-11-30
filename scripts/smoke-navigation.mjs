@@ -114,7 +114,7 @@ async function jump(position) {
 async function open(path, index = 0) {
   await send("Page.navigate", { url: `${host}${path}` });
   await waitFor(
-    `location.href === ${JSON.stringify(`${host}${path}`)} && document.readyState === 'complete' && document.querySelectorAll('.image-card .preview-button button').length > ${index}`,
+    `location.pathname === ${JSON.stringify(new URL(path, host).pathname)} && (new URLSearchParams(location.search).get('p') || '1') === ${JSON.stringify(new URL(path, host).searchParams.get("p") || "1")} && document.readyState === 'complete' && document.querySelectorAll('.image-card .preview-button button').length > ${index}`,
     "host image list",
   );
   imageQueries.length = 0;
