@@ -213,6 +213,13 @@ export function createImageInput(options: {
                 anchor: midpoint(pointer.latest, second.latest),
               }
             : null;
+          if (pinch) {
+            options.pinch(pinch.from, pinch.from.zoom, pinch.anchor, {
+              x: 0,
+              y: 0,
+            });
+            options.publish();
+          }
           return "accepted";
         }
         stopInertia();

@@ -1150,6 +1150,36 @@ it("routes native canvas wheel and pointer taps to the session while preserving 
     zoom: 0.6,
     offset: { x: -16, y: -8 },
   });
+  for (const [pointerId, clientX] of [
+    [11, 120],
+    [12, 200],
+  ]) {
+    await act(async () => {
+      canvas.dispatchEvent(
+        Object.assign(
+          new MouseEvent("pointerdown", {
+            clientX,
+            clientY: 120,
+            bubbles: true,
+            cancelable: true,
+          }),
+          { pointerId, pointerType: "touch" },
+        ),
+      );
+    });
+  }
+  expect(
+    document
+      .querySelector(".glide-action-indicator")
+      ?.classList.contains("active"),
+  ).toBe(false);
+  await act(async () => {
+    canvas.dispatchEvent(
+      Object.assign(new Event("pointercancel", { bubbles: true }), {
+        pointerId: 11,
+      }),
+    );
+  });
   vi.useFakeTimers();
   try {
     for (const type of ["pointerdown", "pointerup"]) {
