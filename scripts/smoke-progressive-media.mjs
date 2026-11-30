@@ -4,6 +4,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9990";
 const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9224";
 const output = process.env.STASH_SMOKE_OUTPUT ?? ".tmp/03-evidence";
+const cardIndex = Number(process.env.STASH_SMOKE_CARD_INDEX ?? "0");
+assert.ok(Number.isSafeInteger(cardIndex) && cardIndex >= 0);
 await mkdir(output, { recursive: true });
 const browser = await (await fetch(`${cdp}/json/version`)).json();
 const target = await (
@@ -115,7 +117,9 @@ let beforeHistory;
 async function open() {
   beforeHistory = await evaluate("JSON.stringify(history.state)");
   requests.length = 0;
-  await click(".image-card .preview-button button");
+  await evaluate(
+    `document.querySelectorAll('.image-card .preview-button button')[${cardIndex}].click()`,
+  );
   await waitFor("document.querySelector('.glide-image-viewer')", "viewer");
 }
 async function close() {
@@ -142,7 +146,7 @@ try {
     url: `${host}/images?sortby=path&sortdir=asc&perPage=25`,
   });
   await waitFor(
-    "document.readyState === 'complete' && document.querySelectorAll('.image-card .preview-button button').length > 1",
+    `document.readyState === 'complete' && document.querySelectorAll('.image-card .preview-button button').length > ${Math.max(1, cardIndex)}`,
     "host image list",
   );
   await send("Fetch.enable", {
@@ -324,6 +328,7 @@ try {
     date: new Date().toISOString(),
     browser: browser.Browser,
     host,
+    cardIndex,
     results,
     exceptions,
     scope:
