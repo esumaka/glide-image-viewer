@@ -741,6 +741,9 @@ it("shows real metadata, preserves original text and native modified links, and 
   );
   const panel = document.querySelector(".glide-information-panel");
   expect(panel?.textContent).toContain("primary-file.jpg");
+  expect(
+    panel?.querySelector(".glide-information-title")?.getAttribute("title"),
+  ).toBe("primary-file.jpg");
   expect(panel?.textContent).toContain("2400 × 1600");
   expect(panel?.textContent).toContain("2 MiB");
   expect(panel?.textContent).toContain("未評分");

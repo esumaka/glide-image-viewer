@@ -247,6 +247,7 @@ export function createInformationPanel(api: StashPluginApi) {
                   `/images/${encodeURIComponent(image.id)}`,
                   <PanelTitle text={title} />,
                   "glide-information-title",
+                  title,
                 )
               ) : (
                 <span />
