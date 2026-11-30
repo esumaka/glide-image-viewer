@@ -756,3 +756,42 @@ it("uses the default-relative 0.1 percent double-tap tolerance rather than a rou
   }
   expect(session.getSnapshot().view.zoom).toBe(1);
 });
+
+it("stops pan inertia before selecting another image and cannot apply an old callback to the new image", async () => {
+  const { session, frame, at, frames } = await open();
+  session.dispatch({ type: "actual-size", source: "button" });
+  frame(180);
+  at(200);
+  session.handleInput({
+    type: "pointerdown",
+    pointerId: 1,
+    pointerType: "touch",
+    x: 0,
+    y: 0,
+  });
+  at(220);
+  session.handleInput({
+    type: "pointermove",
+    pointerId: 1,
+    pointerType: "touch",
+    x: 20,
+    y: 10,
+  });
+  session.handleInput({
+    type: "pointerup",
+    pointerId: 1,
+    pointerType: "touch",
+    x: 20,
+    y: 10,
+  });
+  const late = [...frames.values()];
+  expect(session.dispatch({ type: "next", source: "button" })).toBe("accepted");
+  await vi.waitFor(() => expect(session.getSnapshot().view.enabled).toBe(true));
+  at(300);
+  for (const callback of late) callback();
+  expect(session.getSnapshot()).toMatchObject({
+    image: { id: "b" },
+    view: { zoom: 0.5, offset: { x: 0, y: 0 } },
+  });
+  expect(frames.size).toBe(0);
+});

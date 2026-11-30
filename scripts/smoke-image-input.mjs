@@ -199,7 +199,11 @@ async function listeners() {
 async function pose() {
   const current = await state();
   const offset = current.transform.match(
-    /translate3d\(([^p]+)px, ([^p]+)px, 0\)/,
+    /translate3d\(([^p]+)px, ([^p]+)px, 0(?:px)?\)/,
+  );
+  assert.ok(
+    offset,
+    `The image offset could not be parsed: ${current.transform}`,
   );
   return {
     ...current,
@@ -339,6 +343,10 @@ try {
   current = await pose();
   assert.equal(current.controls, false);
   assert.equal(current.information, true);
+  await waitFor(
+    "getComputedStyle(document.querySelector('.glide-top-toolbar-wrapper')).visibility === 'hidden'",
+    "completed controls hiding transition",
+  );
   const hidden = await evaluate(
     "getComputedStyle(document.querySelector('.glide-top-toolbar-wrapper')).visibility",
   );
@@ -360,6 +368,7 @@ try {
   await mouse("mousePressed", point, 1);
   await mouse("mouseMoved", { x: point.x + 50, y: point.y + 30 }, 1);
   await mouse("mouseMoved", { x: point.x + 100, y: point.y + 60 }, 1);
+  await delay(40);
   await click(".glide-tool-capsule button", 0);
   await wheel(point, 100);
   await mouse("mouseReleased", { x: point.x + 100, y: point.y + 60 });
@@ -392,15 +401,25 @@ try {
   current = await pose();
   near(current.zoom, base * 1.6, "Pinch is continuous", 0.0001);
   const pinched = current;
-  await touch("touchEnd", [{ id: 1, x: point.x - 64, y: point.y }]);
+  await touch("touchEnd", [{ id: 2, x: point.x + 64, y: point.y }]);
   await touch("touchMove", [{ id: 1, x: point.x - 44, y: point.y + 10 }]);
   await delay(140);
   await touch("touchEnd", []);
   await delay(40);
   current = await pose();
   near(
-    current.offset.x - pinched.offset.x,
-    20,
+    current.offset.x,
+    clamp(
+      pinched.offset.x + 20,
+      -Math.max(0, (size.width * current.zoom - current.canvas.width) / 2),
+      Math.max(0, (size.width * current.zoom - current.canvas.width) / 2),
+    ),
+    "Remaining finger respects the horizontal image boundary",
+    1,
+  );
+  near(
+    current.offset.y - pinched.offset.y,
+    10,
     "Remaining finger starts from the pinched pose",
     1,
   );
