@@ -3,6 +3,7 @@ import IconChevronDown from "@tabler/icons-react/dist/esm/icons/IconChevronDown.
 import IconChevronRight from "@tabler/icons-react/dist/esm/icons/IconChevronRight.mjs";
 import IconChevronUp from "@tabler/icons-react/dist/esm/icons/IconChevronUp.mjs";
 import IconDroplet from "@tabler/icons-react/dist/esm/icons/IconDroplet.mjs";
+import IconDropletFilled from "@tabler/icons-react/dist/esm/icons/IconDropletFilled.mjs";
 import IconExternalLink from "@tabler/icons-react/dist/esm/icons/IconExternalLink.mjs";
 import IconStar from "@tabler/icons-react/dist/esm/icons/IconStar.mjs";
 import IconStarFilled from "@tabler/icons-react/dist/esm/icons/IconStarFilled.mjs";
@@ -299,7 +300,11 @@ export function createInformationPanel(api: StashPluginApi) {
                   className="glide-o-count"
                   aria-label={`O Count: ${image.o_counter}`}
                 >
-                  <IconDroplet size={16} />
+                  {image.o_counter > 0 ? (
+                    <IconDropletFilled size={16} />
+                  ) : (
+                    <IconDroplet size={16} />
+                  )}
                   <span>{image.o_counter}</span>
                 </output>
               ) : null}

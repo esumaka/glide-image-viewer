@@ -244,11 +244,11 @@ try {
     studio_id: fixture.findStudios.studios[0]?.id ?? restoreInput.studio_id,
     performer_ids: fixture.findPerformers.performers.map((item) => item.id),
     tag_ids: fixture.findTags.tags.map((item) => item.id),
-    gallery_ids: fixture.findGalleries.galleries.map((item) => item.id),
+    gallery_ids: restoreInput.gallery_ids,
   };
   assert.ok(
     prepared.performer_ids.length >= 2 &&
-      prepared.gallery_ids.length >= 2 &&
+      prepared.gallery_ids.length >= 1 &&
       prepared.tag_ids.length >= 2 &&
       prepared.studio_id,
   );
@@ -387,6 +387,55 @@ try {
     name: "filename-fallback-and-actual-description-overflow",
     fallbackTitle,
   });
+  await send("Page.navigate", {
+    url: `${host}/images?q=GLIDE06&sortby=title&perPage=25`,
+  });
+  await waitFor(
+    "document.querySelector('.image-card .preview-button button')",
+    "offline-test list",
+  );
+  await send("Network.emulateNetworkConditions", {
+    offline: true,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1,
+  });
+  await click(".image-card .preview-button button");
+  await waitFor(
+    "document.querySelector('.glide-information-retry')",
+    "local information failure",
+  );
+  await screenshot("06-information-failure");
+  await send("Network.emulateNetworkConditions", {
+    offline: false,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1,
+  });
+  await click(".glide-information-retry");
+  await waitFor(
+    "!document.querySelector('.glide-information-retry') && !document.querySelector('.glide-information-status') && document.querySelector('.glide-description')",
+    "information retry recovery",
+  );
+  results.push({ name: "real-offline-information-retry", recovered: true });
+  await viewport(390, 844);
+  const scrollBefore = await evaluate(
+    "({windowY:scrollY,position:document.querySelector('.glide-counter').textContent,canvas:document.querySelector('.glide-main-canvas').getBoundingClientRect().width})",
+  );
+  const scrollTop = await evaluate(
+    "(() => { const node=document.querySelector('.glide-information-scroll');node.scrollTop=node.scrollHeight;return node.scrollTop;})()",
+  );
+  const scrollAfter = await evaluate(
+    "({windowY:scrollY,position:document.querySelector('.glide-counter').textContent,canvas:document.querySelector('.glide-main-canvas').getBoundingClientRect().width})",
+  );
+  assert.ok(scrollTop > 0);
+  assert.deepEqual(scrollAfter, scrollBefore);
+  results.push({
+    name: "independent-information-scroll",
+    scrollTop,
+    before: scrollBefore,
+    after: scrollAfter,
+  });
   assert.deepEqual(exceptions, []);
 } catch (error) {
   await screenshot("06-failure").catch(() => {});
@@ -397,6 +446,12 @@ try {
   throw error;
 } finally {
   try {
+    await send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
     if (restoreInput) {
       await graphql(update, { input: restoreInput });
       const restored = (

@@ -159,7 +159,7 @@ export function createBrowsingSet(
     if (snapshot.totalCount === 0) return "empty";
     const record = records.get(position);
     if (record?.status === "unavailable") return "unavailable";
-    if (record?.metadataFailed) return "failed";
+    if (record?.metadataFailed || record?.status === "failed") return "failed";
     return !metadataRequired ||
       !boundary ||
       (record?.image && hasMetadata(record.image))
@@ -478,8 +478,13 @@ export function createBrowsingSet(
       if (stopped || disposed) return "ignored";
       if (command.type === "retry-metadata") {
         const failed = records.get(position);
-        if (!failed?.metadataFailed) return "ignored";
-        records.set(position, { ...failed, metadataFailed: false });
+        if (!failed?.metadataFailed && failed?.status !== "failed")
+          return "ignored";
+        records.set(position, {
+          ...failed,
+          metadataFailed: false,
+          status: failed.status === "failed" ? "retrying" : failed.status,
+        });
         ensure();
         publish();
         return "accepted";

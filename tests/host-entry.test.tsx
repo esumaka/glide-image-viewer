@@ -835,3 +835,67 @@ it.each([
   expect(panel?.hidden).toBe(true);
   await act(async () => controller.getSession()?.close("unmount"));
 });
+
+it("follows the public host rating configuration without changing stored metadata", async () => {
+  const host = createHost();
+  let type = "stars";
+  let reads = 0;
+  Object.assign(host.api, {
+    utils: {
+      StashService: {
+        getClient: () => ({ query: vi.fn() }),
+        useConfiguration: () => ({
+          data: { configuration: { ui: { ratingSystemOptions: { type } } } },
+        }),
+      },
+    },
+  });
+  const controller = installImageViewer(host.api, {
+    viewport: () => ({ width: 1440, height: 900 }),
+    acquire: () => () => {},
+    data: {
+      page: async () => ({ totalCount: 72, images: [] }),
+      image: async (id) => {
+        reads++;
+        return {
+          id,
+          title: "Original",
+          paths: { thumbnail: null },
+          code: null,
+          date: null,
+          photographer: null,
+          details: null,
+          urls: [],
+          rating100: 85,
+          o_counter: 3,
+          visual_files: [],
+          performers: [],
+          galleries: [],
+          studio: null,
+          tags: [],
+        };
+      },
+    },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(hostPage(host).element));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  expect(document.querySelector(".glide-rating-number")?.textContent).toBe(
+    "4.25",
+  );
+  type = "decimal";
+  await act(async () =>
+    controller
+      .getSession()
+      ?.dispatch({ type: "toggle-information", source: "button" }),
+  );
+  expect(document.querySelector(".glide-rating-number")?.textContent).toBe(
+    "8.5",
+  );
+  expect(document.querySelector(".glide-rating-stars")).toBeNull();
+  expect(controller.getSession()?.getSnapshot().image?.rating100).toBe(85);
+  expect(reads).toBe(1);
+  await act(async () => controller.getSession()?.close("unmount"));
+});

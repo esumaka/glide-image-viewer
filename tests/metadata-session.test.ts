@@ -205,3 +205,37 @@ it("keeps the main image available after metadata failure and retries only on ex
   expect(signal?.aborted).toBe(false);
   session?.close("unmount");
 });
+
+it("lets information retry a shared image-data failure without leaving a stale loading message", async () => {
+  let failed = true;
+  const controller = createViewerController({
+    acquire: () => () => {},
+    data: {
+      page: async () => ({ totalCount: 2, images: [] }),
+      image: async (id) => {
+        if (failed) throw new Error("Offline");
+        return details(id);
+      },
+    },
+  });
+  controller.open({ ...entry, images: [{ id: "a", paths: {} }] }, "a");
+  const session = controller.getSession();
+  session?.dispatch({ type: "toggle-information", source: "button" });
+  await vi.waitFor(() =>
+    expect(session?.getSnapshot()).toMatchObject({
+      dataStatus: "failed",
+      metadataStatus: "failed",
+    }),
+  );
+  failed = false;
+  expect(session?.dispatch({ type: "retry-metadata", source: "button" })).toBe(
+    "accepted",
+  );
+  await vi.waitFor(() =>
+    expect(session?.getSnapshot()).toMatchObject({
+      dataStatus: "ready",
+      metadataStatus: "ready",
+    }),
+  );
+  session?.close("unmount");
+});
