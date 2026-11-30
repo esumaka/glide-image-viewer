@@ -2,9 +2,11 @@ import IconArrowRight from "@tabler/icons-react/dist/esm/icons/IconArrowRight.mj
 import IconChevronDown from "@tabler/icons-react/dist/esm/icons/IconChevronDown.mjs";
 import IconChevronLeft from "@tabler/icons-react/dist/esm/icons/IconChevronLeft.mjs";
 import IconChevronRight from "@tabler/icons-react/dist/esm/icons/IconChevronRight.mjs";
+import IconInfoCircle from "@tabler/icons-react/dist/esm/icons/IconInfoCircle.mjs";
 import IconX from "@tabler/icons-react/dist/esm/icons/IconX.mjs";
 import type { ReactNode } from "react";
 import placeholderSvg from "../assets/placeholder-main.svg?raw";
+import { createInformationPanel } from "../ui/information-panel";
 import { messagesFor } from "../ui/messages";
 import {
   type BrowserLease,
@@ -86,6 +88,7 @@ export function installImageViewer(
   const React = api.React;
   const controller = createViewerController(browser);
   installed[installation] = controller;
+  const InformationPanel = createInformationPanel(api);
   const Scope = React.createContext<ListScope | null>(null);
   const Entry = React.createContext<EntrySnapshot | null>(null);
   const recoveries = new WeakMap<ViewerSession, () => void>();
@@ -232,6 +235,31 @@ export function installImageViewer(
     );
     const { locale } = api.libraries.Intl.useIntl();
     const messages = messagesFor(locale);
+    const canvas = React.useRef<HTMLDivElement>(null);
+    React.useLayoutEffect(() => {
+      const node = canvas.current;
+      if (!node) return;
+      const measure = () => {
+        const rect = node.getBoundingClientRect();
+        session.dispatch({
+          type: "measure-canvas",
+          source: "layout",
+          width: rect.width,
+          height: rect.height,
+        });
+      };
+      measure();
+      const observer =
+        typeof ResizeObserver === "function"
+          ? new ResizeObserver(measure)
+          : undefined;
+      observer?.observe(node);
+      window.addEventListener("resize", measure);
+      return () => {
+        observer?.disconnect();
+        window.removeEventListener("resize", measure);
+      };
+    }, [session, snapshot.informationOpen]);
     const [jumpOpen, setJumpOpen] = React.useState(false);
     const [jumpValue, setJumpValue] = React.useState("");
     const jumpPanel = React.useRef<HTMLDivElement>(null);
@@ -279,7 +307,7 @@ export function installImageViewer(
     if (snapshot.status === "closed") return null;
     return api.ReactDOM.createPortal(
       <div
-        className="glide-image-viewer"
+        className={`glide-image-viewer${snapshot.informationOpen ? " glide-information-open" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={messages.viewer}
@@ -287,231 +315,262 @@ export function installImageViewer(
         onKeyUp={(event) => event.stopPropagation()}
         onKeyPress={(event) => event.stopPropagation()}
       >
-        <div className="glide-main-canvas">
-          {snapshot.dataStatus === "empty" ? (
-            <p className="glide-empty-message">{messages.empty}</p>
-          ) : (
-            <img
-              className={`glide-main-media${snapshot.media.url ? "" : " glide-placeholder"}`}
-              src={
-                snapshot.media.url ??
-                `data:image/svg+xml,${encodeURIComponent(placeholderSvg)}`
-              }
-              alt={snapshot.image?.title || messages.unavailable}
-              draggable={false}
-            />
-          )}
-          <div
-            className="glide-media-feedback"
-            data-image-id={snapshot.image?.id}
-            aria-live="polite"
-          >
-            {snapshot.dataStatus === "failed" || snapshot.dataRetrying ? (
-              <button
-                className="glide-media-message glide-retry-message"
-                type="button"
-                disabled={snapshot.dataRetrying || snapshot.status !== "open"}
-                onClick={() =>
-                  session.dispatch({ type: "retry-data", source: "button" })
+        <InformationPanel
+          session={session}
+          snapshot={snapshot}
+          locale={locale}
+        />
+        <div className="glide-viewer-main-area">
+          <div className="glide-main-canvas" ref={canvas}>
+            {snapshot.dataStatus === "empty" ? (
+              <p className="glide-empty-message">{messages.empty}</p>
+            ) : (
+              <img
+                className={`glide-main-media${snapshot.media.url ? "" : " glide-placeholder"}`}
+                src={
+                  snapshot.media.url ??
+                  `data:image/svg+xml,${encodeURIComponent(placeholderSvg)}`
                 }
-              >
-                {snapshot.dataRetrying
-                  ? messages.retrying
-                  : messages.dataFailed}
-              </button>
-            ) : null}
-            {snapshot.dataStatus === "empty" ? null : snapshot.dataStatus ===
-              "unavailable" ? (
-              <output className="glide-media-message">
-                {messages.unavailable}
-              </output>
-            ) : snapshot.media.kind === "no-file" ? (
-              <output className="glide-media-message">{messages.noFile}</output>
-            ) : null}
-            {showMedia
-              ? retries.map((target) => {
-                  const retrying =
-                    target === "failed"
-                      ? mediaIssues.some(
-                          (part) => snapshot.media[part].retrying,
-                        )
-                      : snapshot.media[target].retrying;
-                  return (
-                    <button
-                      key={target}
-                      className="glide-media-message glide-retry-message"
-                      type="button"
-                      disabled={retrying || snapshot.status !== "open"}
-                      onClick={() =>
-                        session.dispatch({
-                          type: "retry-media",
-                          target,
-                          source: "button",
-                        })
-                      }
-                    >
-                      {retrying
-                        ? messages.retrying
-                        : target === "failed"
-                          ? messages.mediaFailed
-                          : target === "thumbnail"
-                            ? messages.thumbnailFailed
-                            : messages.originalFailed}
-                    </button>
-                  );
-                })
-              : null}
-            {showMedia &&
-            !retries.length &&
-            snapshot.dataStatus !== "failed" &&
-            !snapshot.dataRetrying &&
-            snapshot.media.status !== "ready" ? (
-              <output className="glide-media-message">
-                {snapshot.dataStatus === "loading"
-                  ? messages.loadingData
-                  : snapshot.media.status === "loading"
-                    ? messages.loading
-                    : snapshot.media.kind === "video"
-                      ? messages.video
-                      : messages.unavailable}
-              </output>
-            ) : null}
-            {showMedia &&
-            !retries.length &&
-            snapshot.media.kind === "video" &&
-            snapshot.media.status === "ready" ? (
-              <output className="glide-media-message">{messages.video}</output>
-            ) : null}
-          </div>
-        </div>
-        {snapshot.totalCount > 1 ? (
-          <>
-            <button
-              className="glide-nav-zone glide-nav-left"
-              type="button"
-              aria-label={messages.previous}
-              disabled={snapshot.status !== "open"}
-              title={messages.previous}
-              onClick={() =>
-                session.dispatch({ type: "previous", source: "button" })
-              }
+                alt={snapshot.image?.title || messages.unavailable}
+                draggable={false}
+              />
+            )}
+            <div
+              className="glide-media-feedback"
+              data-image-id={snapshot.image?.id}
+              aria-live="polite"
             >
-              <span className="glide-nav-icon">
-                <IconChevronLeft size={28} stroke={1.8} aria-hidden="true" />
-              </span>
-            </button>
-            <button
-              className="glide-nav-zone glide-nav-right"
-              type="button"
-              aria-label={messages.next}
-              disabled={snapshot.status !== "open"}
-              title={messages.next}
-              onClick={() =>
-                session.dispatch({ type: "next", source: "button" })
-              }
-            >
-              <span className="glide-nav-icon">
-                <IconChevronRight size={28} stroke={1.8} aria-hidden="true" />
-              </span>
-            </button>
-          </>
-        ) : null}
-        <div className="glide-top-toolbar-wrapper">
-          <div className="glide-top-toolbar">
-            <div className="glide-counter-wrapper" ref={jumpPanel}>
-              <button
-                className={`glide-counter${jumpOpen ? " active" : ""}`}
-                type="button"
-                disabled={
-                  snapshot.totalCount === 0 || snapshot.status !== "open"
-                }
-                aria-label={messages.jump}
-                title={messages.jump}
-                aria-expanded={jumpOpen}
-                onClick={() => {
-                  setJumpValue(
-                    snapshot.positionValid ? String(snapshot.position) : "",
-                  );
-                  setJumpOpen(!jumpOpen);
-                }}
-              >
-                <span className="glide-counter-current">
-                  {snapshot.positionValid ? snapshot.position : "—"}
-                </span>
-                <span className="glide-counter-divider">/</span>
-                <span className="glide-counter-total">
-                  {snapshot.totalCount}
-                </span>
-                <IconChevronDown size={11} stroke={1.8} aria-hidden="true" />
-              </button>
-              {jumpOpen ? (
-                <form
-                  className="glide-jump-panel"
-                  noValidate
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const result = session.dispatch({
-                      type: "jump",
-                      position: /^\d+$/.test(jumpValue)
-                        ? Number(jumpValue)
-                        : Number.NaN,
-                      source: "position",
-                    });
-                    if (result === "accepted") setJumpOpen(false);
-                  }}
+              {snapshot.dataStatus === "failed" || snapshot.dataRetrying ? (
+                <button
+                  className="glide-media-message glide-retry-message"
+                  type="button"
+                  disabled={snapshot.dataRetrying || snapshot.status !== "open"}
+                  onClick={() =>
+                    session.dispatch({ type: "retry-data", source: "button" })
+                  }
                 >
-                  <input
-                    ref={jumpInput}
-                    disabled={snapshot.status !== "open"}
-                    className="glide-jump-input"
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={snapshot.totalCount}
-                    step={1}
-                    value={jumpValue}
-                    aria-label={messages.position}
-                    onChange={(event) => setJumpValue(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        event.preventDefault();
-                        setJumpOpen(false);
-                      }
-                    }}
-                  />
-                  <button
-                    className="glide-jump-button"
-                    type="submit"
-                    disabled={snapshot.status !== "open"}
-                    aria-label={messages.go}
-                    title={messages.go}
-                  >
-                    <IconArrowRight size={16} stroke={1.8} aria-hidden="true" />
-                  </button>
-                </form>
+                  {snapshot.dataRetrying
+                    ? messages.retrying
+                    : messages.dataFailed}
+                </button>
+              ) : null}
+              {snapshot.dataStatus === "empty" ? null : snapshot.dataStatus ===
+                "unavailable" ? (
+                <output className="glide-media-message">
+                  {messages.unavailable}
+                </output>
+              ) : snapshot.media.kind === "no-file" ? (
+                <output className="glide-media-message">
+                  {messages.noFile}
+                </output>
+              ) : null}
+              {showMedia
+                ? retries.map((target) => {
+                    const retrying =
+                      target === "failed"
+                        ? mediaIssues.some(
+                            (part) => snapshot.media[part].retrying,
+                          )
+                        : snapshot.media[target].retrying;
+                    return (
+                      <button
+                        key={target}
+                        className="glide-media-message glide-retry-message"
+                        type="button"
+                        disabled={retrying || snapshot.status !== "open"}
+                        onClick={() =>
+                          session.dispatch({
+                            type: "retry-media",
+                            target,
+                            source: "button",
+                          })
+                        }
+                      >
+                        {retrying
+                          ? messages.retrying
+                          : target === "failed"
+                            ? messages.mediaFailed
+                            : target === "thumbnail"
+                              ? messages.thumbnailFailed
+                              : messages.originalFailed}
+                      </button>
+                    );
+                  })
+                : null}
+              {showMedia &&
+              !retries.length &&
+              snapshot.dataStatus !== "failed" &&
+              !snapshot.dataRetrying &&
+              snapshot.media.status !== "ready" ? (
+                <output className="glide-media-message">
+                  {snapshot.dataStatus === "loading"
+                    ? messages.loadingData
+                    : snapshot.media.status === "loading"
+                      ? messages.loading
+                      : snapshot.media.kind === "video"
+                        ? messages.video
+                        : messages.unavailable}
+                </output>
+              ) : null}
+              {showMedia &&
+              !retries.length &&
+              snapshot.media.kind === "video" &&
+              snapshot.media.status === "ready" ? (
+                <output className="glide-media-message">
+                  {messages.video}
+                </output>
               ) : null}
             </div>
-            <button
-              className="glide-tool-btn glide-close-btn"
-              type="button"
-              aria-label={messages.close}
-              title={messages.close}
-              disabled={snapshot.status !== "open"}
-              onClick={() =>
-                session.dispatch({ type: "close", source: "button" })
-              }
-            >
-              <IconX size={20} stroke={1.8} aria-hidden="true" />
-            </button>
           </div>
+          {snapshot.totalCount > 1 ? (
+            <>
+              <button
+                className="glide-nav-zone glide-nav-left"
+                type="button"
+                aria-label={messages.previous}
+                disabled={snapshot.status !== "open"}
+                title={messages.previous}
+                onClick={() =>
+                  session.dispatch({ type: "previous", source: "button" })
+                }
+              >
+                <span className="glide-nav-icon">
+                  <IconChevronLeft size={28} stroke={1.8} aria-hidden="true" />
+                </span>
+              </button>
+              <button
+                className="glide-nav-zone glide-nav-right"
+                type="button"
+                aria-label={messages.next}
+                disabled={snapshot.status !== "open"}
+                title={messages.next}
+                onClick={() =>
+                  session.dispatch({ type: "next", source: "button" })
+                }
+              >
+                <span className="glide-nav-icon">
+                  <IconChevronRight size={28} stroke={1.8} aria-hidden="true" />
+                </span>
+              </button>
+            </>
+          ) : null}
+          <div className="glide-top-toolbar-wrapper">
+            <div className="glide-top-toolbar">
+              <div className="glide-counter-wrapper" ref={jumpPanel}>
+                <button
+                  className={`glide-counter${jumpOpen ? " active" : ""}`}
+                  type="button"
+                  disabled={
+                    snapshot.totalCount === 0 || snapshot.status !== "open"
+                  }
+                  aria-label={messages.jump}
+                  title={messages.jump}
+                  aria-expanded={jumpOpen}
+                  onClick={() => {
+                    setJumpValue(
+                      snapshot.positionValid ? String(snapshot.position) : "",
+                    );
+                    setJumpOpen(!jumpOpen);
+                  }}
+                >
+                  <span className="glide-counter-current">
+                    {snapshot.positionValid ? snapshot.position : "—"}
+                  </span>
+                  <span className="glide-counter-divider">/</span>
+                  <span className="glide-counter-total">
+                    {snapshot.totalCount}
+                  </span>
+                  <IconChevronDown size={11} stroke={1.8} aria-hidden="true" />
+                </button>
+                {jumpOpen ? (
+                  <form
+                    className="glide-jump-panel"
+                    noValidate
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const result = session.dispatch({
+                        type: "jump",
+                        position: /^\d+$/.test(jumpValue)
+                          ? Number(jumpValue)
+                          : Number.NaN,
+                        source: "position",
+                      });
+                      if (result === "accepted") setJumpOpen(false);
+                    }}
+                  >
+                    <input
+                      ref={jumpInput}
+                      disabled={snapshot.status !== "open"}
+                      className="glide-jump-input"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={snapshot.totalCount}
+                      step={1}
+                      value={jumpValue}
+                      aria-label={messages.position}
+                      onChange={(event) => setJumpValue(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          setJumpOpen(false);
+                        }
+                      }}
+                    />
+                    <button
+                      className="glide-jump-button"
+                      type="submit"
+                      disabled={snapshot.status !== "open"}
+                      aria-label={messages.go}
+                      title={messages.go}
+                    >
+                      <IconArrowRight
+                        size={16}
+                        stroke={1.8}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </form>
+                ) : null}
+              </div>
+              <button
+                className={`glide-tool-btn glide-information-toggle${snapshot.informationOpen ? " active" : ""}`}
+                type="button"
+                aria-label={messages.information}
+                title={messages.information}
+                aria-expanded={snapshot.informationOpen}
+                disabled={snapshot.status !== "open"}
+                onClick={() =>
+                  session.dispatch({
+                    type: "toggle-information",
+                    source: "button",
+                  })
+                }
+              >
+                <IconInfoCircle size={20} stroke={1.8} aria-hidden="true" />
+              </button>
+              <button
+                className="glide-tool-btn glide-close-btn"
+                type="button"
+                aria-label={messages.close}
+                title={messages.close}
+                disabled={snapshot.status !== "open"}
+                onClick={() =>
+                  session.dispatch({ type: "close", source: "button" })
+                }
+              >
+                <IconX size={20} stroke={1.8} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          <output
+            className={`glide-action-indicator${indicator ? " active" : ""}`}
+            aria-live="polite"
+            aria-hidden={!indicator}
+          >
+            <span>{indicatorText.current}</span>
+          </output>
         </div>
-        <output
-          className={`glide-action-indicator${indicator ? " active" : ""}`}
-          aria-live="polite"
-          aria-hidden={!indicator}
-        >
-          <span>{indicatorText.current}</span>
-        </output>
       </div>,
       document.body,
     );

@@ -1,4 +1,8 @@
-import type { ApolloClient, NormalizedCacheObject } from "@apollo/client";
+import {
+  type ApolloClient,
+  gql,
+  type NormalizedCacheObject,
+} from "@apollo/client";
 import type { DocumentNode } from "graphql";
 import type {
   EntrySnapshot,
@@ -14,6 +18,15 @@ export interface HostDataApi {
   readonly utils?: {
     readonly StashService: {
       getClient(): Pick<ApolloClient<NormalizedCacheObject>, "query">;
+      useConfiguration?(): {
+        readonly data?: {
+          readonly configuration: {
+            readonly ui?: {
+              readonly ratingSystemOptions?: { readonly type?: string };
+            };
+          };
+        };
+      };
     };
   };
 }
@@ -24,6 +37,24 @@ interface FindImagesData {
     readonly images: readonly ViewerImage[];
   };
 }
+
+const imageDocument = gql`
+  query GlideViewerImage($id: ID!) {
+    findImage(id: $id) {
+      id title code date photographer details urls rating100 o_counter
+      paths { thumbnail preview image }
+      visual_files {
+        __typename
+        ... on ImageFile { id basename path width height size }
+        ... on VideoFile { id basename path width height size video_codec }
+      }
+      performers { id name }
+      galleries { id title files { path } folder { path } }
+      studio { id name }
+      tags { id name }
+    }
+  }
+`;
 
 interface FindImageData {
   readonly findImage: ViewerImage | null;
@@ -63,7 +94,7 @@ export function createHostDataBoundary(
       const result = await service
         .getClient()
         .query<FindImageData, { readonly id: string }>({
-          query: documents.FindImageDocument,
+          query: imageDocument,
           variables: { id },
           fetchPolicy: "no-cache",
           errorPolicy: "none",

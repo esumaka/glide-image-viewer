@@ -13,6 +13,53 @@
 
   *, *::before, *::after { box-sizing: border-box; }
 
+  display: flex;
+  .glide-viewer-main-area { position: relative; flex: 1; min-width: 0; height: 100%; overflow: hidden; }
+  .glide-information-panel { width: 330px; min-width: 330px; height: 100%; overflow: hidden; background: #0f1217; border-right: 1px solid rgba(255, 255, 255, .08); }
+  .glide-information-panel[hidden] { display: none; }
+  .glide-information-content { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+  .glide-information-header { padding: 16px 18px 14px; flex-shrink: 0; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+  .glide-information-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+  .glide-information-title { display: flex; flex: 1; align-items: baseline; min-width: 0; overflow-wrap: anywhere; color: #fff; font-size: 15px; font-weight: 600; line-height: 1.45; text-decoration: none; }
+  .glide-title-label { flex: 1; min-width: 0; position: relative; overflow: hidden; word-break: break-word; }
+  .glide-title-measure { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; }
+  .glide-information-title > svg { flex: none; margin-left: 4px; color: rgba(255, 255, 255, .45); }
+  .glide-information-title:hover { color: #64b5f6; }
+  .glide-tool-btn.glide-information-close { width: 28px; height: 28px; min-width: 28px; color: rgba(255, 255, 255, .6); }
+  .glide-information-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; min-height: 28px; }
+  .glide-rating { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+  .glide-rating-stars { display: inline-flex; gap: 7px; color: #3f4756; }
+  .glide-rating-stars .rated { color: #ffc107; filter: drop-shadow(0 0 1px rgba(255, 193, 7, .5)); }
+  .glide-rating-number { font-size: 12px; font-weight: 600; color: #ffc107; }
+  .glide-o-count { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px; color: #fff; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 0; }
+  .glide-information-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 14px 18px 24px; display: flex; flex-direction: column; gap: 9px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .1) transparent; }
+  .glide-information-scroll::-webkit-scrollbar { width: 4px; }
+  .glide-information-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: rgba(255, 255, 255, .15); }
+  .glide-meta-row { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; row-gap: 4px; padding: 3px 0; font-size: 12.5px; line-height: 1.5; }
+  .glide-meta-row.vertical { flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 4px; }
+  .glide-meta-label { color: #8c93a0; font-size: 12px; font-weight: 500; flex: 0 0 auto; min-width: 80px; max-width: 100%; text-align: left; }
+  .glide-meta-value { color: #f4f5f7; font-weight: 500; font-size: 12.5px; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .glide-meta-row.vertical > .glide-meta-value { width: 100%; }
+  .glide-entity-link { display: inline-flex; align-items: center; gap: 3px; color: #64b5f6; font-weight: 500; font-size: 11.5px; text-decoration: none; padding: 2px 7px; border-radius: 6px; background: rgba(100, 181, 246, .08); border: 1px solid rgba(100, 181, 246, .16); margin: 2px 4px 2px 0; max-width: 100%; }
+  .glide-entity-link:hover { color: #90caf9; background: rgba(100, 181, 246, .16); }
+  .glide-entity-link svg { flex: none; opacity: .75; }
+  .glide-tag { display: inline-block; background: rgba(43, 51, 64, .65); border: 1px solid rgba(255, 255, 255, .06); color: #9da9be; border-radius: 10px; padding: 2px 8px; font-size: 11px; margin: 2px 4px 2px 0; text-decoration: none; }
+  .glide-tag:hover { color: #d1dbed; background: rgba(58, 70, 88, .8); }
+  .glide-description-block { width: 100%; }
+  .glide-description { font-size: 12px; line-height: 1.6; color: #94a3b8; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .glide-description.expanded { display: block; -webkit-line-clamp: unset; overflow: visible; }
+  .glide-expand-description { display: inline-flex; align-items: center; gap: 2px; padding: 0; margin-top: 4px; background: transparent; border: 0; color: #64b5f6; font-size: 11.5px; font-weight: 500; cursor: pointer; }
+  .glide-external-links { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+  .glide-external-link { display: flex; align-items: center; gap: 5px; color: #64b5f6; font-size: 12px; text-decoration: none; white-space: nowrap; overflow: hidden; max-width: 100%; padding: 2px 0; }
+  .glide-external-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .glide-external-link svg { flex-shrink: 0; }
+  .glide-information-status, .glide-information-retry { font-size: 12px; color: #8c93a0; }
+  .glide-information-retry { border: 0; background: transparent; padding: 0; text-align: left; cursor: pointer; }
+  .glide-information-panel a:focus-visible, .glide-expand-description:focus-visible, .glide-information-retry:focus-visible { outline: 2px solid #64b5f6; outline-offset: 2px; }
+  .glide-drawer-handle { display: none; }
+  .glide-information-toggle { margin-left: auto; }
+  .glide-information-toggle.active { color: #64b5f6; background: rgba(100, 181, 246, .12); }
+
   .glide-main-canvas {
     position: absolute;
     inset: 0;
@@ -35,7 +82,7 @@
   }
 
   .glide-top-toolbar { height: 56px; display: flex; align-items: center; padding: 0 12px; }
-  .glide-close-btn { margin-left: auto; }
+  .glide-close-btn { margin-left: 4px; }
   .glide-counter-wrapper { position: relative; display: inline-flex; align-items: center; pointer-events: auto; }
   .glide-counter {
     height: 32px; padding: 0 10px; border-radius: 9999px; background: transparent; border: 1px solid transparent;
@@ -113,7 +160,15 @@
     pointer-events: none;
   }
   .glide-retry-message { width: fit-content; max-width: calc(100% - 32px); margin: auto; border: 1px solid rgba(255, 255, 255, .14); border-radius: 9999px; padding: 8px 14px; background: #171b22; color: #f4f5f7; cursor: pointer; pointer-events: auto; z-index: 11; }
-  @media (width < 1024px) { .glide-nav-zone { display: none; } }
+  @media (width < 1024px) {
+    .glide-nav-zone { display: none; }
+    .glide-information-panel { position: absolute; inset: auto 0 0; width: 100%; min-width: 0; height: min(100%, max(40%, 420px)); max-height: 100%; display: flex; flex-direction: column; z-index: 15; background: rgba(18, 22, 28, .92); border: 0; border-top: 1px solid rgba(255, 255, 255, .12); border-radius: 18px 18px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+    .glide-information-content { flex: 1; }
+    .glide-information-header { padding: 10px 16px 12px; }
+    .glide-title-label { white-space: nowrap; }
+    .glide-drawer-handle { display: flex; justify-content: center; align-items: center; padding: 10px 0 2px; flex-shrink: 0; }
+    .glide-drawer-handle span { width: 36px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .28); }
+  }
 
   @media (prefers-reduced-motion: reduce) {
     .glide-tool-btn, .glide-counter, .glide-action-indicator { transition: none; }

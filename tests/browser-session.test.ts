@@ -136,3 +136,30 @@ it("navigates with unconsumed horizontal arrows while keeping input editing loca
   expect(controller.getSession()?.getSnapshot().image?.id).toBe("a");
   controller.getSession()?.close("button");
 });
+
+it("toggles information with I while editing and consumed keys keep priority", () => {
+  const controller = createViewerController(
+    createBrowserLease(document, new EventTarget()),
+  );
+  controller.open(entry, "a");
+  const session = controller.getSession();
+  const opened = session?.getSnapshot().informationOpen;
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "i", bubbles: true, cancelable: true }),
+  );
+  expect(session?.getSnapshot().informationOpen).toBe(!opened);
+  const input = document.body.appendChild(document.createElement("textarea"));
+  input.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "I", bubbles: true }),
+  );
+  expect(session?.getSnapshot().informationOpen).toBe(!opened);
+  const consumed = new KeyboardEvent("keydown", {
+    key: "i",
+    bubbles: true,
+    cancelable: true,
+  });
+  consumed.preventDefault();
+  document.body.dispatchEvent(consumed);
+  expect(session?.getSnapshot().informationOpen).toBe(!opened);
+  session?.close("unmount");
+});
