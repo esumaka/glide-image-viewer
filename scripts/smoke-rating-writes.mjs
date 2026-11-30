@@ -207,6 +207,7 @@ const read = `query RatingFixture($id:ID!){findImage(id:$id){${fields}} version{
 const results = [];
 let original;
 let restored = false;
+let fixtureTouched = false;
 try {
   await send("Page.enable");
   await send("Runtime.enable");
@@ -238,6 +239,7 @@ try {
     `${output}/fixture-before.json`,
     JSON.stringify({ original, host: fixture.version }, null, 2),
   );
+  fixtureTouched = true;
   await graphql(update, { input: { id: imageId, rating100: 85 } });
   await openFixture();
   assert.equal(
@@ -524,49 +526,59 @@ try {
   await screenshot("07-rating-failure").catch(() => {});
   throw error;
 } finally {
-  await send("Fetch.disable").catch(() => {});
-  for (const item of held)
-    await send("Fetch.continueRequest", { requestId: item.requestId }).catch(
-      () => {},
-    );
-  if (original) {
-    await evaluate(`(async () => {
+  try {
+    await send("Fetch.disable").catch(() => {});
+    for (const item of held)
+      await send("Fetch.continueRequest", { requestId: item.requestId }).catch(
+        () => {},
+      );
+    if (original && fixtureTouched) {
+      await evaluate(`(async () => {
       const active=${controller}.getSession(); active?.close('unmount'); await active?.whenClosed();
       ${controller}.open({listId:'rating-cleanup',generation:1,kind:'images',variables:{filter:{page:1,per_page:1},image_filter:{}},totalCount:1,images:[{id:${JSON.stringify(imageId)},paths:{thumbnail:null,image:null},visual_files:[],title:null,code:null,date:null,photographer:null,details:null,urls:[],rating100:null,o_counter:0,performers:[],galleries:[],studio:null,tags:[]}]},${JSON.stringify(imageId)});
     })()`);
-    await waitFor(
-      `${snapshot}?.ratingWrite.pending === 0`,
-      "submitted rating queue cleanup",
-    );
-    await evaluate(`${controller}.getSession()?.close('unmount')`);
-    await graphql(update, {
-      input: { id: imageId, rating100: original.rating100 },
-    });
-    const final = (await graphql(read, { id: imageId })).findImage;
-    const comparison = Object.fromEntries(
-      Object.keys(original)
-        .filter((field) => field !== "updated_at")
-        .map((field) => [
-          field,
-          JSON.stringify(original[field]) === JSON.stringify(final[field]),
-        ]),
-    );
-    restored = Object.values(comparison).every(Boolean);
+      await waitFor(
+        `${snapshot}?.ratingWrite.pending === 0`,
+        "submitted rating queue cleanup",
+      );
+      await evaluate(`${controller}.getSession()?.close('unmount')`);
+      await graphql(update, {
+        input: { id: imageId, rating100: original.rating100 },
+      });
+      const final = (await graphql(read, { id: imageId })).findImage;
+      const comparison = Object.fromEntries(
+        Object.keys(original)
+          .filter((field) => field !== "updated_at")
+          .map((field) => [
+            field,
+            JSON.stringify(original[field]) === JSON.stringify(final[field]),
+          ]),
+      );
+      restored = Object.values(comparison).every(Boolean);
+      await writeFile(
+        `${output}/fixture-restored.json`,
+        JSON.stringify(
+          { verified: restored, comparison, final, updatedAtRestored: false },
+          null,
+          2,
+        ),
+      );
+      assert.equal(
+        restored,
+        true,
+        "Every fixture field except the server-owned updated_at must match its original value",
+      );
+    }
+  } catch (error) {
     await writeFile(
-      `${output}/fixture-restored.json`,
-      JSON.stringify(
-        { verified: restored, comparison, final, updatedAtRestored: false },
-        null,
-        2,
-      ),
+      `${output}/cleanup-error.json`,
+      JSON.stringify({ error: String(error), stack: error.stack }, null, 2),
     );
-    assert.equal(
-      restored,
-      true,
-      "Every fixture field except the server-owned updated_at must match its original value",
-    );
+    console.error("Rating fixture cleanup failed.", error);
+    process.exitCode = 1;
+  } finally {
+    await send("Target.closeTarget", { targetId: target.id }).catch(() => {});
+    socket.close();
+    console.log(JSON.stringify({ fixtureRestored: restored, fixtureTouched }));
   }
-  await send("Target.closeTarget", { targetId: target.id }).catch(() => {});
-  socket.close();
-  console.log(JSON.stringify({ fixtureRestored: restored }));
 }
