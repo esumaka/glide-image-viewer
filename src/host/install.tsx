@@ -678,7 +678,9 @@ export function installImageViewer(
           ? messages.ratingFailure
           : messages.ratingRecoveryFailure
         ).replace("{image}", `${image.title || image.id} (#${image.id})`),
-        variant: "warning",
+        variant: "danger",
+        priority: 100,
+        delay: 5000,
       });
     };
     const preview = props.onPreview;

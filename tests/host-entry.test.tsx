@@ -1113,6 +1113,16 @@ it.each([
   ["fr-FR", "Edit rating", "Rating could not be saved"],
 ])("uses the real host rating adapter and a visible page notification after closing for %s", async (locale, editLabel, failureText) => {
   const host = createHost(locale);
+  host.api.hooks.useToast = () => ({
+    toast: (message) => {
+      if (
+        "priority" in message &&
+        typeof message.priority === "number" &&
+        message.priority >= 100
+      )
+        host.notices.push(message.content);
+    },
+  });
   const client = new ApolloClient({
     cache: new InMemoryCache(),
     link: new ApolloLink(
