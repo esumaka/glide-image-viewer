@@ -76,7 +76,7 @@ it.each([
     controller.open(entry(), "1");
     await vi.advanceTimersByTimeAsync(0);
     expect(controller.getSession()).toBeNull();
-    expect(request).toHaveBeenCalledTimes(phase === "download" ? 0 : 1);
+    expect(request).toHaveBeenCalledTimes(phase === "download" ? 0 : 2);
     expect(decode).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   } finally {
