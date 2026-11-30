@@ -1209,6 +1209,78 @@ it("edits ratings with preserved invalid input, cancellation and real star comma
   await act(async () => controller.getSession()?.close("unmount"));
 });
 
+it("keeps a rating session mounted while the host temporarily replaces its image list during a refresh", async () => {
+  const host = createHost();
+  const controller = installImageViewer(host.api, {
+    viewport: () => ({ width: 1440, height: 900 }),
+    acquire: () => () => {},
+    metadata: {
+      rate: async (id, rating100) => ({ id, rating100 }),
+      rating: async (id) => ({ id, rating100: 85 }),
+      synchronize: () => {},
+      failure: () => {},
+    },
+  });
+  const filter = makeFilter();
+  const image = { id: "refreshed", rating100: 85, paths: { thumbnail: null } };
+  const images = [image];
+  const Card = host.patched<{
+    onPreview?: React.MouseEventHandler;
+    image: typeof image;
+  }>("ImageCard", ({ onPreview }) => (
+    <button type="button" data-image="refreshed" onClick={onPreview}>
+      Preview
+    </button>
+  ));
+  const List = host.patched<{
+    filter: HostFilterModel;
+    images: typeof images;
+    totalCount: number;
+  }>("ImageList", () => (
+    <Card image={image} onPreview={(event) => event.preventDefault()} />
+  ));
+  const Filtered = host.patched<{ view: string; loading: boolean }>(
+    "FilteredImageList",
+    ({ loading }) => (
+      <section>
+        {loading ? (
+          <p>Loading</p>
+        ) : (
+          <List filter={filter} images={images} totalCount={72} />
+        )}
+      </section>
+    ),
+  );
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root?.render(<Filtered view="images" loading={false} />),
+  );
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  const session = controller.getSession();
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        ".glide-rating-stars button:nth-child(3)",
+      )
+      ?.click(),
+  );
+  expect(session?.getSnapshot().image?.rating100).toBe(60);
+  await act(async () => root?.render(<Filtered view="images" loading />));
+  expect(controller.getSession()).toBe(session);
+  expect(session?.getSnapshot().status).toBe("open");
+  expect(document.querySelectorAll(".glide-image-viewer")).toHaveLength(1);
+  await act(async () =>
+    root?.render(<Filtered view="images" loading={false} />),
+  );
+  expect(controller.getSession()).toBe(session);
+  expect(session?.getSnapshot().image?.rating100).toBe(60);
+  await act(async () => root?.render(<main>Another page</main>));
+  expect(controller.getSession()).toBeNull();
+  expect(document.querySelector(".glide-image-viewer")).toBeNull();
+});
+
 it.each([
   ["zh-CN", "编辑评分", "评分保存失败"],
   ["zh-TW", "編輯評分", "評分儲存失敗"],
