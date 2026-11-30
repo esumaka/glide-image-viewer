@@ -119,6 +119,31 @@ function hostPage(
 }
 
 describe("host entry", () => {
+  it("does not reopen a queued session after its entry unmounts during history cleanup", async () => {
+    let completeHistory: (() => void) | undefined;
+    const host = createHost();
+    const controller = installImageViewer(host.api, {
+      acquire: () => () =>
+        new Promise<void>((resolve) => {
+          completeHistory = resolve;
+        }),
+    });
+    const page = hostPage(host);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root?.render(page.element));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    const snapshot = controller.getSession()?.getSnapshot();
+    expect(snapshot).toBeDefined();
+    await act(async () => controller.getSession()?.close("button"));
+    if (snapshot?.image) controller.open(snapshot.entry, snapshot.image.id);
+    await act(async () => root?.render(null));
+    await act(async () => completeHistory?.());
+    expect(controller.getSession()).toBeNull();
+    expect(document.querySelector(".glide-image-viewer")).toBeNull();
+  });
+
   it.each([
     ["zh-CN", "下一张", "跳转到图片", "请输入 1–72 的整数"],
     ["zh-TW", "下一張", "跳至圖片", "請輸入 1–72 的整數"],

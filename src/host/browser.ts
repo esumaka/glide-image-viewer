@@ -1,4 +1,6 @@
-import type { BrowserLease } from "../viewer-session";
+import type { BrowserLease, CloseReason } from "../viewer-session";
+
+const historyKey = "__glideImageViewer";
 
 export function createBrowserLease(
   document: Document,
@@ -19,8 +21,48 @@ export function createBrowserLease(
       const overflow = body.style.getPropertyValue("overflow");
       const priority = body.style.getPropertyPriority("overflow");
       const window = document.defaultView;
+      const url = new URL(window.location.href);
+      const previousState = window.history.state;
+      const token = window.crypto.randomUUID();
+      let ownedState: unknown;
+      const isCurrent = () =>
+        ownedState !== undefined && window.history.state === ownedState;
+      const clearMarker = () => {
+        if (!isCurrent()) return;
+        const state = { ...window.history.state };
+        delete state[historyKey];
+        window.history.replaceState(state, "", window.location.href);
+      };
       let released = false;
-      const onNavigation = () => session.close("navigation");
+      let finishReclaim: (() => void) | undefined;
+      const detachNavigation = () => {
+        events.removeEventListener("stash:location", onNavigation);
+        window.removeEventListener("pagehide", onNavigation);
+      };
+      const onNavigation = (event: Event) => {
+        if (
+          event.type === "stash:location" &&
+          event instanceof window.CustomEvent
+        ) {
+          const location = event.detail?.data?.location;
+          if (location && window.location.href === url.href) {
+            if (isCurrent()) return;
+            if (
+              finishReclaim &&
+              (window.history.state === previousState ||
+                (typeof previousState?.key === "string" &&
+                  location.key === previousState.key &&
+                  window.history.state?.key === previousState.key))
+            )
+              return;
+          }
+        }
+        session.close("navigation");
+        finishReclaim?.();
+      };
+      const onPopState = () => {
+        if (!isCurrent()) session.close("history");
+      };
       const onKey = (event: KeyboardEvent) => {
         if (
           event.defaultPrevented ||
@@ -75,13 +117,12 @@ export function createBrowserLease(
         )
           event.stopImmediatePropagation();
       };
-      const release = () => {
+      const release = (reason: CloseReason = "unmount") => {
         if (released) return;
         released = true;
         for (const name of ["keydown", "keypress", "keyup"] as const)
           document.removeEventListener(name, onKey, true);
-        events.removeEventListener("stash:location", onNavigation);
-        window.removeEventListener("pagehide", onNavigation);
+        window.removeEventListener("popstate", onPopState, true);
         if (
           body.style.getPropertyValue("overflow") === "hidden" &&
           body.style.getPropertyPriority("overflow") === ""
@@ -89,13 +130,49 @@ export function createBrowserLease(
           if (overflow) body.style.setProperty("overflow", overflow, priority);
           else body.style.removeProperty("overflow");
         }
+        if (!isCurrent()) {
+          detachNavigation();
+          return;
+        }
+        if (["button", "escape", "replaced"].includes(reason)) {
+          return new Promise<void>((resolve) => {
+            finishReclaim = () => {
+              window.removeEventListener("popstate", completed, true);
+              detachNavigation();
+              finishReclaim = undefined;
+              resolve();
+            };
+            const completed = () => {
+              if (!isCurrent()) finishReclaim?.();
+            };
+            window.addEventListener("popstate", completed, true);
+            try {
+              window.history.back();
+            } catch {
+              try {
+                clearMarker();
+              } finally {
+                finishReclaim?.();
+              }
+            }
+          });
+        }
+        detachNavigation();
+        clearMarker();
       };
       try {
+        window.history.pushState(
+          { ...window.history.state, [historyKey]: token },
+          "",
+          window.location.href,
+        );
+        ownedState = window.history.state;
         body.style.setProperty("overflow", "hidden");
         for (const name of ["keydown", "keypress", "keyup"] as const)
           document.addEventListener(name, onKey, true);
         events.addEventListener("stash:location", onNavigation);
         window.addEventListener("pagehide", onNavigation);
+        window.addEventListener("popstate", onPopState, true);
       } catch (error) {
         release();
         throw error;

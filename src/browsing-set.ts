@@ -85,6 +85,7 @@ export function createBrowsingSet(
   const listeners = new Set<() => void>();
   const requests = new Map<string, DataRequest>();
   let disposed = false;
+  let stopped = false;
   let sequence = 0;
   let selection = 0;
   let selectionKind: "jump" | "step" = "step";
@@ -137,7 +138,7 @@ export function createBrowsingSet(
       position,
       positionValid: snapshot.totalCount > 0 && position <= snapshot.totalCount,
       dataStatus: dataStatus(),
-      dataRetrying: records.get(position)?.status === "retrying",
+      dataRetrying: !stopped && records.get(position)?.status === "retrying",
       entry: Object.freeze({
         ...context,
         images: Object.freeze(
@@ -204,7 +205,12 @@ export function createBrowsingSet(
     });
   }
   function ensure() {
-    if (disposed || snapshot.totalCount === 0 || position > snapshot.totalCount)
+    if (
+      stopped ||
+      disposed ||
+      snapshot.totalCount === 0 ||
+      position > snapshot.totalCount
+    )
       return;
     const record = records.get(position);
     if (record?.status === "failed" || record?.status === "unavailable") return;
@@ -236,7 +242,7 @@ export function createBrowsingSet(
     publish();
   }
   function pump() {
-    if (disposed) return;
+    if (stopped || disposed) return;
     while (
       [...requests.values()].filter((request) => request.started).length < 2
     ) {
@@ -277,6 +283,7 @@ export function createBrowsingSet(
     const order = ++sequence;
     const valid = () =>
       !disposed &&
+      !stopped &&
       !request.abort.signal.aborted &&
       requests.get(key) === request;
     request.timer = setTimeout(() => {
@@ -373,9 +380,17 @@ export function createBrowsingSet(
     }
   }
   publish();
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(noticeTimer);
+    for (const [key, request] of requests) cancel(key, request);
+    publish();
+  }
   return {
     getSnapshot: () => snapshot,
     start: ensure,
+    stop,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -385,7 +400,7 @@ export function createBrowsingSet(
     select(
       command: Exclude<ViewerCommand, { type: "close" }>,
     ): "accepted" | "ignored" | "invalid" {
-      if (disposed) return "ignored";
+      if (stopped || disposed) return "ignored";
       if (command.type === "retry-data") {
         const failed = records.get(position);
         if (failed?.status !== "failed") return "ignored";
@@ -445,6 +460,7 @@ export function createBrowsingSet(
     },
     dispose() {
       if (disposed) return;
+      stop();
       disposed = true;
       clearTimeout(noticeTimer);
       for (const [key, request] of requests) cancel(key, request);

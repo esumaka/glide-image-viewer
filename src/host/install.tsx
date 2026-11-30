@@ -265,7 +265,7 @@ export function installImageViewer(
               : null;
     const indicatorText = React.useRef("");
     if (indicator) indicatorText.current = indicator;
-    if (snapshot.status !== "open") return null;
+    if (snapshot.status === "closed") return null;
     return api.ReactDOM.createPortal(
       <div
         className="glide-image-viewer"
@@ -297,6 +297,7 @@ export function installImageViewer(
               className="glide-nav-zone glide-nav-left"
               type="button"
               aria-label={messages.previous}
+              disabled={snapshot.status !== "open"}
               title={messages.previous}
               onClick={() =>
                 session.dispatch({ type: "previous", source: "button" })
@@ -310,6 +311,7 @@ export function installImageViewer(
               className="glide-nav-zone glide-nav-right"
               type="button"
               aria-label={messages.next}
+              disabled={snapshot.status !== "open"}
               title={messages.next}
               onClick={() =>
                 session.dispatch({ type: "next", source: "button" })
@@ -327,7 +329,9 @@ export function installImageViewer(
               <button
                 className={`glide-counter${jumpOpen ? " active" : ""}`}
                 type="button"
-                disabled={snapshot.totalCount === 0}
+                disabled={
+                  snapshot.totalCount === 0 || snapshot.status !== "open"
+                }
                 aria-label={messages.jump}
                 title={messages.jump}
                 aria-expanded={jumpOpen}
@@ -365,6 +369,7 @@ export function installImageViewer(
                 >
                   <input
                     ref={jumpInput}
+                    disabled={snapshot.status !== "open"}
                     className="glide-jump-input"
                     type="number"
                     inputMode="numeric"
@@ -384,6 +389,7 @@ export function installImageViewer(
                   <button
                     className="glide-jump-button"
                     type="submit"
+                    disabled={snapshot.status !== "open"}
                     aria-label={messages.go}
                     title={messages.go}
                   >
@@ -397,6 +403,7 @@ export function installImageViewer(
               type="button"
               aria-label={messages.close}
               title={messages.close}
+              disabled={snapshot.status !== "open"}
               onClick={() =>
                 session.dispatch({ type: "close", source: "button" })
               }
@@ -416,7 +423,7 @@ export function installImageViewer(
           <button
             className="glide-media-message glide-retry-message"
             type="button"
-            disabled={snapshot.dataRetrying}
+            disabled={snapshot.dataRetrying || snapshot.status !== "open"}
             onClick={() =>
               session.dispatch({ type: "retry-data", source: "button" })
             }
@@ -498,9 +505,7 @@ export function installImageViewer(
         : null;
     React.useEffect(
       () => () => {
-        const current = controller.getSession();
-        if (current && current.getSnapshot().entry.listId === scope?.listId)
-          current.close("unmount");
+        if (scope?.listId) controller.closeEntry(scope.listId);
       },
       [scope?.listId],
     );

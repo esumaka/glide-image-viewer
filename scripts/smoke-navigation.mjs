@@ -93,6 +93,7 @@ async function screenshot(name) {
 }
 
 const results = [];
+let entryHistoryState;
 const counter = "document.querySelector('.glide-counter')?.textContent";
 async function expectPosition(position, count) {
   await waitFor(
@@ -117,6 +118,7 @@ async function open(path, index = 0) {
     "host image list",
   );
   imageQueries.length = 0;
+  entryHistoryState = await evaluate("JSON.stringify(history.state)");
   await evaluate(
     `document.querySelectorAll('.image-card .preview-button button')[${index}].click()`,
   );
@@ -128,8 +130,8 @@ async function open(path, index = 0) {
 async function close() {
   await click(".glide-close-btn");
   await waitFor(
-    "!document.querySelector('.glide-image-viewer')",
-    "viewer cleanup",
+    `!document.querySelector('.glide-image-viewer') && JSON.stringify(history.state) === ${JSON.stringify(entryHistoryState)}`,
+    "viewer and history cleanup",
   );
 }
 try {
@@ -148,6 +150,9 @@ try {
   );
   assert.ok(count >= 300);
   await expectPosition(217, count);
+  const openedHistory = await evaluate(
+    "({ length: history.length, state: JSON.stringify(history.state) })",
+  );
   assert.equal(
     imageQueries.length,
     0,
@@ -189,6 +194,13 @@ try {
     imageQueries.length,
     queriedBeforeReturn,
     "The last page must still be cached",
+  );
+  assert.deepEqual(
+    await evaluate(
+      "({ length: history.length, state: JSON.stringify(history.state) })",
+    ),
+    openedHistory,
+    "Navigation must reuse the same history lease",
   );
   results.push({
     name: "host-page-100",

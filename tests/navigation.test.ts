@@ -553,3 +553,56 @@ it("can leave an out-of-range retained main image when the new browsing set has 
   );
   session?.close("button");
 });
+
+it("cancels collection work at closing while retaining the exit image and opening only the final pending entry", async () => {
+  const pageResult = deferred<{
+    totalCount: number;
+    images: ReturnType<typeof image>[];
+  }>();
+  const exitResult = deferred<void>();
+  let requestSignal: AbortSignal | undefined;
+  const controller = createViewerController(
+    {
+      acquire: () => () => {},
+      data: {
+        page: (_variables, signal) => {
+          requestSignal = signal;
+          return pageResult.promise;
+        },
+        image: async () => null,
+      },
+    },
+    { exit: () => exitResult.promise },
+  );
+  controller.open(entry, "27");
+  const old = controller.getSession();
+  old?.dispatch({ type: "jump", position: 25, source: "position" });
+  old?.dispatch({ type: "jump", position: 27, source: "position" });
+  old?.close("button");
+  expect(requestSignal?.aborted).toBe(true);
+  expect(old?.getSnapshot()).toMatchObject({
+    status: "closing",
+    image: { id: "27" },
+    resources: { dataRequests: 0, queuedDataRequests: 0 },
+  });
+  controller.open(entry, "28");
+  controller.open(entry, "29");
+  pageResult.resolve({ totalCount: 0, images: [] });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(old?.getSnapshot()).toMatchObject({
+    status: "closing",
+    totalCount: 10000,
+    image: { id: "27" },
+  });
+  exitResult.resolve();
+  await vi.waitFor(() =>
+    expect(controller.getSession()?.getSnapshot()).toMatchObject({
+      status: "open",
+      image: { id: "29" },
+    }),
+  );
+  expect(old?.getSnapshot().resources.cachedRecords).toBe(0);
+  expect(old?.dispatch({ type: "next", source: "keyboard" })).toBe("ignored");
+  controller.getSession()?.close("unmount");
+});

@@ -27,6 +27,211 @@ const entry: EntrySnapshot = {
 };
 
 describe("viewer session", () => {
+  it("aborts an in-progress exit on unmount and makes its completion harmless to the next session", async () => {
+    let finishExit: (() => void) | undefined;
+    let exitSignal: AbortSignal | undefined;
+    let released = 0;
+    const controller = createViewerController(
+      {
+        acquire: () => () => {
+          released += 1;
+        },
+      },
+      {
+        exit: (_snapshot, signal) => {
+          exitSignal = signal;
+          return new Promise<void>((resolve) => {
+            finishExit = resolve;
+          });
+        },
+      },
+    );
+    controller.open(entry, "b");
+    const old = controller.getSession();
+    old?.close("button");
+    controller.open(entry, "a");
+    old?.close("unmount");
+    expect(exitSignal?.aborted).toBe(true);
+    expect(controller.getSession()).toBeNull();
+    expect(released).toBe(1);
+    controller.open(entry, "a");
+    const current = controller.getSession();
+    finishExit?.();
+    await Promise.resolve();
+    expect(controller.getSession()).toBe(current);
+    expect(released).toBe(1);
+    current?.close("unmount");
+  });
+
+  it("converges after a rejected external exit animation", async () => {
+    let released = 0;
+    const controller = createViewerController(
+      {
+        acquire: () => () => {
+          released += 1;
+        },
+      },
+      {
+        exit: async () => {
+          throw new Error("Animation interrupted");
+        },
+      },
+    );
+    controller.open(entry, "a");
+    const session = controller.getSession();
+    session?.close("button");
+    await vi.waitFor(() => expect(controller.getSession()).toBeNull());
+    session?.close("error");
+    expect(released).toBe(1);
+    expect(session?.getSnapshot()).toMatchObject({
+      status: "closed",
+      entry: { images: [] },
+      media: {
+        resources: {
+          pendingRequests: 0,
+          thumbnailBytes: 0,
+          thumbnailDecodedBytes: 0,
+        },
+      },
+    });
+  });
+
+  it("reports a timed-out request even when the external request ignores cancellation", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = createViewerController({
+        acquire: () => () => {},
+        thumbnail: {
+          request: () => new Promise(() => {}),
+          decode: async () => {
+            throw new Error("No response");
+          },
+        },
+      });
+      controller.open(entry, "b");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(controller.getSession()?.getSnapshot().media).toMatchObject({
+        status: "failed",
+        resources: { pendingRequests: 0 },
+      });
+      controller.getSession()?.close("unmount");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("immediately converges when unmounted during the closing notification", () => {
+    vi.useFakeTimers();
+    let requestSignal: AbortSignal | undefined;
+    let released = 0;
+    let animations = 0;
+    try {
+      const controller = createViewerController(
+        {
+          acquire: () => () => {
+            released += 1;
+          },
+          thumbnail: {
+            request: (_url, signal) => {
+              requestSignal = signal;
+              return new Promise(() => {});
+            },
+            decode: async () => {
+              throw new Error("No response");
+            },
+          },
+        },
+        {
+          exit: () => {
+            animations += 1;
+            return new Promise(() => {});
+          },
+        },
+      );
+      controller.open(entry, "b");
+      const session = controller.getSession();
+      session?.subscribe(() => {
+        if (session.getSnapshot().status === "closing") {
+          controller.open(entry, "a");
+          session.close("unmount");
+        }
+      });
+      session?.close("button");
+      expect(controller.getSession()).toBeNull();
+      expect(session?.getSnapshot()).toMatchObject({
+        status: "closed",
+        media: { resources: { pendingRequests: 0 } },
+      });
+      expect(requestSignal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(released).toBe(1);
+      expect(animations).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects commands during exit, retains the visible media, and opens only the last pending request", async () => {
+    let finishExit: (() => void) | undefined;
+    let releasedMedia = 0;
+    let releasedBrowser = 0;
+    const controller = createViewerController(
+      {
+        acquire: () => () => {
+          releasedBrowser += 1;
+        },
+        thumbnail: {
+          request: async () => new Response(new Uint8Array([1, 2, 3])),
+          decode: async () => ({
+            url: "data:image/jpeg;base64,AQID",
+            width: 128,
+            height: 96,
+            release() {
+              releasedMedia += 1;
+            },
+          }),
+        },
+      },
+      {
+        exit: () =>
+          new Promise<void>((resolve) => {
+            finishExit = resolve;
+          }),
+      },
+    );
+    controller.open(entry, "b");
+    const old = controller.getSession();
+    await vi.waitFor(() =>
+      expect(old?.getSnapshot().media.status).toBe("ready"),
+    );
+    old?.close("button");
+    expect(old?.getSnapshot()).toMatchObject({
+      status: "closing",
+      media: { url: "data:image/jpeg;base64,AQID" },
+    });
+    expect(old?.dispatch({ type: "close", source: "button" })).toBe("ignored");
+    controller.open(entry, "a");
+    controller.open({ ...entry, generation: 2 }, "b");
+    expect(controller.getSession()).toBe(old);
+    expect(releasedMedia).toBe(0);
+    expect(releasedBrowser).toBe(0);
+    finishExit?.();
+    await vi.waitFor(() =>
+      expect(controller.getSession()?.getSnapshot()).toMatchObject({
+        status: "open",
+        image: { id: "b" },
+        entry: { generation: 2 },
+      }),
+    );
+    expect(releasedMedia).toBe(1);
+    expect(releasedBrowser).toBe(1);
+    const current = controller.getSession();
+    old?.close("unmount");
+    expect(controller.getSession()).toBe(current);
+    current?.close("unmount");
+  });
+
   it.each([
     "download",
     "decoded",
