@@ -260,6 +260,8 @@ export function installImageViewer(
             : snapshot.notice === "wrap-end"
               ? messages.wrapEnd
               : null;
+    const indicatorText = React.useRef("");
+    if (indicator) indicatorText.current = indicator;
     if (snapshot.status !== "open") return null;
     return api.ReactDOM.createPortal(
       <div
@@ -397,11 +399,13 @@ export function installImageViewer(
             </button>
           </div>
         </div>
-        {indicator ? (
-          <output className="glide-action-indicator" aria-live="polite">
-            {indicator}
-          </output>
-        ) : null}
+        <output
+          className={`glide-action-indicator${indicator ? " active" : ""}`}
+          aria-live="polite"
+          aria-hidden={!indicator}
+        >
+          <span>{indicatorText.current}</span>
+        </output>
         {snapshot.dataStatus === "failed" || snapshot.dataRetrying ? (
           <button
             className="glide-media-message glide-retry-message"

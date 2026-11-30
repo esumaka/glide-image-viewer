@@ -40,7 +40,7 @@
   .glide-counter {
     height: 32px; padding: 0 10px; border-radius: 9999px; background: transparent; border: 1px solid transparent;
     display: inline-flex; align-items: center; gap: 0; font-size: 13px; font-weight: 500;
-    font-variant-numeric: tabular-nums; letter-spacing: .2px; margin-left: 6px; color: rgba(255, 255, 255, .85); cursor: pointer;
+    font-variant-numeric: tabular-nums; letter-spacing: .2px; margin-left: 6px; color: rgba(255, 255, 255, .85); cursor: pointer; transition: background-color .16s ease, border-color .16s ease, color .16s ease, transform .12s ease;
     &:hover { background: rgba(255, 255, 255, .1); }
     &:active { background: rgba(255, 255, 255, .22); transform: scale(.94); }
     &.active { background: rgba(100, 181, 246, .25); color: #fff; }
@@ -52,7 +52,7 @@
   .glide-counter-current { color: #fff; font-weight: 600; }
   .glide-counter-divider { color: rgba(255, 255, 255, .5); margin: 0 4px; font-size: 11px; }
   .glide-counter-total { color: rgba(255, 255, 255, .6); }
-  .glide-jump-panel { position: absolute; top: calc(100% + 8px); left: 6px; z-index: 20; height: 32px; display: inline-flex; overflow: hidden; border: 1px solid rgba(255, 255, 255, .14); border-radius: 9999px; background: #171b22; }
+  .glide-jump-panel { position: absolute; top: calc(100% + 8px); left: 6px; z-index: 20; height: 32px; display: inline-flex; overflow: hidden; border: 1px solid rgba(255, 255, 255, .14); border-radius: 9999px; background: #171b22; animation: glide-jump-in .18s cubic-bezier(.16, 1, .3, 1); }
   .glide-jump-panel:focus-within { border-color: rgba(100, 181, 246, .55); }
   .glide-jump-input {
     width: 64px; height: 100%; background: transparent; border: 0; outline: none; color: #fff; font-family: inherit; font-size: 13.5px; font-weight: 600;
@@ -68,7 +68,10 @@
   .glide-nav-zone:hover .glide-nav-icon { background: rgba(45, 46, 49, .45); color: #fff; }
   .glide-nav-zone:active .glide-nav-icon { background: rgba(45, 46, 49, .5); color: #fff; transform: scale(.92); }
   .glide-nav-zone:focus-visible .glide-nav-icon { outline: 2px solid #64b5f6; outline-offset: 2px; }
-  .glide-action-indicator { position: absolute; left: 50%; top: 50%; z-index: 15; transform: translate(-50%, -50%); max-width: calc(100% - 32px); border-radius: 12px; padding: 10px 20px; background: rgba(20, 22, 26, .8); color: #fff; font-size: 14px; text-align: center; pointer-events: none; }
+  .glide-action-indicator { position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 105px); z-index: 20; transform: translate3d(-50%, -8px, 0); max-width: calc(100% - 32px); border: 1px solid rgba(255, 255, 255, .12); border-radius: 9999px; padding: 7px 18px; background: rgba(16, 20, 26, .75); color: #fff; font-size: 13px; font-weight: 500; text-align: center; pointer-events: none; opacity: 0; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; user-select: none; transition: opacity .22s cubic-bezier(.16, 1, .3, 1), transform .22s cubic-bezier(.16, 1, .3, 1); }
+  .glide-action-indicator span { line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .glide-action-indicator.active { opacity: 1; transform: translate3d(-50%, 0, 0); }
+  @keyframes glide-jump-in { from { opacity: 0; transform: translate3d(0, -6px, 0) scale(.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
   .glide-empty-message { padding: 24px; color: #8c93a0; text-align: center; }
   .glide-tool-btn {
     display: inline-flex;
@@ -101,9 +104,10 @@
     pointer-events: none;
   }
   .glide-retry-message { width: fit-content; max-width: calc(100% - 32px); margin: auto; border: 1px solid rgba(255, 255, 255, .14); border-radius: 9999px; padding: 8px 14px; background: #171b22; color: #f4f5f7; cursor: pointer; pointer-events: auto; z-index: 11; }
-  @media (max-width: 767px) { .glide-nav-zone { display: none; } }
+  @media (width < 1024px) { .glide-nav-zone { display: none; } }
 
   @media (prefers-reduced-motion: reduce) {
-    .glide-tool-btn { transition: none; }
+    .glide-tool-btn, .glide-counter, .glide-action-indicator { transition: none; }
+    .glide-jump-panel { animation: none; }
   }
 }
