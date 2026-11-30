@@ -1,3 +1,9 @@
+import {
+  ApolloClient,
+  ApolloLink,
+  InMemoryCache,
+  Observable,
+} from "@apollo/client";
 import React, { act, useMemo } from "react";
 import * as ReactDOM from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -993,4 +999,174 @@ it("follows the public host rating configuration without changing stored metadat
   expect(controller.getSession()?.getSnapshot().image?.rating100).toBe(85);
   expect(reads).toBe(1);
   await act(async () => controller.getSession()?.close("unmount"));
+});
+
+it("edits ratings with preserved invalid input, cancellation and real star commands", async () => {
+  const host = createHost("zh-CN");
+  const saved: (number | null)[] = [];
+  const controller = installImageViewer(host.api, {
+    viewport: () => ({ width: 1440, height: 900 }),
+    acquire: () => () => {},
+    metadata: {
+      rate: async (id, rating100) => {
+        saved.push(rating100);
+        return { id, rating100 };
+      },
+      rating: async (id) => ({ id, rating100: 85 }),
+      synchronize: () => {},
+      failure: () => {},
+    },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root?.render(hostPage(host, "rated", undefined, { rating100: 85 }).element),
+  );
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  expect(document.querySelectorAll(".glide-rating-stars .rated")).toHaveLength(
+    4,
+  );
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>("button.glide-rating-number")
+      ?.click(),
+  );
+  const input = document.querySelector<HTMLInputElement>(".glide-rating-input");
+  expect(input?.value).toBe("4.25");
+  const enter = async (value: string) => {
+    await act(async () => {
+      const field = document.querySelector<HTMLInputElement>(
+        ".glide-rating-input",
+      );
+      if (!field) throw new Error("Rating input unavailable");
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      document
+        .querySelector(".glide-rating-edit")
+        ?.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        ),
+    );
+  };
+  await enter("4.211");
+  expect(
+    document.querySelector<HTMLInputElement>(".glide-rating-input")?.value,
+  ).toBe("4.211");
+  expect(document.querySelector(".glide-rating-error")?.textContent).toContain(
+    "两位小数",
+  );
+  expect(saved).toEqual([]);
+  await enter("4.8");
+  expect(saved).toEqual([96]);
+  expect(document.querySelector(".glide-rating-number")?.textContent).toBe(
+    "4.8",
+  );
+  expect(document.querySelectorAll(".glide-rating-stars .rated")).toHaveLength(
+    5,
+  );
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>("button.glide-rating-number")
+      ?.click(),
+  );
+  await act(async () =>
+    document.querySelector(".glide-rating-input")?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  expect(document.querySelector(".glide-rating-input")).toBeNull();
+  expect(controller.getSession()?.getSnapshot().status).toBe("open");
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        ".glide-rating-stars button:nth-child(2)",
+      )
+      ?.click(),
+  );
+  expect(saved).toEqual([96, 40]);
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>("button.glide-rating-number")
+      ?.click(),
+  );
+  await enter("");
+  expect(saved).toEqual([96, 40, null]);
+  expect(document.querySelector(".glide-rating-number")?.textContent).toBe(
+    "未评分",
+  );
+  await act(async () => controller.getSession()?.close("unmount"));
+});
+
+it.each([
+  ["zh-CN", "编辑评分", "评分保存失败"],
+  ["zh-TW", "編輯評分", "評分儲存失敗"],
+  ["fr-FR", "Edit rating", "Rating could not be saved"],
+])("uses the real host rating adapter and a visible page notification after closing for %s", async (locale, editLabel, failureText) => {
+  const host = createHost(locale);
+  const client = new ApolloClient({
+    cache: new InMemoryCache(),
+    link: new ApolloLink(
+      (operation) =>
+        new Observable((observer) => {
+          if (operation.operationName === "GlideViewerRateImage")
+            observer.error(new Error("Offline"));
+          else {
+            observer.next({
+              data: {
+                findImage: { __typename: "Image", id: "rated", rating100: 60 },
+              },
+            });
+            observer.complete();
+          }
+        }),
+    ),
+  });
+  Object.assign(host.api, {
+    utils: { StashService: { getClient: () => client } },
+  });
+  const controller = installImageViewer(host.api, {
+    viewport: () => ({ width: 1440, height: 900 }),
+    acquire: () => () => {},
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root?.render(hostPage(host, "rated", undefined, { rating100: 85 }).element),
+  );
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  expect(
+    document
+      .querySelector("button.glide-rating-number")
+      ?.getAttribute("aria-label"),
+  ).toBe(editLabel);
+  await act(async () => {
+    controller
+      .getSession()
+      ?.dispatch({
+        type: "set-rating",
+        value: "4.8",
+        system: "stars",
+        source: "rating",
+      });
+    controller.getSession()?.close("unmount");
+  });
+  await vi.waitFor(() => expect(host.notices).toHaveLength(1));
+  expect(host.notices[0]).toContain(failureText);
+  expect(host.notices[0]).toContain("rated (#rated)");
+  expect(document.querySelector(".glide-image-viewer")).toBeNull();
+  expect(client.cache.extract()["Image:rated"]).toMatchObject({
+    rating100: 60,
+  });
+  client.stop();
 });
