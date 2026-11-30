@@ -236,8 +236,13 @@ try {
 
   mode = "fail-both";
   await open();
+  const combinedLabels = [
+    "图片加载失败，点击重试",
+    "圖片載入失敗，點擊重試",
+    "Image loading failed. Click to retry.",
+  ];
   await waitFor(
-    `${retry} && ${image}?.classList.contains('glide-placeholder')`,
+    `${JSON.stringify(combinedLabels)}.includes(${retry}?.textContent) && ${image}?.classList.contains('glide-placeholder')`,
     "combined failure placeholder",
   );
   assert.equal(
