@@ -1,5 +1,16 @@
 import { createBrowsingSet } from "./browsing-set";
 import {
+  createImageMotion,
+  type ImageDisplayTarget,
+  type ImageMotionBoundary,
+} from "./image-motion";
+import {
+  createImageView,
+  type ImageViewCommand,
+  type ImageViewSnapshot,
+  isImageViewCommand,
+} from "./image-view";
+import {
   createMediaResources,
   type MediaSnapshot,
   type ThumbnailBoundary,
@@ -110,7 +121,9 @@ export interface ViewerSnapshot {
   readonly informationOpen: boolean;
   readonly ratingEditable: boolean;
   readonly ratingWrite: RatingWriteSnapshot;
+  readonly extensionOpen: boolean;
   readonly canvas: { readonly width: number; readonly height: number } | null;
+  readonly view: ImageViewSnapshot;
   readonly metadataStatus:
     | "ready"
     | "loading"
@@ -131,9 +144,12 @@ export interface ViewerSession {
   dispatch(command: ViewerCommand): "accepted" | "ignored" | "invalid";
   close(reason: CloseReason): void;
   whenClosed(): Promise<void>;
+  attachImageDisplay(target: ImageDisplayTarget): () => void;
 }
 
 export type ViewerCommand =
+  | ImageViewCommand
+  | { readonly type: "toggle-extension"; readonly source: "menu" }
   | {
       readonly type: "set-rating";
       readonly value: string;
@@ -187,6 +203,7 @@ export interface BrowserLease {
   ): (reason: CloseReason) => void | Promise<void>;
   readonly thumbnail?: ThumbnailBoundary;
   readonly data?: ImageDataBoundary;
+  readonly motion?: ImageMotionBoundary;
   viewport?(): { readonly width: number; readonly height: number };
 }
 
@@ -249,6 +266,8 @@ export function createViewerController(
         return { status: "accepted" };
       }
       let media = createMediaResources(browser.thumbnail);
+      const view = createImageView();
+      const imageMotion = createImageMotion(browser.motion);
       let snapshot: ViewerSnapshot = Object.freeze({
         status: "open",
         ...collection.getSnapshot(),
@@ -256,15 +275,36 @@ export function createViewerController(
         informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
         ratingEditable: writes.enabled,
         ratingWrite: writes.getSnapshot(collection.getSnapshot().image?.id),
+        extensionOpen: (browser.viewport?.().width ?? 0) >= 1024,
         canvas: null,
+        view: view.getSnapshot(),
       });
+      const presentImage = (animate = false, snapPrevious = false) => {
+        const zoom = snapshot.view.zoom;
+        const size = snapshot.media.dimensions;
+        imageMotion.present(
+          snapshot.view.enabled && zoom !== null && size
+            ? {
+                ...size,
+                zoom,
+                rotation: snapshot.view.rotation,
+                offset: snapshot.view.offset,
+              }
+            : null,
+          animate,
+          snapPrevious,
+        );
+      };
       const listeners = new Set<() => void>();
+      let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
       const publishSession = () => {
         for (const listener of listeners) listener();
       };
       const onMedia = () => {
         if (snapshot.status !== "open") return;
         snapshot = Object.freeze({ ...snapshot, media: media.getSnapshot() });
+        snapshot = Object.freeze({ ...snapshot, view: view.update(snapshot) });
+        presentImage();
         publishSession();
       };
       let unsubscribeMedia = media.subscribe(onMedia);
@@ -290,6 +330,11 @@ export function createViewerController(
           media.dispose();
           media = createMediaResources(browser.thumbnail);
           snapshot = Object.freeze({ ...snapshot, media: media.getSnapshot() });
+          snapshot = Object.freeze({
+            ...snapshot,
+            view: view.update(snapshot, "selection"),
+          });
+          presentImage();
           unsubscribeMedia = media.subscribe(onMedia);
         }
         media.start(mediaSource(next));
@@ -318,6 +363,8 @@ export function createViewerController(
       const session: ViewerSession = {
         getSnapshot: () => snapshot,
         whenClosed: () => closed,
+        attachImageDisplay: (target) =>
+          snapshot.status === "open" ? imageMotion.attach(target) : () => {},
         subscribe(listener) {
           listeners.add(listener);
           return () => {
@@ -351,6 +398,38 @@ export function createViewerController(
             writes.submit(image, rating100);
             return "accepted";
           }
+          if (isImageViewCommand(command)) {
+            const result = view.dispatch(command, snapshot);
+            if (result === "accepted") {
+              snapshot = Object.freeze({
+                ...snapshot,
+                view: view.getSnapshot(),
+              });
+              presentImage(
+                command.type !== "toggle-zoom-lock",
+                command.type === "set-rotation",
+              );
+              clearTimeout(feedbackTimer);
+              feedbackTimer = setTimeout(() => {
+                if (snapshot.status !== "open") return;
+                snapshot = Object.freeze({
+                  ...snapshot,
+                  view: view.clearFeedback(),
+                });
+                publishSession();
+              }, 1500);
+              publishSession();
+            }
+            return result;
+          }
+          if (command.type === "toggle-extension") {
+            snapshot = Object.freeze({
+              ...snapshot,
+              extensionOpen: !snapshot.extensionOpen,
+            });
+            publishSession();
+            return "accepted";
+          }
           if (command.type === "retry-media")
             return media.retry(command.target);
           if (command.type === "measure-canvas") {
@@ -372,6 +451,11 @@ export function createViewerController(
                 height: command.height,
               }),
             });
+            snapshot = Object.freeze({
+              ...snapshot,
+              view: view.update(snapshot, "geometry"),
+            });
+            presentImage();
             publishSession();
             return "accepted";
           }
@@ -412,6 +496,8 @@ export function createViewerController(
           unsubscribeMedia();
           unsubscribeCollection();
           unsubscribeWrites();
+          imageMotion.dispose();
+          clearTimeout(feedbackTimer);
           media.stop();
           collection.stop();
           snapshot = Object.freeze({

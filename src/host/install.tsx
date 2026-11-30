@@ -7,6 +7,7 @@ import IconX from "@tabler/icons-react/dist/esm/icons/IconX.mjs";
 import type { ReactNode } from "react";
 import placeholderSvg from "../assets/placeholder-main.svg?raw";
 import type { MetadataWriteBoundary } from "../metadata-writes";
+import { createImageControls, imageViewFeedback } from "../ui/image-controls";
 import { createInformationPanel } from "../ui/information-panel";
 import { messagesFor } from "../ui/messages";
 import {
@@ -15,6 +16,7 @@ import {
   type EntrySnapshot,
   type ViewerSession,
 } from "../viewer-session";
+import { createBrowserImageDisplayTarget } from "./image-motion";
 import type {
   FilteredListProps,
   HostFilterModel,
@@ -99,6 +101,7 @@ export function installImageViewer(
   });
   installed[installation] = controller;
   const InformationPanel = createInformationPanel(api);
+  const ImageControls = createImageControls(api);
   const Scope = React.createContext<ListScope | null>(null);
   const Entry = React.createContext<EntrySnapshot | null>(null);
   const recoveries = new WeakMap<ViewerSession, () => void>();
@@ -246,6 +249,14 @@ export function installImageViewer(
     const { locale } = api.libraries.Intl.useIntl();
     const messages = messagesFor(locale);
     const canvas = React.useRef<HTMLDivElement>(null);
+    const imageDisplay = React.useRef<HTMLImageElement>(null);
+    const empty = snapshot.dataStatus === "empty";
+    React.useLayoutEffect(() => {
+      if (empty || !imageDisplay.current) return;
+      return session.attachImageDisplay(
+        createBrowserImageDisplayTarget(imageDisplay.current),
+      );
+    }, [session, empty]);
     React.useLayoutEffect(() => {
       const node = canvas.current;
       if (!node) return;
@@ -289,7 +300,8 @@ export function installImageViewer(
       return () => document.removeEventListener("pointerdown", dismiss);
     }, [jumpOpen]);
     const indicator =
-      snapshot.notice === "invalid-position"
+      imageViewFeedback(snapshot.view, messages) ??
+      (snapshot.notice === "invalid-position"
         ? messages.invalidPosition.replace(
             "{total}",
             String(snapshot.totalCount),
@@ -300,7 +312,7 @@ export function installImageViewer(
             ? messages.wrapStart
             : snapshot.notice === "wrap-end"
               ? messages.wrapEnd
-              : null;
+              : null);
     const indicatorText = React.useRef("");
     if (indicator) indicatorText.current = indicator;
     const mediaIssues = (["thumbnail", "original"] as const).filter(
@@ -317,7 +329,7 @@ export function installImageViewer(
     if (snapshot.status === "closed") return null;
     return api.ReactDOM.createPortal(
       <div
-        className={`glide-image-viewer${snapshot.informationOpen ? " glide-information-open" : ""}`}
+        className={`glide-image-viewer${snapshot.informationOpen ? " glide-information-open" : ""}${snapshot.extensionOpen ? " glide-extension-open" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={messages.viewer}
@@ -336,6 +348,7 @@ export function installImageViewer(
               <p className="glide-empty-message">{messages.empty}</p>
             ) : (
               <img
+                ref={imageDisplay}
                 className={`glide-main-media${snapshot.media.url ? "" : " glide-placeholder"}`}
                 src={
                   snapshot.media.url ??
@@ -559,6 +572,11 @@ export function installImageViewer(
               >
                 <IconInfoCircle size={20} stroke={1.8} aria-hidden="true" />
               </button>
+              <ImageControls
+                session={session}
+                snapshot={snapshot}
+                locale={locale}
+              />
               <button
                 className="glide-tool-btn glide-close-btn"
                 type="button"

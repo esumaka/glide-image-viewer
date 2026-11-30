@@ -15,6 +15,8 @@ type CollectionSnapshot = Omit<
   | "canvas"
   | "ratingEditable"
   | "ratingWrite"
+  | "view"
+  | "extensionOpen"
 >;
 interface CachedImage {
   readonly image: ViewerImage | null;
