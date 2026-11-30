@@ -1151,14 +1151,12 @@ it.each([
       ?.getAttribute("aria-label"),
   ).toBe(editLabel);
   await act(async () => {
-    controller
-      .getSession()
-      ?.dispatch({
-        type: "set-rating",
-        value: "4.8",
-        system: "stars",
-        source: "rating",
-      });
+    controller.getSession()?.dispatch({
+      type: "set-rating",
+      value: "4.8",
+      system: "stars",
+      source: "rating",
+    });
     controller.getSession()?.close("unmount");
   });
   await vi.waitFor(() => expect(host.notices).toHaveLength(1));

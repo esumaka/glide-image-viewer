@@ -403,6 +403,13 @@ try {
       (await graphql(read, { id: imageId })).findImage.rating100 === 100,
     "closed-session final rating",
   );
+  await until(
+    () =>
+      evaluate(
+        `PluginApi.utils.StashService.getClient().cache.extract()['Image:${imageId}']?.rating100 === 100`,
+      ),
+    "closed-session accepted cache rating",
+  );
   await writeFile(
     `${output}/held-queued-write.json`,
     JSON.stringify(queued, null, 2),
@@ -523,9 +530,15 @@ try {
       () => {},
     );
   if (original) {
-    await evaluate(`${controller}.getSession()?.close('unmount')`).catch(
-      () => {},
+    await evaluate(`(async () => {
+      const active=${controller}.getSession(); active?.close('unmount'); await active?.whenClosed();
+      ${controller}.open({listId:'rating-cleanup',generation:1,kind:'images',variables:{filter:{page:1,per_page:1},image_filter:{}},totalCount:1,images:[{id:${JSON.stringify(imageId)},paths:{thumbnail:null,image:null},visual_files:[],title:null,code:null,date:null,photographer:null,details:null,urls:[],rating100:null,o_counter:0,performers:[],galleries:[],studio:null,tags:[]}]},${JSON.stringify(imageId)});
+    })()`);
+    await waitFor(
+      `${snapshot}?.ratingWrite.pending === 0`,
+      "submitted rating queue cleanup",
     );
+    await evaluate(`${controller}.getSession()?.close('unmount')`);
     await graphql(update, {
       input: { id: imageId, rating100: original.rating100 },
     });

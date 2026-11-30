@@ -24,6 +24,11 @@ export function createHostMetadataBoundary(
   const mutate = client?.mutate?.bind(client);
   const cache = client?.cache;
   if (!client || !mutate || !cache) return undefined;
+  const release =
+    "release" in cache && typeof cache.release === "function"
+      ? cache.release.bind(cache)
+      : undefined;
+  if (!release) return undefined;
   return {
     async rate(id, rating100, signal) {
       const result = await mutate<
@@ -67,7 +72,7 @@ export function createHostMetadataBoundary(
           rating100: fields.rating100,
         },
       });
-      cache.release(id);
+      release(id);
       if (invalidate)
         cache.evict({ id: "ROOT_QUERY", fieldName: "findImages" });
     },
