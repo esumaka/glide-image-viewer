@@ -50,6 +50,41 @@ it("keeps placeholder operations disabled even when original dimensions are alre
   session?.close("button");
 });
 
+it.each([
+  "download",
+  "decode",
+] as const)("does not start media work if closing begins synchronously during a %s notification", async (phase) => {
+  vi.useFakeTimers();
+  const request = vi.fn(async () => downloaded());
+  const decode = vi.fn(async () => ({
+    url: "data:unused",
+    width: 1,
+    height: 1,
+    release() {},
+  }));
+  const controller = createViewerController({
+    acquire: (session) => {
+      session.subscribe(() => {
+        if (session.getSnapshot().media.thumbnail[phase] === "loading")
+          session.close("unmount");
+      });
+      return () => {};
+    },
+    thumbnail: { request, decode },
+  });
+  try {
+    controller.open(entry(), "1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(controller.getSession()).toBeNull();
+    expect(request).toHaveBeenCalledTimes(phase === "download" ? 0 : 1);
+    expect(decode).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    controller.getSession()?.close("unmount");
+    vi.useRealTimers();
+  }
+});
+
 it("keeps the thumbnail visible until the original has decoded", async () => {
   const original = deferred<{
     url: string;

@@ -166,7 +166,7 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
     current.state = idle();
   }
   async function load(current: Resource, retrying = false) {
-    if (!boundary || !current.url) return;
+    if (disposed || stopped || !boundary || !current.url) return;
     const abort = new AbortController();
     current.abort = abort;
     const valid = () =>
@@ -202,6 +202,7 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
       failure: null,
     });
     publish();
+    if (!valid()) return;
     watch();
     try {
       if (!current.blob) {
@@ -279,6 +280,7 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
         });
         publish();
       }
+      if (!valid()) return;
       const content = await boundary.decode(current.blob, abort.signal);
       const estimate = content.width * content.height * 4;
       if (
