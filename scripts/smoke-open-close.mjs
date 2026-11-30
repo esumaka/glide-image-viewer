@@ -101,7 +101,7 @@ try {
       `${name} image`,
     );
     const opened = await evaluate(
-      "({url:location.href,count:document.querySelectorAll('.glide-image-viewer').length,source:document.querySelector('.glide-image-viewer img').src.startsWith('data:image/'),alt:document.querySelector('.glide-image-viewer img').alt,overflow:document.body.style.overflow,close:document.querySelector('.glide-image-viewer button').getAttribute('aria-label')})",
+      "({url:location.href,count:document.querySelectorAll('.glide-image-viewer').length,source:document.querySelector('.glide-image-viewer img').src.startsWith('data:image/'),alt:document.querySelector('.glide-image-viewer img').alt,overflow:document.body.style.overflow,close:document.querySelector('.glide-image-viewer .glide-close-btn').getAttribute('aria-label')})",
     );
     assert.equal(opened.url, before.url);
     assert.equal(opened.count, 1);
@@ -109,7 +109,7 @@ try {
     assert.equal(opened.overflow, "hidden");
     await screenshot(`01-${name}-desktop`);
     await evaluate(
-      "document.querySelector('.glide-image-viewer button').click()",
+      "document.querySelector('.glide-image-viewer .glide-close-btn').click()",
     );
     await waitFor(
       "!document.querySelector('.glide-image-viewer')",
@@ -137,7 +137,7 @@ try {
       "repeat open",
     );
     await evaluate(
-      "document.querySelector('.glide-image-viewer button').click()",
+      "document.querySelector('.glide-image-viewer .glide-close-btn').click()",
     );
     await waitFor(
       "!document.querySelector('.glide-image-viewer')",
@@ -158,11 +158,11 @@ try {
     "document.querySelector('.image-card .preview-button button').click()",
   );
   await waitFor(
-    "document.querySelector('.glide-image-viewer button')",
+    "document.querySelector('.glide-image-viewer .glide-close-btn')",
     "Esc open",
   );
   await evaluate(
-    "document.querySelector('.glide-image-viewer button').focus()",
+    "document.querySelector('.glide-image-viewer .glide-close-btn').focus()",
   );
   await send("Input.dispatchKeyEvent", {
     type: "keyDown",

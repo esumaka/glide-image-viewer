@@ -50,6 +50,16 @@ export function createBrowserLease(
           session.close("escape");
         }
         if (
+          event.type === "keydown" &&
+          (event.key === "ArrowLeft" || event.key === "ArrowRight")
+        ) {
+          event.preventDefault();
+          session.dispatch({
+            type: event.key === "ArrowLeft" ? "previous" : "next",
+            source: "keyboard",
+          });
+        }
+        if (
           event.key.length === 1 ||
           [
             "Escape",

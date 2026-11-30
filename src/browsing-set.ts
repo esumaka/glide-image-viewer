@@ -1,4 +1,28 @@
-import type { EntrySnapshot } from "./viewer-session";
+import type {
+  EntrySnapshot,
+  ImageDataBoundary,
+  ViewerCommand,
+  ViewerImage,
+  ViewerSnapshot,
+} from "./viewer-session";
+
+type CollectionSnapshot = Omit<ViewerSnapshot, "status" | "media">;
+interface CachedImage {
+  readonly image: ViewerImage | null;
+  readonly status: "ready" | "failed" | "unavailable" | "retrying";
+  readonly version: number;
+}
+interface DataRequest {
+  readonly abort: AbortController;
+  readonly first: number;
+  readonly last: number;
+  readonly requestedAt: number;
+  readonly page: number;
+  readonly imageId?: string;
+  selection: number;
+  started: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+}
 
 function readonlyCopy<T>(value: T): T {
   const copy: T = JSON.parse(JSON.stringify(value));
@@ -12,13 +36,18 @@ function readonlyCopy<T>(value: T): T {
   return copy;
 }
 
-export function createBrowsingSet(entry: EntrySnapshot, imageId: string) {
+export function createBrowsingSet(
+  entry: EntrySnapshot,
+  imageId: string,
+  boundary?: ImageDataBoundary,
+) {
   const index = entry.images.findIndex((image) => image.id === imageId);
   const { page, per_page: perPage, sort } = entry.variables.filter;
   const offset = entry.imageOffset ?? 0;
-  const position = (page - 1) * perPage + offset + index + 1;
+  let position = (page - 1) * perPage + offset + index + 1;
   if (
     index < 0 ||
+    !imageId ||
     !entry.listId ||
     !Number.isSafeInteger(entry.generation) ||
     !Number.isSafeInteger(page) ||
@@ -36,26 +65,397 @@ export function createBrowsingSet(entry: EntrySnapshot, imageId: string) {
     sort === "random_-1"
   )
     return null;
+
   const start = Math.max(0, Math.min(index - 500, entry.images.length - 1000));
-  const initialEntry: EntrySnapshot = readonlyCopy({
+  const context = readonlyCopy({
     ...entry,
-    images: entry.images.slice(start, start + 1000),
+    images: [],
     imageOffset: offset + start,
   });
-  const image = initialEntry.images[index - start];
-  if (!image) return null;
-  let snapshot = Object.freeze({
-    entry: initialEntry,
-    image,
+  const records = new Map<number, CachedImage>();
+  for (let at = start; at < Math.min(start + 1000, entry.images.length); at++) {
+    const image = entry.images[at];
+    if (image)
+      records.set((page - 1) * perPage + offset + at + 1, {
+        image: readonlyCopy(image),
+        status: "ready",
+        version: 0,
+      });
+  }
+  const listeners = new Set<() => void>();
+  const requests = new Map<string, DataRequest>();
+  let disposed = false;
+  let sequence = 0;
+  let selection = 0;
+  let selectionKind: "jump" | "step" = "step";
+  let acceptedTotal = 0;
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let snapshot: CollectionSnapshot = Object.freeze({
+    entry: context,
+    image: records.get(position)?.image ?? null,
+    dataStatus: "ready",
+    dataRetrying: false,
+    positionValid: true,
+    notice: null,
     position,
     totalCount: entry.totalCount,
+    resources: counts(),
   });
-  return {
-    getSnapshot: () => snapshot,
-    dispose() {
+
+  function counts() {
+    const running = [...requests.values()].filter(
+      (request) => request.started,
+    ).length;
+    return Object.freeze({
+      cachedRecords: records.size,
+      dataRequests: running,
+      queuedDataRequests: requests.size - running,
+    });
+  }
+  function trim() {
+    while (records.size > 1000) {
+      const victim = [...records.keys()].find(
+        (at) => Math.abs(at - position) > 25,
+      );
+      if (victim === undefined) break;
+      records.delete(victim);
+    }
+  }
+  function dataStatus(): CollectionSnapshot["dataStatus"] {
+    if (snapshot.totalCount === 0) return "empty";
+    const record = records.get(position);
+    if (record?.status === "failed" || record?.status === "unavailable")
+      return record.status;
+    return !record?.image || (boundary && !("thumbnail" in record.image.paths))
+      ? "loading"
+      : "ready";
+  }
+  function publish() {
+    trim();
+    snapshot = Object.freeze({
+      ...snapshot,
+      position,
+      positionValid: snapshot.totalCount > 0 && position <= snapshot.totalCount,
+      dataStatus: dataStatus(),
+      dataRetrying: records.get(position)?.status === "retrying",
+      entry: Object.freeze({
+        ...context,
+        images: Object.freeze(
+          [...records.values()].flatMap((record) =>
+            record.image ? [record.image] : [],
+          ),
+        ),
+      }),
+      resources: counts(),
+    });
+    for (const listener of listeners) listener();
+  }
+  function notify(notice: CollectionSnapshot["notice"]) {
+    clearTimeout(noticeTimer);
+    snapshot = Object.freeze({ ...snapshot, notice });
+    if (notice)
+      noticeTimer = setTimeout(() => {
+        snapshot = Object.freeze({ ...snapshot, notice: null });
+        publish();
+      }, 1500);
+  }
+  function cancel(key: string, request: DataRequest) {
+    requests.delete(key);
+    clearTimeout(request.timer);
+    request.abort.abort();
+  }
+  function cancelOutsideRange() {
+    for (const [key, request] of requests) {
+      const outsideWindow =
+        request.last < position - 25 || request.first > position + 25;
+      const queuedForAnotherPosition =
+        !request.started &&
+        (position < request.first || position > request.last);
+      if (outsideWindow || queuedForAnotherPosition) cancel(key, request);
+    }
+  }
+  function markFailed(request: DataRequest) {
+    const at = request.imageId
+      ? request.requestedAt
+      : position >= request.first && position <= request.last
+        ? position
+        : request.requestedAt;
+    const record = records.get(at);
+    if (!record?.image || !("thumbnail" in record.image.paths))
+      records.set(at, {
+        image: record?.image ?? null,
+        status: "failed",
+        version: record?.version ?? 0,
+      });
+  }
+  function merge(at: number, value: ViewerImage, order: number) {
+    const previous = records.get(at);
+    if (previous?.image && previous.image.id !== value.id) return;
+    if (previous && previous.version > order) return;
+    const update = readonlyCopy(value);
+    records.set(at, {
+      image: readonlyCopy({
+        ...previous?.image,
+        ...update,
+        paths: { ...previous?.image?.paths, ...update.paths },
+      }),
+      status: previous?.status === "unavailable" ? "unavailable" : "ready",
+      version: order,
+    });
+  }
+  function ensure() {
+    if (disposed || snapshot.totalCount === 0 || position > snapshot.totalCount)
+      return;
+    const record = records.get(position);
+    if (record?.status === "failed" || record?.status === "unavailable") return;
+    const existing = record?.image;
+    if (existing && ("thumbnail" in existing.paths || !boundary)) return;
+    if (!boundary) {
+      records.set(position, { image: null, status: "failed", version: 0 });
+      publish();
+      return;
+    }
+    const requestedPage = Math.floor((position - 1) / 50) + 1;
+    const key = existing ? `image:${existing.id}` : `page:${requestedPage}`;
+    const pending = requests.get(key);
+    if (pending) {
+      pending.selection = selection;
+      return;
+    }
+    requests.set(key, {
+      abort: new AbortController(),
+      first: existing ? position : (requestedPage - 1) * 50 + 1,
+      last: existing ? position : requestedPage * 50,
+      requestedAt: position,
+      page: requestedPage,
+      imageId: existing?.id,
+      selection,
+      started: false,
+    });
+    pump();
+    publish();
+  }
+  function pump() {
+    if (disposed) return;
+    while (
+      [...requests.values()].filter((request) => request.started).length < 2
+    ) {
+      const next = [...requests]
+        .filter(([, request]) => !request.started)
+        .sort(([, a], [, b]) => {
+          const distance = (request: DataRequest) =>
+            Math.max(request.first - position, position - request.last, 0);
+          return distance(a) - distance(b);
+        })[0];
+      if (!next) return;
+      next[1].started = true;
+      void run(next[0], next[1]);
+    }
+  }
+  function acceptTotal(count: number, order: number, request: DataRequest) {
+    if (order <= acceptedTotal) return false;
+    acceptedTotal = order;
+    snapshot = Object.freeze({ ...snapshot, totalCount: count });
+    if (position > count) {
+      notify("list-changed");
+      if (
+        request.selection === selection &&
+        selectionKind === "jump" &&
+        count > 0
+      )
+        position = count;
+    }
+    if (count === 0) {
+      records.clear();
+      for (const [key, other] of requests)
+        if (other !== request) cancel(key, other);
+    }
+    return true;
+  }
+  async function run(key: string, request: DataRequest) {
+    if (!boundary) return;
+    const order = ++sequence;
+    const valid = () =>
+      !disposed &&
+      !request.abort.signal.aborted &&
+      requests.get(key) === request;
+    request.timer = setTimeout(() => {
+      if (!valid()) return;
+      markFailed(request);
+      cancel(key, request);
+      pump();
+      publish();
+    }, 30_000);
+    let followup = false;
+    try {
+      if (request.imageId) {
+        const response = await boundary.image(
+          request.imageId,
+          request.abort.signal,
+        );
+        if (!valid()) return;
+        if (
+          response &&
+          (response.id !== request.imageId || !("thumbnail" in response.paths))
+        )
+          throw new Error(
+            "The image response is incomplete or has an unexpected ID.",
+          );
+        for (const [at, record] of records) {
+          if (record.image?.id !== request.imageId || record.version > order)
+            continue;
+          if (response) merge(at, response, order);
+          else
+            records.set(at, {
+              ...record,
+              status: "unavailable",
+              version: order,
+            });
+        }
+      } else {
+        const response = await boundary.page(
+          {
+            ...context.variables,
+            filter: {
+              ...context.variables.filter,
+              page: request.page,
+              per_page: 50,
+            },
+          },
+          request.abort.signal,
+        );
+        if (!valid()) return;
+        if (
+          !Number.isSafeInteger(response.totalCount) ||
+          response.totalCount < 0 ||
+          response.images.length > 50
+        )
+          throw new Error("The image page response is invalid.");
+        response.images.forEach((value, index) => {
+          const at = (request.page - 1) * 50 + index + 1;
+          if (at <= response.totalCount) merge(at, value, order);
+        });
+        const previousPosition = position;
+        acceptTotal(response.totalCount, order, request);
+        followup =
+          position !== previousPosition && !records.get(position)?.image;
+        if (
+          position >= request.first &&
+          position <= request.last &&
+          position <= snapshot.totalCount
+        ) {
+          if (!records.get(position)?.image) markFailed(request);
+          else if (
+            !("thumbnail" in (records.get(position)?.image?.paths ?? {}))
+          )
+            followup = true;
+        }
+      }
       snapshot = Object.freeze({
         ...snapshot,
-        entry: Object.freeze({ ...snapshot.entry, images: Object.freeze([]) }),
+        image:
+          snapshot.totalCount === 0
+            ? null
+            : (records.get(position)?.image ??
+              (position > snapshot.totalCount ? snapshot.image : null)),
+      });
+    } catch {
+      if (valid()) markFailed(request);
+    } finally {
+      if (requests.get(key) === request) {
+        clearTimeout(request.timer);
+        requests.delete(key);
+        cancelOutsideRange();
+        if (followup) ensure();
+        pump();
+        publish();
+      }
+    }
+  }
+  publish();
+  return {
+    getSnapshot: () => snapshot,
+    start: ensure,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    select(
+      command: Exclude<ViewerCommand, { type: "close" }>,
+    ): "accepted" | "ignored" | "invalid" {
+      if (disposed) return "ignored";
+      if (command.type === "retry-data") {
+        const failed = records.get(position);
+        if (failed?.status !== "failed") return "ignored";
+        records.set(position, { ...failed, status: "retrying" });
+        ensure();
+        return "accepted";
+      }
+      const target =
+        command.type === "jump"
+          ? command.position
+          : position > snapshot.totalCount
+            ? command.type === "next"
+              ? 1
+              : snapshot.totalCount
+            : position + (command.type === "next" ? 1 : -1);
+      if (
+        command.type === "jump" &&
+        (!Number.isSafeInteger(target) ||
+          target < 1 ||
+          target > snapshot.totalCount)
+      ) {
+        notify("invalid-position");
+        publish();
+        return "invalid";
+      }
+      if (
+        snapshot.totalCount === 0 ||
+        (snapshot.totalCount === 1 && position === 1)
+      )
+        return "ignored";
+      selection++;
+      selectionKind = command.type === "jump" ? "jump" : "step";
+      notify(
+        target > snapshot.totalCount
+          ? "wrap-start"
+          : target < 1
+            ? "wrap-end"
+            : null,
+      );
+      position =
+        target > snapshot.totalCount
+          ? 1
+          : target < 1
+            ? snapshot.totalCount
+            : target;
+      cancelOutsideRange();
+      const cached = records.get(position);
+      if (cached) {
+        records.delete(position);
+        records.set(position, cached);
+      }
+      snapshot = Object.freeze({ ...snapshot, image: cached?.image ?? null });
+      ensure();
+      pump();
+      publish();
+      return "accepted";
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      clearTimeout(noticeTimer);
+      for (const [key, request] of requests) cancel(key, request);
+      records.clear();
+      listeners.clear();
+      snapshot = Object.freeze({
+        ...snapshot,
+        entry: Object.freeze({ ...context, images: Object.freeze([]) }),
+        image: null,
+        dataRetrying: false,
+        resources: counts(),
       });
     },
   };

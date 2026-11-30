@@ -19,6 +19,7 @@
     "@tabler/icons-react": "3.51.0"
   },
   "devDependencies": {
+    "@apollo/client": "3.14.1",
     "@biomejs/biome": "2.3.8",
     "@rollup/plugin-commonjs": "29.0.3",
     "@rollup/plugin-node-resolve": "16.0.3",
@@ -26,6 +27,7 @@
     "@types/node": "22.15.30",
     "@types/react": "18.3.31",
     "@types/react-dom": "18.3.7",
+    "graphql": "16.14.2",
     "jsdom": "26.1.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",

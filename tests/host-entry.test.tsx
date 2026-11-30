@@ -119,6 +119,68 @@ function hostPage(
 }
 
 describe("host entry", () => {
+  it.each([
+    ["zh-CN", "下一张", "跳转到图片", "请输入 1–72 的整数"],
+    ["zh-TW", "下一張", "跳至圖片", "請輸入 1–72 的整數"],
+    [
+      "de-DE",
+      "Next image",
+      "Jump to an image",
+      "Enter a whole number from 1–72",
+    ],
+  ])("offers working navigation and range feedback for %s", async (locale, nextLabel, jumpLabel, invalidMessage) => {
+    const host = createHost(locale);
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+      data: {
+        page: async () => ({
+          totalCount: 72,
+          images: Array.from({ length: 50 }, (_, index) => ({
+            id: String(index + 1),
+            paths: { thumbnail: null },
+          })),
+        }),
+        image: async () => null,
+      },
+    });
+    const page = hostPage(host);
+    const container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+    await act(async () => root?.render(page.element));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    expect(document.querySelector(".glide-counter")?.textContent).toContain(
+      "26/72",
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(`button[aria-label='${nextLabel}']`)
+        ?.click(),
+    );
+    expect(controller.getSession()?.getSnapshot()).toMatchObject({
+      position: 27,
+      image: { id: "27" },
+    });
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(`button[aria-label='${jumpLabel}']`)
+        ?.click(),
+    );
+    expect(document.querySelector(".glide-jump-input")).not.toBeNull();
+    await act(async () =>
+      document
+        .querySelector<HTMLFormElement>(".glide-jump-panel")
+        ?.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(document.querySelector(".glide-action-indicator")?.textContent).toBe(
+      invalidMessage,
+    );
+    await act(async () => controller.getSession()?.close("button"));
+  });
+
   it("captures a host query made before the list becomes visible without rerunning its filter hook", async () => {
     const host = createHost();
     const controller = installImageViewer(host.api, {
@@ -414,7 +476,7 @@ describe("host entry", () => {
     await act(async () =>
       document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
     );
-    expect(controller.getSession()?.getSnapshot().image.id).toBe("images-1");
+    expect(controller.getSession()?.getSnapshot().image?.id).toBe("images-1");
     expect(document.querySelectorAll(".glide-image-viewer")).toHaveLength(1);
     expect(document.querySelector("[data-other-plugin]")).not.toBeNull();
     expect(page.previews()).toBe(0);
@@ -465,7 +527,7 @@ describe("host entry", () => {
     expect(document.activeElement).toBe(input);
     expect(
       document
-        .querySelector(".glide-image-viewer button")
+        .querySelector(".glide-image-viewer .glide-close-btn")
         ?.getAttribute("aria-label"),
     ).toBe(closeLabel);
     await act(async () => controller.getSession()?.close("button"));

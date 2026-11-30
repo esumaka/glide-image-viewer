@@ -35,6 +35,41 @@
   }
 
   .glide-top-toolbar { height: 56px; display: flex; align-items: center; padding: 0 12px; }
+  .glide-close-btn { margin-left: auto; }
+  .glide-counter-wrapper { position: relative; display: inline-flex; align-items: center; pointer-events: auto; }
+  .glide-counter {
+    height: 32px; padding: 0 10px; border-radius: 9999px; background: transparent; border: 1px solid transparent;
+    display: inline-flex; align-items: center; gap: 0; font-size: 13px; font-weight: 500;
+    font-variant-numeric: tabular-nums; letter-spacing: .2px; margin-left: 6px; color: rgba(255, 255, 255, .85); cursor: pointer;
+    &:hover { background: rgba(255, 255, 255, .1); }
+    &:active { background: rgba(255, 255, 255, .22); transform: scale(.94); }
+    &.active { background: rgba(100, 181, 246, .25); color: #fff; }
+    &:focus-visible { outline: 2px solid #64b5f6; outline-offset: 2px; }
+    &:disabled { cursor: default; }
+    svg { margin-left: 5px; color: rgba(255, 255, 255, .45); }
+    &.active svg { transform: rotate(180deg); color: #64b5f6; }
+  }
+  .glide-counter-current { color: #fff; font-weight: 600; }
+  .glide-counter-divider { color: rgba(255, 255, 255, .5); margin: 0 4px; font-size: 11px; }
+  .glide-counter-total { color: rgba(255, 255, 255, .6); }
+  .glide-jump-panel { position: absolute; top: calc(100% + 8px); left: 6px; z-index: 20; height: 32px; display: inline-flex; overflow: hidden; border: 1px solid rgba(255, 255, 255, .14); border-radius: 9999px; background: #171b22; }
+  .glide-jump-panel:focus-within { border-color: rgba(100, 181, 246, .55); }
+  .glide-jump-input {
+    width: 64px; height: 100%; background: transparent; border: 0; outline: none; color: #fff; font-family: inherit; font-size: 13.5px; font-weight: 600;
+    text-align: center; font-variant-numeric: tabular-nums; padding: 0 6px 0 10px; appearance: textfield;
+    &::-webkit-outer-spin-button, &::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  }
+  .glide-jump-button { width: 32px; height: 100%; flex-shrink: 0; border: 0; background: rgba(100, 181, 246, .35); color: #90caf9; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+  .glide-jump-button:active { background: rgba(100, 181, 246, .48); color: #fff; }
+  .glide-nav-zone { position: absolute; top: 0; bottom: 0; width: 96px; display: flex; align-items: center; z-index: 5; padding: 0; margin: 0; background: transparent; border: 0; cursor: pointer; }
+  .glide-nav-left { left: 0; justify-content: flex-start; padding-left: 20px; }
+  .glide-nav-right { right: 0; justify-content: flex-end; padding-right: 20px; }
+  .glide-nav-icon { width: 44px; height: 44px; min-width: 44px; border-radius: 9999px; background: rgba(45, 46, 49, .3); color: rgba(255, 255, 255, .75); display: flex; align-items: center; justify-content: center; }
+  .glide-nav-zone:hover .glide-nav-icon { background: rgba(45, 46, 49, .45); color: #fff; }
+  .glide-nav-zone:active .glide-nav-icon { background: rgba(45, 46, 49, .5); color: #fff; transform: scale(.92); }
+  .glide-nav-zone:focus-visible .glide-nav-icon { outline: 2px solid #64b5f6; outline-offset: 2px; }
+  .glide-action-indicator { position: absolute; left: 50%; top: 50%; z-index: 15; transform: translate(-50%, -50%); max-width: calc(100% - 32px); border-radius: 12px; padding: 10px 20px; background: rgba(20, 22, 26, .8); color: #fff; font-size: 14px; text-align: center; pointer-events: none; }
+  .glide-empty-message { padding: 24px; color: #8c93a0; text-align: center; }
   .glide-tool-btn {
     display: inline-flex;
     align-items: center;
@@ -65,6 +100,8 @@
     text-align: center;
     pointer-events: none;
   }
+  .glide-retry-message { width: fit-content; max-width: calc(100% - 32px); margin: auto; border: 1px solid rgba(255, 255, 255, .14); border-radius: 9999px; padding: 8px 14px; background: #171b22; color: #f4f5f7; cursor: pointer; pointer-events: auto; z-index: 11; }
+  @media (max-width: 767px) { .glide-nav-zone { display: none; } }
 
   @media (prefers-reduced-motion: reduce) {
     .glide-tool-btn { transition: none; }

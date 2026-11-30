@@ -93,3 +93,42 @@ it("honors editing and consumed Esc then closes and restores only its browser st
   expect(controller.getSession()).toBeNull();
   expect(document.body.style.overflow).toBe("scroll");
 });
+
+it("navigates with unconsumed horizontal arrows while keeping input editing local", () => {
+  const controller = createViewerController(
+    createBrowserLease(document, new EventTarget()),
+  );
+  controller.open(
+    {
+      ...entry,
+      totalCount: 2,
+      images: [
+        { id: "a", paths: {} },
+        { id: "b", paths: {} },
+      ],
+    },
+    "a",
+  );
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "ArrowRight",
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  expect(controller.getSession()?.getSnapshot().image?.id).toBe("b");
+  const input = document.body.appendChild(document.createElement("input"));
+  input.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+  );
+  expect(controller.getSession()?.getSnapshot().image?.id).toBe("b");
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "ArrowLeft",
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  expect(controller.getSession()?.getSnapshot().image?.id).toBe("a");
+  controller.getSession()?.close("button");
+});

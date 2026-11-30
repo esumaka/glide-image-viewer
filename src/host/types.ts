@@ -1,5 +1,6 @@
 import type * as ReactTypes from "react";
 import type { EntrySnapshot, ViewerImage } from "../viewer-session";
+import type { HostDataApi } from "./data";
 
 export interface HostFilterModel {
   readonly currentPage: number;
@@ -38,7 +39,7 @@ export type HostPatch = (
   third?: HostNext,
 ) => ReactTypes.ReactNode;
 
-export interface StashPluginApi {
+export interface StashPluginApi extends HostDataApi {
   readonly React: typeof ReactTypes;
   readonly ReactDOM: Pick<typeof import("react-dom"), "createPortal">;
   readonly libraries: {
