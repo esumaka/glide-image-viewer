@@ -168,6 +168,16 @@ describe("host entry", () => {
         ?.click(),
     );
     expect(document.querySelector(".glide-jump-input")).not.toBeNull();
+    const jumpInput =
+      document.querySelector<HTMLInputElement>(".glide-jump-input");
+    expect(jumpInput?.value).toBe("27");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(jumpInput, "0");
+      jumpInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     await act(async () =>
       document
         .querySelector<HTMLFormElement>(".glide-jump-panel")

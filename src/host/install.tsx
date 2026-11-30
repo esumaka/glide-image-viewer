@@ -235,8 +235,11 @@ export function installImageViewer(
     const [jumpOpen, setJumpOpen] = React.useState(false);
     const [jumpValue, setJumpValue] = React.useState("");
     const jumpPanel = React.useRef<HTMLDivElement>(null);
+    const jumpInput = React.useRef<HTMLInputElement>(null);
     React.useEffect(() => {
       if (!jumpOpen) return;
+      jumpInput.current?.focus();
+      jumpInput.current?.select();
       const dismiss = (event: PointerEvent) => {
         if (
           event.target instanceof Node &&
@@ -329,7 +332,9 @@ export function installImageViewer(
                 title={messages.jump}
                 aria-expanded={jumpOpen}
                 onClick={() => {
-                  setJumpValue("");
+                  setJumpValue(
+                    snapshot.positionValid ? String(snapshot.position) : "",
+                  );
                   setJumpOpen(!jumpOpen);
                 }}
               >
@@ -359,6 +364,7 @@ export function installImageViewer(
                   }}
                 >
                   <input
+                    ref={jumpInput}
                     className="glide-jump-input"
                     type="number"
                     inputMode="numeric"
