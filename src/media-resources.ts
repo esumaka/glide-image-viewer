@@ -103,7 +103,8 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
       decoded = content;
       publish(state("ready", content.url, size, estimatedBytes, 0));
     } catch {
-      if (!disposed) publish(state("failed", null, 0, 0, 0));
+      if (!disposed && !abort.signal.aborted)
+        publish(state("failed", null, 0, 0, 0));
     } finally {
       clearTimeout(timer);
       timer = undefined;
@@ -121,6 +122,12 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
       if (disposed || !url || !boundary) return;
       publish(state("loading", null, 0, 0, 1));
       void load(url);
+    },
+    stop() {
+      clearTimeout(timer);
+      timer = undefined;
+      abort.abort();
+      if (!decoded) snapshot = state("unavailable", null, 0, 0, 0);
     },
     dispose() {
       if (disposed) return;

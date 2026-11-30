@@ -228,7 +228,7 @@ export function installImageViewer(
     );
     const { locale } = api.libraries.Intl.useIntl();
     const messages = messagesFor(locale);
-    if (snapshot.status !== "open") return null;
+    if (snapshot.status === "closed") return null;
     return api.ReactDOM.createPortal(
       <div
         className="glide-image-viewer"
@@ -257,6 +257,7 @@ export function installImageViewer(
               type="button"
               aria-label={messages.close}
               title={messages.close}
+              disabled={snapshot.status !== "open"}
               onClick={() =>
                 session.dispatch({ type: "close", source: "button" })
               }
@@ -333,9 +334,7 @@ export function installImageViewer(
         : null;
     React.useEffect(
       () => () => {
-        const current = controller.getSession();
-        if (current && current.getSnapshot().entry.listId === scope?.listId)
-          current.close("unmount");
+        if (scope?.listId) controller.closeEntry(scope.listId);
       },
       [scope?.listId],
     );

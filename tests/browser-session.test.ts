@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createBrowserLease } from "../src/host/browser";
 import {
   createViewerController,
@@ -19,7 +19,7 @@ afterEach(() => {
   document.body.style.overflow = "";
 });
 
-it("repeatedly isolates host shortcuts and restores the exact scroll value without moving focus", () => {
+it("repeatedly isolates host shortcuts and restores the exact scroll value without moving focus", async () => {
   const events = new EventTarget();
   const controller = createViewerController(
     createBrowserLease(document, events),
@@ -34,6 +34,7 @@ it("repeatedly isolates host shortcuts and restores the exact scroll value witho
   document.addEventListener("keydown", onHostKey);
   try {
     for (let index = 0; index < 20; index += 1) {
+      const previousState = history.state;
       controller.open(entry, "a");
       expect(document.activeElement).toBe(input);
       document.body.dispatchEvent(
@@ -42,6 +43,7 @@ it("repeatedly isolates host shortcuts and restores the exact scroll value witho
       const session = controller.getSession();
       session?.close("button");
       session?.close("unmount");
+      await vi.waitFor(() => expect(history.state).toEqual(previousState));
       expect(document.body.style.getPropertyValue("overflow")).toBe("clip");
       expect(document.body.style.getPropertyPriority("overflow")).toBe(
         "important",
@@ -57,12 +59,13 @@ it("repeatedly isolates host shortcuts and restores the exact scroll value witho
   }
 });
 
-it("honors editing and consumed Esc then closes and restores only its browser state", () => {
+it("honors editing and consumed Esc then closes and restores only its browser state", async () => {
   const events = new EventTarget();
   const controller = createViewerController(
     createBrowserLease(document, events),
   );
   document.body.style.overflow = "clip";
+  const previousState = history.state;
   controller.open(entry, "a");
   expect(document.body.style.overflow).toBe("hidden");
   const input = document.body.appendChild(document.createElement("input"));
@@ -87,6 +90,7 @@ it("honors editing and consumed Esc then closes and restores only its browser st
   );
   expect(controller.getSession()).toBeNull();
   expect(document.body.style.overflow).toBe("clip");
+  await vi.waitFor(() => expect(history.state).toEqual(previousState));
   controller.open(entry, "a");
   document.body.style.overflow = "scroll";
   events.dispatchEvent(new Event("stash:location"));
