@@ -22,6 +22,87 @@ afterEach(() => {
 });
 
 describe("viewer history", () => {
+  it("keeps a queued reopen when the Router effect precedes the browser popstate event", async () => {
+    const hostState = { key: "router-early-effect" };
+    history.replaceState(hostState, "", location.href);
+    vi.spyOn(history, "back").mockImplementation(() => {});
+    const events = new EventTarget();
+    const controller = createViewerController(
+      createBrowserLease(document, events),
+    );
+    controller.open(entry, "a");
+    controller.open(entry, "b");
+    history.replaceState({ ...hostState }, "", location.href);
+    events.dispatchEvent(
+      new CustomEvent("stash:location", {
+        detail: {
+          data: {
+            location: {
+              pathname: location.pathname,
+              search: location.search,
+              hash: location.hash,
+              key: hostState.key,
+            },
+          },
+        },
+      }),
+    );
+    expect(controller.getSession()).toBeNull();
+    window.dispatchEvent(
+      new PopStateEvent("popstate", { state: history.state }),
+    );
+    await vi.waitFor(() =>
+      expect(controller.getSession()?.getSnapshot()).toMatchObject({
+        status: "open",
+        image: { id: "b" },
+      }),
+    );
+    controller.getSession()?.close("unmount");
+  });
+
+  it("keeps the final reopen when the host location effect runs before the reclaim popstate listener", async () => {
+    const originalState = { key: "router-list-before-pop" };
+    history.replaceState(originalState, "", location.href);
+    vi.spyOn(history, "back").mockImplementation(() => {});
+    const events = new EventTarget();
+    const hostPopState = () =>
+      events.dispatchEvent(
+        new CustomEvent("stash:location", {
+          detail: {
+            data: {
+              location: {
+                pathname: location.pathname,
+                search: location.search,
+                hash: location.hash,
+                key: originalState.key,
+              },
+            },
+          },
+        }),
+      );
+    window.addEventListener("popstate", hostPopState);
+    const controller = createViewerController(
+      createBrowserLease(document, events),
+    );
+    try {
+      controller.open(entry, "a");
+      controller.open(entry, "b");
+      history.replaceState(originalState, "", location.href);
+      window.dispatchEvent(
+        new PopStateEvent("popstate", { state: originalState }),
+      );
+      await vi.waitFor(() =>
+        expect(controller.getSession()?.getSnapshot()).toMatchObject({
+          status: "open",
+          image: { id: "b" },
+        }),
+      );
+    } finally {
+      window.removeEventListener("popstate", hostPopState);
+      controller.getSession()?.close("unmount");
+    }
+  });
+
   it("cancels a queued reopen and detaches its history observers on pagehide", async () => {
     const events = new EventTarget();
     const add = vi.spyOn(events, "addEventListener");

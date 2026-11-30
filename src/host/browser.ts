@@ -22,6 +22,7 @@ export function createBrowserLease(
       const priority = body.style.getPropertyPriority("overflow");
       const window = document.defaultView;
       const url = new URL(window.location.href);
+      const previousState = window.history.state;
       const token = window.crypto.randomUUID();
       let ownedState: unknown;
       const isCurrent = () =>
@@ -44,8 +45,17 @@ export function createBrowserLease(
           event instanceof window.CustomEvent
         ) {
           const location = event.detail?.data?.location;
-          if (location && isCurrent() && window.location.href === url.href)
-            return;
+          if (location && window.location.href === url.href) {
+            if (isCurrent()) return;
+            if (
+              finishReclaim &&
+              (window.history.state === previousState ||
+                (typeof previousState?.key === "string" &&
+                  location.key === previousState.key &&
+                  window.history.state?.key === previousState.key))
+            )
+              return;
+          }
         }
         session.close("navigation");
         finishReclaim?.();
@@ -102,7 +112,7 @@ export function createBrowserLease(
         released = true;
         for (const name of ["keydown", "keypress", "keyup"] as const)
           document.removeEventListener(name, onKey, true);
-        window.removeEventListener("popstate", onPopState);
+        window.removeEventListener("popstate", onPopState, true);
         if (
           body.style.getPropertyValue("overflow") === "hidden" &&
           body.style.getPropertyPriority("overflow") === ""
@@ -117,7 +127,7 @@ export function createBrowserLease(
         if (["button", "escape", "replaced"].includes(reason)) {
           return new Promise<void>((resolve) => {
             finishReclaim = () => {
-              window.removeEventListener("popstate", completed);
+              window.removeEventListener("popstate", completed, true);
               detachNavigation();
               finishReclaim = undefined;
               resolve();
@@ -125,7 +135,7 @@ export function createBrowserLease(
             const completed = () => {
               if (!isCurrent()) finishReclaim?.();
             };
-            window.addEventListener("popstate", completed);
+            window.addEventListener("popstate", completed, true);
             try {
               window.history.back();
             } catch {
@@ -152,7 +162,7 @@ export function createBrowserLease(
           document.addEventListener(name, onKey, true);
         events.addEventListener("stash:location", onNavigation);
         window.addEventListener("pagehide", onNavigation);
-        window.addEventListener("popstate", onPopState);
+        window.addEventListener("popstate", onPopState, true);
       } catch (error) {
         release();
         throw error;
