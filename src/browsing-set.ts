@@ -8,7 +8,7 @@ import type {
 
 type CollectionSnapshot = Omit<
   ViewerSnapshot,
-  "status" | "media" | "informationOpen" | "canvas"
+  "status" | "media" | "informationOpen" | "canvas" | "view" | "extensionOpen"
 >;
 interface CachedImage {
   readonly image: ViewerImage | null;

@@ -124,6 +124,108 @@ function hostPage(
 
 describe("host entry", () => {
   it.each([
+    [
+      "zh-CN",
+      "放大 10%",
+      "重置缩放倍率",
+      "更多选项",
+      "浏览方式",
+      "适应高度",
+      "旋转",
+      "顺时针旋转 90°",
+    ],
+    [
+      "zh-TW",
+      "放大 10%",
+      "重設縮放倍率",
+      "更多選項",
+      "瀏覽方式",
+      "適應高度",
+      "旋轉",
+      "順時針旋轉 90°",
+    ],
+    [
+      "de-DE",
+      "Zoom in 10%",
+      "Reset zoom",
+      "More options",
+      "View mode",
+      "Fit to height",
+      "Rotation",
+      "Rotate 90° right",
+    ],
+  ])("connects real image controls and menu actions with selected feedback for %s", async (locale, zoomIn, reset, menu, mode, fitHeight, rotation, right) => {
+    const host = createHost(locale);
+    const controller = installImageViewer(host.api, {
+      viewport: () => ({ width: 1280, height: 800 }),
+      acquire: () => () => {},
+      thumbnail: {
+        request: async () => new Response(new Uint8Array([1])),
+        decode: async () => ({
+          url: "data:ready",
+          width: 120,
+          height: 80,
+          release() {},
+        }),
+      },
+    });
+    const page = hostPage(host, "zoom", undefined, {
+      paths: { thumbnail: "/thumb", image: "/original" },
+      visual_files: [
+        { __typename: "ImageFile", id: "file", width: 640, height: 480 },
+      ],
+    });
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root?.render(page.element));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    await act(async () =>
+      controller.getSession()?.dispatch({
+        type: "measure-canvas",
+        source: "layout",
+        width: 320,
+        height: 240,
+      }),
+    );
+    const button = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+        (node) => node.getAttribute("aria-label") === label,
+      );
+    expect(button(reset)?.textContent).toBe("50%");
+    await act(async () => button(zoomIn)?.click());
+    expect(button(reset)?.textContent).toBe("60%");
+    expect(document.querySelector(".glide-action-indicator")?.textContent).toBe(
+      "60%",
+    );
+    expect(
+      document.querySelector<HTMLImageElement>(".glide-main-media")?.style
+        .transform,
+    ).toContain("scale(0.6)");
+    await act(async () => button(menu)?.click());
+    await act(async () => button(mode)?.click());
+    const heightChoice = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        ".glide-menu-panel button",
+      ),
+    ].find((node) => node.getAttribute("aria-label") === fitHeight);
+    await act(async () => heightChoice?.click());
+    expect(heightChoice?.getAttribute("aria-checked")).toBe("true");
+    expect(controller.getSession()?.getSnapshot().view.mode).toBe("fit-height");
+    await act(async () => button(rotation)?.click());
+    const rotationChoice = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        ".glide-menu-panel button",
+      ),
+    ].find((node) => node.getAttribute("aria-label") === right);
+    await act(async () => rotationChoice?.click());
+    await act(async () => rotationChoice?.click());
+    expect(controller.getSession()?.getSnapshot().view.rotation).toBe(90);
+    expect(rotationChoice?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => controller.getSession()?.close("unmount"));
+  });
+
+  it.each([
     ["zh-CN", "图片加载失败，点击重试", "正在重试…"],
     ["zh-TW", "圖片載入失敗，點擊重試", "正在重試…"],
     ["fr-FR", "Image loading failed. Click to retry.", "Retrying…"],
