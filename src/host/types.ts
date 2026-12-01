@@ -55,7 +55,9 @@ export interface StashPluginApi extends HostDataApi {
     useToast(): {
       toast(message: {
         readonly content: string;
-        readonly variant: "warning";
+        readonly variant: "warning" | "danger";
+        readonly priority?: number;
+        readonly delay?: number;
       }): void;
     };
   };

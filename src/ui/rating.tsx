@@ -1,0 +1,206 @@
+import IconStar from "@tabler/icons-react/dist/esm/icons/IconStar.mjs";
+import IconStarFilled from "@tabler/icons-react/dist/esm/icons/IconStarFilled.mjs";
+import type { StashPluginApi } from "../host/types";
+import type { ViewerSession, ViewerSnapshot } from "../viewer-session";
+import { messagesFor } from "./messages";
+
+export function createRatingControl(api: StashPluginApi) {
+  const React = api.React;
+  return function RatingControl({
+    session,
+    snapshot,
+    decimal,
+    locale,
+  }: {
+    readonly session: ViewerSession;
+    readonly snapshot: ViewerSnapshot;
+    readonly decimal: boolean;
+    readonly locale: string;
+  }) {
+    const messages = messagesFor(locale);
+    const rating = snapshot.image?.rating100;
+    const value = rating ? String(rating / (decimal ? 10 : 20)) : "";
+    const [draft, setDraft] = React.useState<string | null>(null);
+    const [invalid, setInvalid] = React.useState(false);
+    const [hover, setHover] = React.useState(0);
+    const [feedback, setFeedback] = React.useState({ generation: 0, stars: 0 });
+    const container = React.useRef<HTMLDivElement>(null);
+    const input = React.useRef<HTMLInputElement>(null);
+    const editable = snapshot.ratingEditable && snapshot.status === "open";
+    const cancel = () => {
+      setDraft(null);
+      setInvalid(false);
+    };
+    React.useEffect(() => {
+      setDraft(null);
+      setInvalid(false);
+    }, [decimal]);
+    React.useEffect(() => {
+      if (draft === null) return;
+      input.current?.focus();
+      input.current?.select();
+      const dismiss = (event: PointerEvent) => {
+        if (
+          event.target instanceof Node &&
+          !container.current?.contains(event.target)
+        ) {
+          setDraft(null);
+          setInvalid(false);
+        }
+      };
+      document.addEventListener("pointerdown", dismiss);
+      return () => document.removeEventListener("pointerdown", dismiss);
+    }, [draft === null]);
+    if (rating === undefined) return null;
+    const submit = (text: string, system: "stars" | "decimal") =>
+      session.dispatch({
+        type: "set-rating",
+        value: text,
+        system,
+        source: "rating",
+      });
+    const stars = hover || Math.round((rating ?? 0) / 20);
+    const starIcon = (star: number) =>
+      star <= stars ? <IconStarFilled size={17} /> : <IconStar size={17} />;
+    return (
+      <div className="glide-rating-block" ref={container}>
+        <fieldset
+          className="glide-rating"
+          aria-label={`${messages.rating}: ${value || messages.unrated}`}
+        >
+          {!decimal ? (
+            <span className="glide-rating-stars">
+              {[1, 2, 3, 4, 5].map((star) =>
+                editable ? (
+                  <button
+                    key={star}
+                    type="button"
+                    className={`glide-rating-star${star <= stars ? " rated" : ""}${hover && star <= hover ? " preview-active" : ""}`}
+                    aria-label={messages.rateStar.replace(
+                      "{stars}",
+                      String(star),
+                    )}
+                    aria-pressed={star <= Math.round((rating ?? 0) / 20)}
+                    onMouseEnter={() => {
+                      if (window.matchMedia?.("(hover: hover)").matches)
+                        setHover(star);
+                    }}
+                    onMouseLeave={() => setHover(0)}
+                    onClick={() => {
+                      cancel();
+                      setHover(0);
+                      if (submit(String(star), "stars") === "accepted")
+                        setFeedback((previous) => ({
+                          generation: previous.generation + 1,
+                          stars: star,
+                        }));
+                    }}
+                  >
+                    <span
+                      key={`${star}:${feedback.generation}`}
+                      className={
+                        star <= feedback.stars
+                          ? "glide-star-feedback"
+                          : undefined
+                      }
+                      style={{ animationDelay: `${(star - 1) * 0.05}s` }}
+                      onAnimationEnd={() => {
+                        if (star === feedback.stars)
+                          setFeedback((previous) => ({
+                            ...previous,
+                            stars: 0,
+                          }));
+                      }}
+                    >
+                      {starIcon(star)}
+                    </span>
+                  </button>
+                ) : (
+                  <span
+                    key={star}
+                    className={star <= stars ? "rated" : undefined}
+                    aria-hidden="true"
+                  >
+                    {starIcon(star)}
+                  </span>
+                ),
+              )}
+            </span>
+          ) : null}
+          {draft !== null && editable ? (
+            <form
+              className={`glide-rating-edit${invalid ? " invalid" : ""}`}
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                const result = submit(draft, decimal ? "decimal" : "stars");
+                if (result === "accepted") cancel();
+                else if (result === "invalid") setInvalid(true);
+              }}
+            >
+              <input
+                ref={input}
+                type="text"
+                inputMode="decimal"
+                className="glide-rating-input"
+                aria-label={messages.editRating}
+                aria-invalid={invalid}
+                aria-describedby={
+                  invalid
+                    ? `glide-rating-error-${snapshot.image?.id}`
+                    : undefined
+                }
+                value={draft}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  setInvalid(false);
+                }}
+                onBlur={cancel}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    cancel();
+                  }
+                }}
+              />
+            </form>
+          ) : editable ? (
+            <button
+              type="button"
+              className="glide-rating-number"
+              title={messages.editRating}
+              aria-label={messages.editRating}
+              onClick={() => {
+                setDraft(value);
+                setInvalid(false);
+              }}
+            >
+              {value || messages.unrated}
+            </button>
+          ) : (
+            <span className="glide-rating-number">
+              {value || messages.unrated}
+            </span>
+          )}
+        </fieldset>
+        {invalid ? (
+          <span
+            id={`glide-rating-error-${snapshot.image?.id}`}
+            className="glide-rating-error"
+            role="alert"
+          >
+            {messages.invalidRating.replace("{max}", decimal ? "10" : "5")}
+          </span>
+        ) : null}
+        {snapshot.ratingWrite.status === "saving" ||
+        snapshot.ratingWrite.status === "recovering" ? (
+          <output className="glide-rating-status">
+            {snapshot.ratingWrite.status === "recovering"
+              ? messages.recoveringRating
+              : messages.savingRating}
+          </output>
+        ) : null}
+      </div>
+    );
+  };
+}

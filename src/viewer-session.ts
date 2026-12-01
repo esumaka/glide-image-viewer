@@ -16,6 +16,11 @@ import {
   type MediaSnapshot,
   type ThumbnailBoundary,
 } from "./media-resources";
+import {
+  createMetadataWrites,
+  type MetadataWriteBoundary,
+  type RatingWriteSnapshot,
+} from "./metadata-writes";
 
 export type JsonValue =
   | null
@@ -116,6 +121,8 @@ export interface ViewerSnapshot {
   readonly media: MediaSnapshot;
   readonly controlsVisible: boolean;
   readonly informationOpen: boolean;
+  readonly ratingEditable: boolean;
+  readonly ratingWrite: RatingWriteSnapshot;
   readonly extensionOpen: boolean;
   readonly canvas: { readonly width: number; readonly height: number } | null;
   readonly view: ImageViewSnapshot;
@@ -129,6 +136,7 @@ export interface ViewerSnapshot {
     readonly cachedRecords: number;
     readonly dataRequests: number;
     readonly queuedDataRequests: number;
+    readonly metadataVersions: number;
   };
 }
 
@@ -154,6 +162,12 @@ export type ViewerCommand =
       readonly type: "set-originals-paused";
       readonly paused: boolean;
       readonly source: "filmstrip";
+    }
+  | {
+      readonly type: "set-rating";
+      readonly value: string;
+      readonly system: "stars" | "decimal";
+      readonly source: "rating";
     }
   | {
       readonly type: "measure-canvas";
@@ -196,6 +210,7 @@ export interface ImageDataBoundary {
 }
 
 export interface BrowserLease {
+  readonly metadata?: MetadataWriteBoundary;
   acquire(
     session: ViewerSession,
   ): (reason: CloseReason) => void | Promise<void>;
@@ -213,6 +228,7 @@ export function createViewerController(
   browser: BrowserLease,
   lifecycle: ViewerLifecycleBoundary = {},
 ) {
+  const writes = createMetadataWrites(browser.metadata);
   let active: ViewerSession | null = null;
   let settling = false;
   let settlingSession: ViewerSession | null = null;
@@ -244,6 +260,7 @@ export function createViewerController(
         imageId,
         browser.data,
         !!browser.thumbnail,
+        writes,
       );
       if (!collection) return { status: "invalid" };
       const current = active?.getSnapshot();
@@ -271,6 +288,8 @@ export function createViewerController(
         media: media.getSnapshot(),
         controlsVisible: true,
         informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
+        ratingEditable: writes.enabled,
+        ratingWrite: writes.getSnapshot(collection.getSnapshot().image?.id),
         extensionOpen: (browser.viewport?.().width ?? 0) >= 1024,
         canvas: null,
         view: view.getSnapshot(),
@@ -313,8 +332,25 @@ export function createViewerController(
         if (snapshot.status !== "open") return;
         const next = collection.getSnapshot();
         selectionChanged = next.image?.id !== snapshot.image?.id;
-        snapshot = Object.freeze({ ...snapshot, ...next });
+        snapshot = Object.freeze({
+          ...snapshot,
+          ...next,
+          ratingWrite: writes.getSnapshot(next.image?.id),
+        });
         media.setDemand(collection.getMediaDemand());
+        publishSession();
+      });
+      const unsubscribeWrites = writes.subscribe((_id, fields) => {
+        if (snapshot.status !== "open") return;
+        if (fields) collection.acceptRating(fields);
+        snapshot = Object.freeze({
+          ...snapshot,
+          ratingWrite: writes.getSnapshot(snapshot.image?.id),
+          resources: Object.freeze({
+            ...snapshot.resources,
+            metadataVersions: writes.versionCount(),
+          }),
+        });
         publishSession();
       });
       let release: (reason: CloseReason) => void | Promise<void> = () => {};
@@ -398,6 +434,31 @@ export function createViewerController(
             !input.allowCommand()
           )
             return "ignored";
+          if (command.type === "set-rating") {
+            const image = snapshot.image;
+            if (!image || !writes.enabled || image.rating100 === undefined)
+              return "ignored";
+            if (
+              command.value !== "" &&
+              (!/^\d+(?:\.\d{1,2})?$/.test(command.value) ||
+                Number(command.value) > (command.system === "stars" ? 5 : 10))
+            )
+              return "invalid";
+            const rating100 =
+              command.value === ""
+                ? null
+                : Math.round(
+                    Number(command.value) *
+                      (command.system === "stars" ? 20 : 10),
+                  );
+            if (
+              rating100 !== null &&
+              (!Number.isFinite(rating100) || rating100 < 1 || rating100 > 100)
+            )
+              return "invalid";
+            writes.submit(image, rating100);
+            return "accepted";
+          }
           if (isImageViewCommand(command)) {
             const result = view.dispatch(command, snapshot);
             if (result === "accepted") {
@@ -496,6 +557,7 @@ export function createViewerController(
           settlingSession = session;
           unsubscribeMedia();
           unsubscribeCollection();
+          unsubscribeWrites();
           input.dispose();
           imageMotion.dispose();
           clearTimeout(feedbackTimer);
