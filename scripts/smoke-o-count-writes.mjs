@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9990";
 const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9227";
 const output = process.env.STASH_SMOKE_OUTPUT ?? ".tmp/08-evidence";
-const imageId = process.env.STASH_O_COUNT_FIXTURE_ID ?? "1";
+let imageId = process.env.STASH_O_COUNT_FIXTURE_ID;
 await mkdir(output, { recursive: true });
 const browser = await (await fetch(`${cdp}/json/version`)).json();
 const target = await (
@@ -196,12 +196,12 @@ async function close() {
 }
 async function openFixture() {
   await send("Page.navigate", {
-    url: `${host}/images?sortby=id&sortdir=asc&perPage=25`,
+    url: `${host}/images?sortby=id&sortdir=asc&perPage=25&p=${Math.ceil(fixturePositions.get(imageId) / 25)}`,
   });
   const selector = `.image-card:has(a[href='/images/${imageId}']) .preview-button button`;
   await waitFor(
     `document.readyState === 'complete' && document.querySelector(${JSON.stringify(selector)})`,
-    "synthetic image card",
+    "designated image card",
   );
   await click(selector);
   await waitFor(
@@ -223,7 +223,7 @@ async function screenshot(name) {
   await writeFile(`${output}/${name}.png`, Buffer.from(result.data, "base64"));
 }
 
-const secondId = process.env.STASH_O_COUNT_SECOND_ID ?? "2";
+let secondId = process.env.STASH_O_COUNT_SECOND_ID;
 const fields =
   "id title code date details photographer urls rating100 o_counter updated_at studio{id} performers{id} tags{id} galleries{id} visual_files{... on ImageFile{id path basename} ... on VideoFile{id path basename}}";
 const read = `query CountFixture($id:ID!){findImage(id:$id){${fields}}}`;
@@ -254,6 +254,7 @@ let actor;
 let parent;
 let studio;
 let aggregateDocument;
+const fixturePositions = new Map();
 async function atomic(name, id) {
   return graphql(`mutation FixtureAtomic($id:ID!){${name}(id:$id)}`, { id });
 }
@@ -351,6 +352,19 @@ try {
     "query CountConfiguration {configuration{interface{language}} version{version hash} stats{total_o_count}}",
   );
   originalStatistics = originalConfiguration.stats;
+  const inventory = await graphql(
+    "query CountFixtureInventory {findImages(filter:{per_page:-1}){images{id visual_files{... on ImageFile{basename} ... on VideoFile{basename}}}}}",
+  );
+  imageId ??= inventory.findImages.images.find(
+    (image) => image.visual_files[0]?.basename === "Architecture-001.jpg",
+  )?.id;
+  secondId ??= inventory.findImages.images.find(
+    (image) => image.visual_files[0]?.basename === "Architecture-002.jpg",
+  )?.id;
+  assert.ok(
+    imageId && secondId,
+    "Both designated Architecture images must exist",
+  );
   for (const [id, basename] of [
     [imageId, "Architecture-001.jpg"],
     [secondId, "Architecture-002.jpg"],
@@ -359,11 +373,28 @@ try {
     assert.equal(
       image?.visual_files?.[0]?.basename,
       basename,
-      "Only the designated synthetic fixture may be changed",
+      "Only the designated Architecture fixture may be changed",
     );
-    assert.match(image.visual_files[0].path.toLowerCase(), /stash-instance/);
+    assert.ok(
+      image.visual_files[0].path
+        .replaceAll("\\", "/")
+        .endsWith(`/Architecture/${basename}`),
+      "The designated Architecture media path must match its basename",
+    );
     assert.ok(Number.isInteger(image.o_counter) && image.o_counter >= 0);
     originals.push(image);
+  }
+  const ordered = await graphql(
+    'query CountFixturePositions {findImages(filter:{per_page:-1,sort:"id",direction:ASC}){images{id}}}',
+  );
+  for (const id of [imageId, secondId]) {
+    const position =
+      ordered.findImages.images.findIndex((image) => image.id === id) + 1;
+    assert.ok(
+      position > 0,
+      "The designated fixture must belong to the current browsing set",
+    );
+    fixturePositions.set(id, position);
   }
   associationsBefore = await readAssociations(originals);
   await writeFile(
@@ -445,6 +476,14 @@ try {
   );
   await savedCount(3);
   await sampleCache("three-atomic-clicks");
+  assert.equal(cacheSamples.at(-1).o_counter, 3);
+  assert.equal(cacheSamples.at(-1).rating100, 85);
+  const hostCardCount = `.image-card:has(a[href='/images/${imageId}']) [data-action='o-counter'] .count-value`;
+  await waitFor(
+    `document.querySelector(${JSON.stringify(hostCardCount)})?.textContent === '3'`,
+    "native host card O Count",
+  );
+  results.push({ name: "native-host-card-count", imageId, count: 3 });
   await activeAggregates(3);
   assert.equal(countRequests().length - initialRequests, 3);
   const three = await assertAggregates(
@@ -495,10 +534,14 @@ try {
   await edit("4.8");
   await dispatch({ type: "decrement-o-count", source: "o-count" });
   await dispatch({ type: "reset-o-count", source: "o-count" });
-  await dispatch({ type: "next", source: "button" });
+  await dispatch({
+    type: "jump",
+    position: fixturePositions.get(secondId),
+    source: "position",
+  });
   await waitFor(
     `${snapshot}?.image?.id === ${JSON.stringify(secondId)}`,
-    "next synthetic image",
+    "second designated image",
   );
   await click(".glide-o-count-trigger");
   await savedCount(1);
@@ -513,6 +556,8 @@ try {
   await savedCount(0);
   await waitSaved(96);
   await sampleCache("interleaved-fields-after-close");
+  assert.equal(cacheSamples.at(-1).o_counter, 0);
+  assert.equal(cacheSamples.at(-1).rating100, 96);
   assert.equal(rateRequests().length, 1);
   assert.equal(await evaluate(`${snapshot}.image.rating100`), 96);
   await click(".glide-o-count-trigger");
@@ -522,7 +567,7 @@ try {
   await click(".glide-o-count-action:last-child");
   await close();
   await waitFor(
-    "Array.from(document.querySelectorAll('.toast')).some(node=>node.textContent.includes('O Count') && node.textContent.includes('(#1)'))",
+    `Array.from(document.querySelectorAll('.toast')).some(node=>node.textContent.includes('O Count') && node.textContent.includes(${JSON.stringify(`(#${imageId})`)}))`,
     "original-image count failure toast after closing",
   );
   assert.equal((await graphql(read, { id: imageId })).findImage.o_counter, 1);
@@ -611,6 +656,15 @@ try {
   await close();
   results.push({ name: "narrow-real-controls", geometry });
   assert.deepEqual(exceptions, []);
+  const canceledInterceptions = protocolErrors.filter(
+    (error) =>
+      error.error.includes("Invalid InterceptionId") &&
+      canceledRequests.has(error.networkId),
+  );
+  const unexplainedProtocolErrors = protocolErrors.filter(
+    (error) => !canceledInterceptions.includes(error),
+  );
+  assert.deepEqual(unexplainedProtocolErrors, []);
   await writeFile(
     `${output}/08-smoke-report.json`,
     JSON.stringify(
@@ -618,7 +672,9 @@ try {
         browser: browser.Browser,
         results,
         exceptions,
-        protocolErrors,
+        protocolErrors: unexplainedProtocolErrors,
+        canceledInterceptions,
+        canceledRequests: [...canceledRequests],
         cacheSamples,
         requests,
       },
@@ -696,6 +752,23 @@ try {
         "mutation DestroyCountPerformer($input:PerformerDestroyInput!){performerDestroy(input:$input)}",
         { input: { id } },
       );
+    const destroyedEntities = [];
+    for (const id of created.studios) {
+      const value = await graphql(
+        "query VerifyDestroyedStudio($id:ID!){findStudio(id:$id){id}}",
+        { id },
+      );
+      assert.equal(value.findStudio, null);
+      destroyedEntities.push({ type: "Studio", id, absent: true });
+    }
+    for (const id of created.performers) {
+      const value = await graphql(
+        "query VerifyDestroyedPerformer($id:ID!){findPerformer(id:$id){id}}",
+        { id },
+      );
+      assert.equal(value.findPerformer, null);
+      destroyedEntities.push({ type: "Performer", id, absent: true });
+    }
     if (originalConfiguration)
       await graphql(
         "mutation RestoreCountLocale($input:ConfigInterfaceInput!){configureInterface(input:$input){language}}",
@@ -740,6 +813,7 @@ try {
           final,
           associationFinal,
           statisticsFinal,
+          destroyedEntities,
           updatedAtRestored: false,
         },
         null,
