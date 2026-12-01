@@ -421,6 +421,61 @@ try {
     oldServerRating: 85,
     acceptedRating: 96,
   });
+  await evaluate(`globalThis.__rating07Session=${controller}.getSession()`);
+  holdNextOperation = "FindImages";
+  await click(".glide-rating-stars button:nth-child(1)");
+  await until(() => held.length === 1, "held older host image-list response");
+  await waitSaved(20);
+  assert.equal(
+    await evaluate(
+      `${controller}.getSession() === globalThis.__rating07Session`,
+    ),
+    true,
+  );
+  await click(".glide-rating-stars button:nth-child(5)");
+  await waitSaved(100);
+  const oldHostRead = await releaseHeld();
+  await writeFile(
+    `${output}/held-old-host-list.json`,
+    JSON.stringify(oldHostRead, null, 2),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await sampleCache("old-host-list-released");
+  assert.equal(cacheSamples.at(-1)?.rating100, 100);
+  assert.equal(await evaluate(`${snapshot}.image.rating100`), 100);
+  assert.equal(
+    await evaluate(
+      `${controller}.getSession() === globalThis.__rating07Session`,
+    ),
+    true,
+  );
+  await waitFor(`${snapshot}.view.enabled`, "canvas input after host refresh");
+  const beforeWheel = await evaluate(`${snapshot}.view.zoom`);
+  const canvas = await evaluate(
+    "(() => {const rect=document.querySelector('.glide-main-canvas').getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};})()",
+  );
+  await send("Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    ...canvas,
+    deltaX: 0,
+    deltaY: -100,
+  });
+  await waitFor(
+    `${snapshot}.view.zoom > ${beforeWheel}`,
+    "native canvas wheel zoom",
+  );
+  const afterWheel = await evaluate(`${snapshot}.view.zoom`);
+  await evaluate("history.back()");
+  await waitFor(`!${controller}.getSession()`, "Back after host refresh");
+  assert.equal(await evaluate("document.body.style.overflow"), "");
+  await openFixture();
+  await waitSaved(100);
+  results.push({
+    name: "old-host-list-stable-session-wheel-back-reopen",
+    acceptedRating: 100,
+    wheelZoom: [beforeWheel, afterWheel],
+    historyClosed: true,
+  });
   const serialRuns = Number(process.env.STASH_RATING_QUEUE_RUNS ?? "1");
   assert.ok(
     Number.isInteger(serialRuns) && serialRuns >= 1 && serialRuns <= 20,
