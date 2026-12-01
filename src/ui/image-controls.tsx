@@ -5,9 +5,12 @@ import IconCheck from "@tabler/icons-react/dist/esm/icons/IconCheck.mjs";
 import IconChevronRight from "@tabler/icons-react/dist/esm/icons/IconChevronRight.mjs";
 import IconCircleOff from "@tabler/icons-react/dist/esm/icons/IconCircleOff.mjs";
 import IconDotsVertical from "@tabler/icons-react/dist/esm/icons/IconDotsVertical.mjs";
+import IconDownload from "@tabler/icons-react/dist/esm/icons/IconDownload.mjs";
 import IconLayoutNavbar from "@tabler/icons-react/dist/esm/icons/IconLayoutNavbar.mjs";
 import IconLock from "@tabler/icons-react/dist/esm/icons/IconLock.mjs";
 import IconLockOpen from "@tabler/icons-react/dist/esm/icons/IconLockOpen.mjs";
+import IconMaximize from "@tabler/icons-react/dist/esm/icons/IconMaximize.mjs";
+import IconMinimize from "@tabler/icons-react/dist/esm/icons/IconMinimize.mjs";
 import IconMinus from "@tabler/icons-react/dist/esm/icons/IconMinus.mjs";
 import IconPlus from "@tabler/icons-react/dist/esm/icons/IconPlus.mjs";
 import IconRotate2 from "@tabler/icons-react/dist/esm/icons/IconRotate2.mjs";
@@ -377,9 +380,48 @@ export function createImageControls(api: StashPluginApi) {
                   <IconToggleLeft size={18} stroke={1.8} aria-hidden="true" />
                 )}
               </button>
+              <div className="glide-menu-divider" />
+              {item(
+                messages.download,
+                <IconDownload size={16} stroke={1.8} aria-hidden="true" />,
+                () =>
+                  session.dispatch({
+                    type: "download-original",
+                    source: "menu",
+                  }),
+                undefined,
+                snapshot.status !== "open" ||
+                  !snapshot.image?.paths.image ||
+                  !snapshot.image.visual_files?.[0],
+              )}
             </div>
           </div>
         ) : null}
+        <button
+          className={`glide-tool-btn glide-fullscreen-btn${snapshot.browserActions.fullscreen ? " active" : ""}`}
+          type="button"
+          title={
+            snapshot.browserActions.fullscreen
+              ? messages.exitFullscreen
+              : messages.fullscreen
+          }
+          aria-label={
+            snapshot.browserActions.fullscreen
+              ? messages.exitFullscreen
+              : messages.fullscreen
+          }
+          aria-pressed={snapshot.browserActions.fullscreen}
+          disabled={snapshot.status !== "open"}
+          onClick={() =>
+            session.dispatch({ type: "toggle-fullscreen", source: "button" })
+          }
+        >
+          {snapshot.browserActions.fullscreen ? (
+            <IconMinimize size={20} stroke={1.8} aria-hidden="true" />
+          ) : (
+            <IconMaximize size={20} stroke={1.8} aria-hidden="true" />
+          )}
+        </button>
       </>
     );
   };

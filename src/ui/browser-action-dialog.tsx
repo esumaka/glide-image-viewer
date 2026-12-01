@@ -1,0 +1,73 @@
+import type { BrowserActionError } from "../browser-actions";
+import type { StashPluginApi } from "../host/types";
+import type { ViewerSession } from "../viewer-session";
+import { messagesFor } from "./messages";
+
+export function createBrowserActionDialog(api: StashPluginApi) {
+  const React = api.React;
+  return function BrowserActionDialog({
+    session,
+    error,
+    locale,
+  }: {
+    readonly session: ViewerSession;
+    readonly error: BrowserActionError;
+    readonly locale: string;
+  }) {
+    const messages = messagesFor(locale);
+    const dialog = React.useRef<HTMLDialogElement>(null);
+    const titleId = React.useId();
+    const dismiss = () =>
+      session.dispatch({ type: "dismiss-browser-error", source: "button" });
+    React.useLayoutEffect(() => {
+      const node = dialog.current;
+      if (!node) return;
+      const previous = node.ownerDocument.activeElement;
+      if (typeof node.showModal === "function") node.showModal();
+      else {
+        node.open = true;
+        node.querySelector("button")?.focus();
+      }
+      return () => {
+        if (node.open && typeof node.close === "function") node.close();
+        if (
+          session.getSnapshot().status === "open" &&
+          previous instanceof HTMLElement &&
+          previous.isConnected
+        )
+          previous.focus({ preventScroll: true });
+      };
+    }, [session]);
+    const description = {
+      "fullscreen-permission": messages.fullscreenPermission,
+      "fullscreen-unsupported": messages.fullscreenUnsupported,
+      "fullscreen-denied": messages.fullscreenDenied,
+      "fullscreen-unavailable": messages.fullscreenUnknown,
+      "download-unavailable": messages.downloadUnavailable,
+      "download-failed": messages.downloadFailed,
+    }[error];
+    return (
+      <dialog
+        className="glide-browser-dialog"
+        ref={dialog}
+        aria-labelledby={titleId}
+        data-glide-keyboard-owner
+        onCancel={(event) => {
+          event.preventDefault();
+          dismiss();
+        }}
+        onClose={dismiss}
+      >
+        <strong id={titleId}>
+          {error.startsWith("fullscreen-")
+            ? messages.fullscreenUnavailable
+            : messages.downloadError}
+        </strong>
+        <p>{description}</p>
+        <button type="button" onClick={dismiss}>
+          {messages.close}
+        </button>
+      </dialog>
+    );
+  };
+}

@@ -1,3 +1,9 @@
+import {
+  type BrowserActionsSnapshot,
+  createBrowserActions,
+  type FullscreenTarget,
+  type OriginalDownloadBoundary,
+} from "./browser-actions";
 import { createBrowsingSet } from "./browsing-set";
 import {
   createFilmstrip,
@@ -125,6 +131,7 @@ export interface ViewerSnapshot {
     | null;
   readonly media: MediaSnapshot;
   readonly filmstrip: FilmstripSnapshot;
+  readonly browserActions: BrowserActionsSnapshot;
   readonly controlsVisible: boolean;
   readonly informationOpen: boolean;
   readonly ratingEditable: boolean;
@@ -156,6 +163,7 @@ export interface ViewerSession {
   whenClosed(): Promise<void>;
   attachFilmstripDisplay(target: FilmstripDisplayTarget): () => void;
   attachImageDisplay(target: ImageDisplayTarget): () => void;
+  attachFullscreenTarget(target: FullscreenTarget): () => void;
   handleInput(input: ImageInput): "accepted" | "ignored" | "invalid";
 }
 
@@ -170,6 +178,12 @@ export type ViewerCommand =
   | { readonly type: "decrement-o-count"; readonly source: "o-count" }
   | { readonly type: "reset-o-count"; readonly source: "o-count" }
   | ImageViewCommand
+  | { readonly type: "download-original"; readonly source: "menu" }
+  | { readonly type: "dismiss-browser-error"; readonly source: "button" }
+  | {
+      readonly type: "toggle-fullscreen";
+      readonly source: "button" | "keyboard";
+    }
   | { readonly type: "toggle-extension"; readonly source: "menu" }
   | {
       readonly type: "set-visible-media";
@@ -228,6 +242,7 @@ export interface ImageDataBoundary {
 }
 
 export interface BrowserLease {
+  readonly download?: OriginalDownloadBoundary;
   readonly metadata?: MetadataWriteBoundary;
   acquire(
     session: ViewerSession,
@@ -302,11 +317,20 @@ export function createViewerController(
       const filmstrip = createFilmstrip(browser.motion, () => publishSession());
       let animateFilmstrip = true;
       const imageMotion = createImageMotion(browser.motion);
+      const browserActions = createBrowserActions(() => {
+        if (snapshot.status !== "open") return;
+        snapshot = Object.freeze({
+          ...snapshot,
+          browserActions: browserActions.getSnapshot(),
+        });
+        publishSession();
+      }, browser.download);
       let snapshot: ViewerSnapshot = Object.freeze({
         status: "open",
         ...collection.getSnapshot(),
         media: media.getSnapshot(),
         filmstrip: filmstrip.getSnapshot(),
+        browserActions: browserActions.getSnapshot(),
         controlsVisible: true,
         informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
         ratingEditable: writes.enabled,
@@ -464,6 +488,8 @@ export function createViewerController(
         handleInput: (event) =>
           snapshot.status === "open" ? input.handle(event) : "ignored",
         getSnapshot: () => snapshot,
+        attachFullscreenTarget: (target) =>
+          snapshot.status === "open" ? browserActions.attach(target) : () => {},
         whenClosed: () => closed,
         attachFilmstripDisplay: (target) =>
           snapshot.status === "open" ? filmstrip.attach(target) : () => {},
@@ -496,6 +522,25 @@ export function createViewerController(
             !input.allowCommand()
           )
             return "ignored";
+          if (command.type === "download-original") {
+            const file = snapshot.image?.visual_files?.[0];
+            const url = snapshot.image?.paths.image;
+            return browserActions.download(
+              file && url
+                ? {
+                    url,
+                    filename:
+                      file.basename || file.path?.split(/[\\/]/).pop() || "",
+                  }
+                : null,
+            );
+          }
+          if (command.type === "dismiss-browser-error") {
+            browserActions.dismissError();
+            return "accepted";
+          }
+          if (command.type === "toggle-fullscreen")
+            return browserActions.toggle();
           if (command.type === "retry-o-count") {
             return snapshot.image && writes.retryOCount(snapshot.image.id)
               ? "accepted"
@@ -665,6 +710,7 @@ export function createViewerController(
           input.dispose();
           imageMotion.dispose();
           filmstrip.dispose();
+          const browserCompletion = browserActions.stop();
           clearTimeout(feedbackTimer);
           media.stop();
           collection.stop();
@@ -706,7 +752,10 @@ export function createViewerController(
             for (const listener of listeners) listener();
             listeners.clear();
             publish();
-            if (completion) void completion.then(drain, drain);
+            if (completion || browserCompletion)
+              void Promise.allSettled([completion, browserCompletion]).then(
+                drain,
+              );
             else drain();
           };
           for (const listener of listeners) listener();

@@ -1,5 +1,7 @@
 import type { BrowserLease, CloseReason } from "../viewer-session";
 
+import { createBrowserDownloadBoundary } from "./capabilities";
+
 const historyKey = "__glideImageViewer";
 
 export function createBrowserLease(
@@ -7,6 +9,7 @@ export function createBrowserLease(
   events: EventTarget,
 ): BrowserLease {
   return {
+    download: createBrowserDownloadBoundary(document),
     viewport: () => ({
       width: document.defaultView?.innerWidth ?? 0,
       height: document.defaultView?.innerHeight ?? 0,
@@ -92,8 +95,17 @@ export function createBrowserLease(
         )
           return;
         if (event.type === "keydown" && event.key === "Escape") {
+          if (document.fullscreenElement) {
+            event.stopImmediatePropagation();
+            return;
+          }
           event.preventDefault();
           session.close("escape");
+        }
+        if (event.type === "keydown" && event.key.toLowerCase() === "f") {
+          event.preventDefault();
+          if (!event.repeat)
+            session.dispatch({ type: "toggle-fullscreen", source: "keyboard" });
         }
         if (event.type === "keydown" && event.key.toLowerCase() === "i") {
           event.preventDefault();

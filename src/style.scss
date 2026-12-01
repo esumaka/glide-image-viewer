@@ -227,6 +227,12 @@
     svg { flex-shrink: 0; pointer-events: none; }
   }
 
+  .glide-browser-dialog { margin: auto; padding: 20px; max-width: min(420px, 90vw); color: #f4f5f7; background: #171b22; border: 1px solid #434953; border-radius: 12px; }
+  .glide-browser-dialog::backdrop { background: #0009; }
+  .glide-browser-dialog p { margin: 12px 0 20px; }
+  .glide-browser-dialog button { padding: .45rem .8rem; color: #eee; background: #263444; border: 1px solid #566475; border-radius: 8px; cursor: pointer; }
+  .glide-browser-dialog button:focus-visible { outline: 2px solid #64b5f6; outline-offset: 2px; }
+
   .glide-media-feedback {
     position: absolute;
     inset: auto 16px max(24px, env(safe-area-inset-bottom, 0px));

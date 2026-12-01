@@ -130,6 +130,155 @@ function hostPage(
 }
 
 describe("host entry", () => {
+  it("changes the fullscreen button only after native confirmation and keeps a foreign fullscreen owner when closing", async () => {
+    const host = createHost();
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+    });
+    const page = hostPage(host);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root?.render(page.element));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    const viewer = document.querySelector<HTMLDivElement>(
+      ".glide-image-viewer",
+    );
+    if (!viewer) throw new Error("Viewer did not render");
+    const previousEnabled = Object.getOwnPropertyDescriptor(
+      document,
+      "fullscreenEnabled",
+    );
+    const previousElement = Object.getOwnPropertyDescriptor(
+      document,
+      "fullscreenElement",
+    );
+    let element: Element | null = null;
+    Object.defineProperty(document, "fullscreenEnabled", {
+      configurable: true,
+      value: true,
+    });
+    Object.defineProperty(document, "fullscreenElement", {
+      configurable: true,
+      get: () => element,
+    });
+    Object.defineProperty(viewer, "requestFullscreen", {
+      configurable: true,
+      value: async () => {},
+    });
+    try {
+      const button = document.querySelector<HTMLButtonElement>(
+        ".glide-fullscreen-btn",
+      );
+      await act(async () => button?.click());
+      expect(button?.getAttribute("aria-pressed")).toBe("false");
+      await act(async () => {
+        element = viewer;
+        document.dispatchEvent(new Event("fullscreenchange"));
+      });
+      expect(button?.getAttribute("aria-pressed")).toBe("true");
+      expect(button?.getAttribute("aria-label")).toBe("退出全屏 (F)");
+      const foreign = document.createElement("div");
+      await act(async () => {
+        element = foreign;
+        document.dispatchEvent(new Event("fullscreenchange"));
+      });
+      expect(button?.getAttribute("aria-pressed")).toBe("false");
+      await act(async () => controller.getSession()?.close("unmount"));
+      expect(element).toBe(foreign);
+    } finally {
+      if (previousEnabled)
+        Object.defineProperty(document, "fullscreenEnabled", previousEnabled);
+      else Reflect.deleteProperty(document, "fullscreenEnabled");
+      if (previousElement)
+        Object.defineProperty(document, "fullscreenElement", previousElement);
+      else Reflect.deleteProperty(document, "fullscreenElement");
+    }
+  });
+
+  it.each([
+    [
+      "zh-CN",
+      "全屏 (F)",
+      "全屏不可用",
+      "此浏览器不支持原生全屏",
+      "更多选项",
+      "下载原文件",
+    ],
+    [
+      "zh-TW",
+      "全螢幕 (F)",
+      "無法使用全螢幕",
+      "此瀏覽器不支援原生全螢幕",
+      "更多選項",
+      "下載原始檔案",
+    ],
+    [
+      "fr-FR",
+      "Fullscreen (F)",
+      "Fullscreen unavailable",
+      "This browser does not support native fullscreen.",
+      "More options",
+      "Download original file",
+    ],
+  ])("keeps fullscreen actionable and restores operation focus after a localized failure dialog for %s", async (locale, fullscreen, title, reason, menu, download) => {
+    const host = createHost(locale);
+    const downloads: string[] = [];
+    const controller = installImageViewer(host.api, {
+      acquire: () => () => {},
+      download: (file) => {
+        downloads.push(file.url);
+      },
+    });
+    const page = hostPage(host, "native-actions", undefined, {
+      paths: { image: "/image/native-actions/image" },
+      visual_files: [
+        {
+          __typename: "ImageFile",
+          id: "main",
+          basename: "original.png",
+          width: 640,
+          height: 480,
+        },
+      ],
+    });
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root?.render(page.element));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+    );
+    const button = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+        (node) => node.getAttribute("aria-label") === label,
+      );
+    const action = button(fullscreen);
+    expect(action).toBeDefined();
+    expect(action?.disabled).toBe(false);
+    action?.focus();
+    const before = controller.getSession()?.getSnapshot();
+    await act(async () => action?.click());
+    const dialog = document.querySelector<HTMLDialogElement>(
+      ".glide-browser-dialog",
+    );
+    expect(dialog?.textContent).toContain(title);
+    expect(dialog?.textContent).toContain(reason);
+    await act(async () =>
+      dialog?.querySelector<HTMLButtonElement>("button")?.click(),
+    );
+    expect(document.querySelector(".glide-browser-dialog")).toBeNull();
+    expect(document.activeElement).toBe(action);
+    expect(controller.getSession()?.getSnapshot()).toMatchObject({
+      image: before?.image,
+      view: before?.view,
+      informationOpen: before?.informationOpen,
+    });
+    await act(async () => button(menu)?.click());
+    await act(async () => button(download)?.click());
+    expect(downloads).toEqual(["/image/native-actions/image"]);
+    expect(document.querySelector(".glide-browser-dialog")).toBeNull();
+    await act(async () => controller.getSession()?.close("unmount"));
+  });
+
   it.each([
     [
       "zh-CN",

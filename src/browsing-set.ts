@@ -26,6 +26,7 @@ type CollectionSnapshot = Omit<
   | "view"
   | "extensionOpen"
   | "filmstrip"
+  | "browserActions"
 >;
 interface CachedImage {
   readonly image: ViewerImage | null;
