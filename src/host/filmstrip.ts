@@ -1,4 +1,5 @@
 import type { FilmstripDisplayTarget, FilmstripItem } from "../filmstrip";
+import type { Spring } from "../spring";
 
 const transform = (item: FilmstripItem) =>
   `translate3d(${item.x}px, ${item.y}px, 0)`;
@@ -32,6 +33,55 @@ export function createBrowserFilmstripDisplay() {
       fill: "both",
     });
   const display: FilmstripDisplayTarget = {
+    animateProgress(frames, spring: Spring, finish) {
+      const effects: Animation[] = [];
+      try {
+        const final = frames.at(-1);
+        for (const item of final?.items ?? []) {
+          const node = nodes.get(item.position);
+          if (!node) continue;
+          if (
+            !node.ownerDocument.defaultView?.CSS.supports(
+              "animation-timing-function",
+              spring.easing,
+            )
+          )
+            throw new Error("linear() is unavailable.");
+          effects.push(
+            node.animate(
+              frames.map((frame) => ({
+                ...properties(
+                  frame.items.find(
+                    (value) => value.position === item.position,
+                  ) ?? item,
+                ),
+                offset: frame.offset,
+              })),
+              {
+                duration: spring.duration,
+                easing: spring.easing,
+                fill: "both",
+              },
+            ),
+          );
+        }
+        const clock = effects[0];
+        if (!clock)
+          throw new Error("Shared filmstrip animations are unavailable.");
+        clock.onfinish = finish;
+        return {
+          currentTime: () =>
+            typeof clock.currentTime === "number" ? clock.currentTime : 0,
+          cancel() {
+            clock.onfinish = null;
+            for (const effect of effects) effect.cancel();
+          },
+        };
+      } catch (error) {
+        for (const effect of effects) effect.cancel();
+        throw error;
+      }
+    },
     render(items) {
       rendered = new Map(items.map((item) => [item.position, item]));
       for (const [position, node] of nodes) {

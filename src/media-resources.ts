@@ -34,6 +34,12 @@ export interface MediaSnapshot {
   readonly thumbnail: MediaLoadSnapshot;
   readonly original: MediaLoadSnapshot;
   readonly originalsPaused: boolean;
+  readonly mainImages: readonly {
+    readonly imageId: string;
+    readonly url: string | null;
+    readonly width: number;
+    readonly height: number;
+  }[];
   readonly thumbnails: readonly {
     readonly imageId: string;
     readonly url: string | null;
@@ -178,6 +184,28 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
       thumbnail: thumbnail?.state ?? idle(),
       original: original?.state ?? idle(),
       originalsPaused,
+      mainImages: Object.freeze(
+        [...new Set([...originals.keys(), ...thumbnails.keys()])].flatMap(
+          (imageId) => {
+            const original = originals.get(imageId);
+            const thumbnail = thumbnails.get(imageId);
+            const content =
+              (!originalsPaused && original?.demanded
+                ? original.content
+                : null) ?? (thumbnail?.demanded ? thumbnail.content : null);
+            return content
+              ? [
+                  {
+                    imageId,
+                    url: content.url,
+                    width: content.width,
+                    height: content.height,
+                  },
+                ]
+              : [];
+          },
+        ),
+      ),
       thumbnails: Object.freeze(
         [...thumbnails]
           .filter(([, r]) => r.demanded)

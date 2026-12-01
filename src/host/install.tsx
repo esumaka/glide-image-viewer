@@ -21,6 +21,7 @@ import {
 import { createBrowserFullscreenTarget } from "./capabilities";
 import { bindCanvasInput } from "./image-input";
 import { createBrowserImageDisplayTarget } from "./image-motion";
+import { createBrowserMainSwipeDisplay } from "./main-swipe";
 import type {
   FilteredListProps,
   HostFilterModel,
@@ -279,6 +280,19 @@ export function installImageViewer(
         );
     }, [session]);
     const imageDisplay = React.useRef<HTMLImageElement>(null);
+    const swipeDisplay = React.useMemo(createBrowserMainSwipeDisplay, [
+      session,
+    ]);
+    React.useLayoutEffect(
+      () => session.attachMainSwipeDisplay(swipeDisplay.display),
+      [session, swipeDisplay],
+    );
+    React.useLayoutEffect(() => {
+      swipeDisplay.configure(
+        snapshot.canvas?.width ?? 0,
+        snapshot.mainSwipe.coordinate,
+      );
+    }, [swipeDisplay, snapshot.canvas?.width, snapshot.mainSwipe.coordinate]);
     const empty = snapshot.dataStatus === "empty";
     React.useLayoutEffect(() => {
       if (!canvas.current) return;
@@ -289,7 +303,7 @@ export function installImageViewer(
       return session.attachImageDisplay(
         createBrowserImageDisplayTarget(imageDisplay.current),
       );
-    }, [session, empty]);
+    }, [session, empty, snapshot.mainSwipe.coordinate]);
     React.useLayoutEffect(() => {
       const node = canvas.current;
       if (!node) return;
@@ -390,19 +404,43 @@ export function installImageViewer(
             {snapshot.dataStatus === "empty" ? (
               <p className="glide-empty-message">{messages.empty}</p>
             ) : (
-              <img
-                ref={imageDisplay}
-                className={`glide-main-media${snapshot.media.url ? "" : " glide-placeholder"}`}
-                src={
-                  snapshot.media.url ??
-                  `data:image/svg+xml,${encodeURIComponent(placeholderSvg)}`
-                }
-                alt={snapshot.image?.title || messages.unavailable}
-                draggable={false}
-              />
+              snapshot.mainSwipe.items.map((item) => (
+                <div
+                  className="glide-main-page"
+                  key={item.coordinate}
+                  ref={(node) => swipeDisplay.register(item.coordinate, node)}
+                  aria-hidden={
+                    item.coordinate !== snapshot.mainSwipe.coordinate
+                  }
+                >
+                  <img
+                    ref={
+                      item.coordinate === snapshot.mainSwipe.coordinate
+                        ? imageDisplay
+                        : (node) => {
+                            if (node)
+                              createBrowserImageDisplayTarget(node).render(
+                                item.pose,
+                              );
+                          }
+                    }
+                    className={`glide-main-media${item.url ? "" : " glide-placeholder"}`}
+                    src={
+                      item.url ??
+                      `data:image/svg+xml,${encodeURIComponent(placeholderSvg)}`
+                    }
+                    alt={item.title || messages.unavailable}
+                    draggable={false}
+                  />
+                </div>
+              ))
             )}
             <div
               className="glide-media-feedback"
+              ref={swipeDisplay.feedback}
+              style={{
+                visibility: snapshot.mainSwipe.committed ? "hidden" : undefined,
+              }}
               data-image-id={snapshot.image?.id}
               aria-live="polite"
             >

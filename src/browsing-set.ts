@@ -14,6 +14,7 @@ import type {
 
 type CollectionSnapshot = Omit<
   ViewerSnapshot,
+  | "mainSwipe"
   | "controlsVisible"
   | "status"
   | "media"

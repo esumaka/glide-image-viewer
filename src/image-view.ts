@@ -168,6 +168,20 @@ export function createImageView() {
   }
   return {
     getSnapshot: () => snapshot,
+    selectionPose(context: ImageViewContext): ImagePose | null {
+      const bounds = geometry(context);
+      return bounds
+        ? {
+            zoom: clamp(
+              snapshot.lockedZoom ?? bounds.base,
+              bounds.lower,
+              bounds.upper,
+            ),
+            rotation: snapshot.rotation,
+            offset: { x: 0, y: 0 },
+          }
+        : null;
+    },
     clearFeedback() {
       snapshot = Object.freeze({ ...snapshot, feedback: null });
       return snapshot;

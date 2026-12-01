@@ -15,6 +15,7 @@ import {
   createImageMotion,
   type ImageDisplayTarget,
   type ImageMotionBoundary,
+  type ImagePresentation,
 } from "./image-motion";
 import {
   createImageView,
@@ -22,6 +23,7 @@ import {
   type ImageViewSnapshot,
   isImageViewCommand,
 } from "./image-view";
+import { createMainSwipe, type MainSwipeSnapshot } from "./main-swipe";
 import {
   createMediaResources,
   type MediaSnapshot,
@@ -32,6 +34,7 @@ import {
   type MetadataWriteBoundary,
   type RatingWriteSnapshot,
 } from "./metadata-writes";
+import type { ProgressDisplayTarget } from "./progress-motion";
 
 export type JsonValue =
   | null
@@ -132,6 +135,16 @@ export interface ViewerSnapshot {
   readonly media: MediaSnapshot;
   readonly filmstrip: FilmstripSnapshot;
   readonly browserActions: BrowserActionsSnapshot;
+  readonly mainSwipe: MainSwipeSnapshot & {
+    readonly items: readonly {
+      readonly coordinate: number;
+      readonly position: number;
+      readonly imageId: string | null;
+      readonly title: string | null;
+      readonly url: string | null;
+      readonly pose: ImagePresentation | null;
+    }[];
+  };
   readonly controlsVisible: boolean;
   readonly informationOpen: boolean;
   readonly ratingEditable: boolean;
@@ -163,6 +176,7 @@ export interface ViewerSession {
   whenClosed(): Promise<void>;
   attachFilmstripDisplay(target: FilmstripDisplayTarget): () => void;
   attachImageDisplay(target: ImageDisplayTarget): () => void;
+  attachMainSwipeDisplay(target: ProgressDisplayTarget): () => void;
   attachFullscreenTarget(target: FullscreenTarget): () => void;
   handleInput(input: ImageInput): "accepted" | "ignored" | "invalid";
 }
@@ -316,6 +330,10 @@ export function createViewerController(
       const view = createImageView();
       const filmstrip = createFilmstrip(browser.motion, () => publishSession());
       let animateFilmstrip = true;
+      let swipe: ReturnType<typeof createMainSwipe> | undefined;
+      let swipeTarget: ProgressDisplayTarget | null = null;
+      let swipeOrigin = 0;
+      const outgoingPoses = new Map<number, ImagePresentation>();
       const imageMotion = createImageMotion(browser.motion);
       const browserActions = createBrowserActions(() => {
         if (snapshot.status !== "open") return;
@@ -331,6 +349,13 @@ export function createViewerController(
         media: media.getSnapshot(),
         filmstrip: filmstrip.getSnapshot(),
         browserActions: browserActions.getSnapshot(),
+        mainSwipe: Object.freeze({
+          active: false,
+          settling: false,
+          committed: false,
+          coordinate: 0,
+          items: Object.freeze([]),
+        }),
         controlsVisible: true,
         informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
         ratingEditable: writes.enabled,
@@ -363,8 +388,61 @@ export function createViewerController(
       const listeners = new Set<() => void>();
       let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
       const publishSession = () => {
+        const state = swipe?.getSnapshot() ?? snapshot.mainSwipe;
+        const coordinates = state.active ? [-2, -1, 0, 1, 2] : [0];
+        const mainItems = coordinates.map((delta) => {
+          const coordinate = state.coordinate + delta;
+          const position = snapshot.totalCount
+            ? ((((snapshot.position - 1 + delta) % snapshot.totalCount) +
+                snapshot.totalCount) %
+                snapshot.totalCount) +
+              1
+            : 0;
+          const image = collection.imageAt(position);
+          const content = snapshot.media.mainImages.find(
+            (item) => item.imageId === image?.id,
+          );
+          const declared = image?.visual_files?.[0];
+          const dimensions =
+            delta === 0
+              ? snapshot.media.dimensions
+              : declared && declared.width > 0 && declared.height > 0
+                ? declared
+                : (content ?? null);
+          const pose =
+            delta === 0 && snapshot.view.zoom !== null
+              ? {
+                  zoom: snapshot.view.zoom,
+                  rotation: snapshot.view.rotation,
+                  offset: snapshot.view.offset,
+                }
+              : (outgoingPoses.get(coordinate) ??
+                view.selectionPose({
+                  canvas: snapshot.canvas,
+                  media: {
+                    ...snapshot.media,
+                    dimensions,
+                    imageOperationsEnabled: dimensions !== null,
+                  },
+                }));
+          return {
+            coordinate,
+            position,
+            imageId: image?.id ?? null,
+            title: image?.title ?? null,
+            url: delta === 0 ? snapshot.media.url : (content?.url ?? null),
+            pose: pose && dimensions ? { ...pose, ...dimensions } : null,
+          };
+        });
+        for (const coordinate of outgoingPoses.keys())
+          if (!state.active || Math.abs(coordinate - state.coordinate) > 2)
+            outgoingPoses.delete(coordinate);
         snapshot = Object.freeze({
           ...snapshot,
+          mainSwipe: Object.freeze({
+            ...state,
+            items: Object.freeze(mainItems),
+          }),
           filmstrip: filmstrip.update(
             snapshot.position,
             snapshot.totalCount,
@@ -435,9 +513,92 @@ export function createViewerController(
       const closed = new Promise<void>((resolve) => {
         resolveClosed = resolve;
       });
+      swipe = createMainSwipe({
+        boundary: browser.motion,
+        display: {
+          render(position) {
+            swipeTarget?.render(position);
+            filmstrip.presentShared(position - swipeOrigin);
+          },
+          animate(spring, done) {
+            if (!swipeTarget?.animate)
+              throw new Error("Main swipe animations are unavailable.");
+            const main = swipeTarget.animate(spring, done);
+            try {
+              const filmSpring = {
+                ...spring,
+                low: spring.low - swipeOrigin,
+                high: spring.high - swipeOrigin,
+              };
+              const film = snapshot.filmstrip.visible
+                ? filmstrip.animateShared(filmSpring, () => {})
+                : null;
+              return {
+                currentTime: main.currentTime,
+                cancel() {
+                  main.cancel();
+                  film?.cancel();
+                },
+              };
+            } catch (error) {
+              main.cancel();
+              throw error;
+            }
+          },
+        },
+        begin() {
+          swipeOrigin = snapshot.mainSwipe.coordinate;
+          filmstrip.beginShared(snapshot.position, snapshot.totalCount);
+        },
+        commit(direction) {
+          const previous = snapshot.mainSwipe.items.find(
+            (item) => item.coordinate === snapshot.mainSwipe.coordinate,
+          );
+          if (previous?.pose)
+            outgoingPoses.set(previous.coordinate, previous.pose);
+          collection.select({
+            type: direction > 0 ? "next" : "previous",
+            source: "button",
+          });
+          filmstrip.retargetShared(snapshot.position, snapshot.totalCount);
+        },
+        end() {
+          filmstrip.endShared();
+          animateFilmstrip = false;
+        },
+        changed() {
+          publishSession();
+          animateFilmstrip = true;
+        },
+      });
       const input = createImageInput({
         boundary: browser.motion,
         settle: () => imageMotion.settle(),
+        swipe,
+        edges: () => {
+          const width = snapshot.canvas?.width ?? 0;
+          const size = snapshot.media.dimensions;
+          const zoom = snapshot.view.zoom;
+          const sideways = Math.abs(snapshot.view.rotation) % 180 === 90;
+          const limit =
+            size && zoom !== null
+              ? Math.max(
+                  0,
+                  ((sideways ? size.height : size.width) * zoom - width) / 2,
+                )
+              : 0;
+          return {
+            width,
+            previous:
+              width > 0 &&
+              snapshot.totalCount > 1 &&
+              limit - snapshot.view.offset.x <= 10,
+            next:
+              width > 0 &&
+              snapshot.totalCount > 1 &&
+              limit + snapshot.view.offset.x <= 10,
+          };
+        },
         pose: () =>
           snapshot.view.zoom === null
             ? null
@@ -488,6 +649,14 @@ export function createViewerController(
         handleInput: (event) =>
           snapshot.status === "open" ? input.handle(event) : "ignored",
         getSnapshot: () => snapshot,
+        attachMainSwipeDisplay(target) {
+          if (snapshot.status !== "open") return () => {};
+          swipeTarget = target;
+          target.render(snapshot.mainSwipe.coordinate);
+          return () => {
+            if (swipeTarget === target) swipeTarget = null;
+          };
+        },
         attachFullscreenTarget: (target) =>
           snapshot.status === "open" ? browserActions.attach(target) : () => {},
         whenClosed: () => closed,
@@ -708,6 +877,8 @@ export function createViewerController(
           unsubscribeCollection();
           unsubscribeWrites();
           input.dispose();
+          swipe?.dispose();
+          swipeTarget = null;
           imageMotion.dispose();
           filmstrip.dispose();
           const browserCompletion = browserActions.stop();
@@ -718,6 +889,12 @@ export function createViewerController(
             ...snapshot,
             ...collection.getSnapshot(),
             status: "closing",
+            mainSwipe: Object.freeze({
+              ...snapshot.mainSwipe,
+              active: false,
+              settling: false,
+              items: Object.freeze([]),
+            }),
             filmstrip: filmstrip.getSnapshot(),
             media: media.getSnapshot(),
           });
