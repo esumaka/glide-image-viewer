@@ -1,5 +1,9 @@
 import { browsingWindow } from "./browsing-window";
-import type { MetadataRead, MetadataWrites } from "./metadata-writes";
+import type {
+  MetadataFields,
+  MetadataRead,
+  MetadataWrites,
+} from "./metadata-writes";
 import type {
   EntrySnapshot,
   ImageDataBoundary,
@@ -17,6 +21,8 @@ type CollectionSnapshot = Omit<
   | "canvas"
   | "ratingEditable"
   | "ratingWrite"
+  | "oCountEditable"
+  | "oCountWrite"
   | "view"
   | "extensionOpen"
 >;
@@ -275,7 +281,7 @@ export function createBrowsingSet(
     const update = readonlyCopy(
       read && writes ? writes.filterRead(value, read) : value,
     );
-    let acceptedRating = false;
+    const accepted: Partial<ViewerImage> = {};
     const merged: Record<string, unknown> = { ...previous?.image };
     const versions: Record<string, number> = { ...previous?.fieldVersions };
     for (const [field, incoming] of Object.entries(update)) {
@@ -292,7 +298,8 @@ export function createBrowsingSet(
       } else if ((versions[field] ?? 0) <= order) {
         merged[field] = incoming;
         versions[field] = order;
-        if (field === "rating100") acceptedRating = true;
+        if (field === "rating100" || field === "o_counter")
+          Object.assign(accepted, { [field]: incoming });
       }
     }
     records.set(at, {
@@ -301,11 +308,11 @@ export function createBrowsingSet(
       version: Math.max(previous?.version ?? 0, order),
       fieldVersions: versions,
     });
-    if (read && acceptedRating)
+    if (read && Object.keys(accepted).length)
       writes?.synchronizeRead({
         id: value.id,
         paths: {},
-        rating100: update.rating100,
+        ...accepted,
       });
   }
   function ensureAt(at: number) {
@@ -559,18 +566,11 @@ export function createBrowsingSet(
         ),
       };
     },
-    acceptRating(fields: {
-      readonly id: string;
-      readonly rating100: number | null;
-    }) {
+    acceptMetadata(fields: MetadataFields) {
       if (stopped || disposed) return;
       for (const [at, record] of records) {
         if (record.image?.id === fields.id)
-          merge(
-            at,
-            { id: fields.id, paths: {}, rating100: fields.rating100 },
-            ++sequence,
-          );
+          merge(at, { paths: {}, ...fields }, ++sequence);
       }
       snapshot = Object.freeze({
         ...snapshot,
@@ -602,6 +602,10 @@ export function createBrowsingSet(
             | "measure-canvas"
             | "set-originals-paused"
             | "set-visible-media"
+            | "retry-o-count"
+            | "increment-o-count"
+            | "decrement-o-count"
+            | "reset-o-count"
             | "set-rating";
         }
       >,

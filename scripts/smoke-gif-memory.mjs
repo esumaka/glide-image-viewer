@@ -222,7 +222,7 @@ try {
   process.exitCode = 1;
 } finally {
   await evaluate(
-    `(() => {const active=${session}; if(active) active.close('unmount');})()`,
+    "globalThis.PluginApi?.[Symbol.for('glide-image-viewer.installation')]?.getSession()?.close('unmount')",
   );
   if (tracing) {
     const completed = new Promise((resolve) =>

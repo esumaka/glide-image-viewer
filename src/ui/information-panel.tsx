@@ -2,8 +2,6 @@ import IconArrowUpRight from "@tabler/icons-react/dist/esm/icons/IconArrowUpRigh
 import IconChevronDown from "@tabler/icons-react/dist/esm/icons/IconChevronDown.mjs";
 import IconChevronRight from "@tabler/icons-react/dist/esm/icons/IconChevronRight.mjs";
 import IconChevronUp from "@tabler/icons-react/dist/esm/icons/IconChevronUp.mjs";
-import IconDroplet from "@tabler/icons-react/dist/esm/icons/IconDroplet.mjs";
-import IconDropletFilled from "@tabler/icons-react/dist/esm/icons/IconDropletFilled.mjs";
 import IconExternalLink from "@tabler/icons-react/dist/esm/icons/IconExternalLink.mjs";
 import IconX from "@tabler/icons-react/dist/esm/icons/IconX.mjs";
 import type { MouseEvent, ReactNode } from "react";
@@ -14,6 +12,7 @@ import type {
   ViewerSnapshot,
 } from "../viewer-session";
 import { messagesFor } from "./messages";
+import { createOCountControl } from "./o-count";
 import { createRatingControl } from "./rating";
 
 function filename(path?: string | null): string {
@@ -35,6 +34,7 @@ function sizeLabel(bytes: number): string {
 export function createInformationPanel(api: StashPluginApi) {
   const React = api.React;
   const RatingControl = createRatingControl(api);
+  const OCountControl = createOCountControl(api);
   function PanelTitle({ text }: { readonly text: string }) {
     const probe = React.useRef<HTMLSpanElement>(null);
     const [visible, setVisible] = React.useState(text);
@@ -276,19 +276,12 @@ export function createInformationPanel(api: StashPluginApi) {
                 decimal={decimal}
                 locale={locale}
               />
-              {image?.o_counter != null ? (
-                <output
-                  className="glide-o-count"
-                  aria-label={`O Count: ${image.o_counter}`}
-                >
-                  {image.o_counter > 0 ? (
-                    <IconDropletFilled size={16} />
-                  ) : (
-                    <IconDroplet size={16} />
-                  )}
-                  <span>{image.o_counter}</span>
-                </output>
-              ) : null}
+              <OCountControl
+                key={`o-count:${image?.id}`}
+                session={session}
+                snapshot={snapshot}
+                locale={locale}
+              />
             </div>
           </header>
           <div className="glide-information-scroll">
