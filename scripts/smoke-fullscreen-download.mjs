@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { resolve } from "node:path";
 
 const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9990";
@@ -8,10 +9,10 @@ const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9234";
 const output = process.env.STASH_SMOKE_OUTPUT ?? ".tmp/20-evidence";
 await mkdir(output, { recursive: true });
 const browser = await (await fetch(`${cdp}/json/version`)).json();
-const target = await (
+let target = await (
   await fetch(`${cdp}/json/new?about:blank`, { method: "PUT" })
 ).json();
-const socket = new WebSocket(target.webSocketDebuggerUrl);
+let socket = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
   socket.onopen = resolve;
   socket.onerror = reject;
@@ -22,7 +23,7 @@ const exceptions = [];
 const contexts = new Map();
 let contextId;
 const mutations = [];
-socket.onmessage = ({ data }) => {
+const onPageMessage = ({ data }) => {
   const message = JSON.parse(data);
   if (message.id) {
     const callbacks = pending.get(message.id);
@@ -56,6 +57,7 @@ socket.onmessage = ({ data }) => {
     }
   }
 };
+socket.onmessage = onPageMessage;
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
     const id = ++nextId;
@@ -163,6 +165,7 @@ async function screenshot(name) {
 }
 const downloadPath = resolve(
   process.env.STASH_DOWNLOAD_PATH ?? ".tmp/downloads-20",
+  target.id,
 );
 await mkdir(downloadPath, { recursive: true });
 const browserSocket = new WebSocket(browser.webSocketDebuggerUrl);
@@ -207,8 +210,10 @@ async function until(check, label) {
 async function navigate(url) {
   contextId = undefined;
   await send("Page.navigate", { url });
+  const requested = new URL(url);
+  const page = requested.searchParams.get("page") ?? "1";
   await waitFor(
-    `location.href === ${JSON.stringify(url)} && document.readyState === 'complete' && document.querySelector('.image-card .preview-button button')`,
+    `location.pathname === ${JSON.stringify(requested.pathname)} && (new URL(location.href).searchParams.get('page') ?? '1') === ${JSON.stringify(page)} && document.readyState === 'complete' && document.querySelector('.image-card .preview-button button')`,
     "image list",
   );
 }
@@ -271,8 +276,45 @@ async function listenerCounts() {
   }
   return counts;
 }
+let embeddingServer;
+let embeddingUrl;
 async function embedded(allowed) {
+  if (!embeddingServer) {
+    embeddingServer = createServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(
+        "<!doctype html><title>Fullscreen embedding test</title><body></body>",
+      );
+    });
+    await new Promise((resolve) =>
+      embeddingServer.listen(0, "127.0.0.1", resolve),
+    );
+    embeddingUrl = `http://127.0.0.1:${embeddingServer.address().port}`;
+  }
   contextId = undefined;
+  await sendBrowser("Target.closeTarget", { targetId: target.id });
+  socket.onmessage = null;
+  socket.close();
+  contexts.clear();
+  target = await (
+    await fetch(`${cdp}/json/new?about:blank`, { method: "PUT" })
+  ).json();
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = reject;
+  });
+  socket.onmessage = onPageMessage;
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Network.enable");
+  await send("Page.bringToFront");
+  await viewport(1440, 900);
+  await send("Page.navigate", { url: embeddingUrl });
+  await waitFor(
+    `location.origin === ${JSON.stringify(embeddingUrl)} && document.readyState === 'complete'`,
+    "same-site embedding parent",
+  );
   await evaluate(
     `(() => { document.querySelector('#glide-test-frame')?.remove(); const frame=document.createElement('iframe'); frame.id='glide-test-frame'; frame.allow=${JSON.stringify(allowed ? "fullscreen *" : "fullscreen 'none'")}; frame.src=${JSON.stringify(`${host}/images?sortby=title&sortdir=asc&perPage=25`)}; frame.style.cssText='position:fixed;inset:40px auto auto 40px;width:1000px;height:700px;z-index:2147483647;border:1px solid gray;background:#090a0c'; document.body.appendChild(frame); })()`,
   );
@@ -310,11 +352,12 @@ const report = (passed, error) => ({
 try {
   await send("Page.enable");
   await send("Runtime.enable");
+  await send("Page.bringToFront");
   await send("Network.enable");
   await viewport(1440, 900);
   await preference("no-preference");
   await sendBrowser("Browser.setDownloadBehavior", {
-    behavior: "allowAndName",
+    behavior: "allow",
     downloadPath,
     eventsEnabled: true,
   });
@@ -496,7 +539,7 @@ try {
       new URL(image.paths.image).pathname,
     );
     assert.equal(download.suggestedFilename, file.basename);
-    const downloaded = await readFile(resolve(downloadPath, download.guid));
+    const downloaded = await readFile(resolve(downloadPath, file.basename));
     const original = await readFile(file.path);
     const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
     assert.equal(hash(downloaded), hash(original));
@@ -512,7 +555,7 @@ try {
       fileId: file.id,
       filename: file.basename,
       sourcePath: file.path,
-      downloadedPath: resolve(downloadPath, download.guid),
+      downloadedPath: resolve(downloadPath, file.basename),
       bytes: downloaded.byteLength,
       sha256: hash(downloaded),
       browser: download,
@@ -630,4 +673,6 @@ try {
   );
   socket.close();
   browserSocket.close();
+  if (embeddingServer)
+    await new Promise((resolve) => embeddingServer.close(resolve));
 }
