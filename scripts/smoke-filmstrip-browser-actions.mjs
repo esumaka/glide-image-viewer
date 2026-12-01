@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 
 const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9991";
 const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9235";
-
-import { resolve } from "node:path";
 
 const output = process.env.STASH_SMOKE_OUTPUT ?? ".tmp/11-joint-evidence";
 await mkdir(output, { recursive: true });
@@ -228,6 +227,7 @@ const results = [];
 try {
   await send("Runtime.enable");
   await send("Page.enable");
+  await send("Page.bringToFront");
   await send("Network.enable");
   await sendBrowser("Browser.setDownloadBehavior", {
     behavior: "allow",
