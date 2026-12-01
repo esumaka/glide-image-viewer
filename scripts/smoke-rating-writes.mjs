@@ -341,9 +341,25 @@ try {
     "cancel editor",
   );
   await send("Input.insertText", { text: "2.22" });
-  await evaluate(
-    "document.querySelector('.glide-main-canvas').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))",
+  const outside = await evaluate(
+    "(() => { const rect=document.querySelector('.glide-main-canvas').getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}; })()",
   );
+  await send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    ...outside,
+  });
+  await send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    button: "left",
+    clickCount: 1,
+    ...outside,
+  });
+  await send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    button: "left",
+    clickCount: 1,
+    ...outside,
+  });
   assert.equal(
     await evaluate("Boolean(document.querySelector('.glide-rating-input'))"),
     false,

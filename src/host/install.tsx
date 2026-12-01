@@ -16,6 +16,7 @@ import {
   type EntrySnapshot,
   type ViewerSession,
 } from "../viewer-session";
+import { bindCanvasInput } from "./image-input";
 import { createBrowserImageDisplayTarget } from "./image-motion";
 import type {
   FilteredListProps,
@@ -268,6 +269,10 @@ export function installImageViewer(
     const imageDisplay = React.useRef<HTMLImageElement>(null);
     const empty = snapshot.dataStatus === "empty";
     React.useLayoutEffect(() => {
+      if (!canvas.current) return;
+      return bindCanvasInput(canvas.current, session);
+    }, [session]);
+    React.useLayoutEffect(() => {
       if (empty || !imageDisplay.current) return;
       return session.attachImageDisplay(
         createBrowserImageDisplayTarget(imageDisplay.current),
@@ -345,7 +350,7 @@ export function installImageViewer(
     if (snapshot.status === "closed") return null;
     return api.ReactDOM.createPortal(
       <div
-        className={`glide-image-viewer${snapshot.informationOpen ? " glide-information-open" : ""}${snapshot.extensionOpen ? " glide-extension-open" : ""}`}
+        className={`glide-image-viewer${snapshot.informationOpen ? " glide-information-open" : ""}${snapshot.extensionOpen ? " glide-extension-open" : ""}${snapshot.controlsVisible ? "" : " glide-controls-hidden"}`}
         role="dialog"
         aria-modal="true"
         aria-label={messages.viewer}

@@ -1,4 +1,5 @@
 import { createBrowsingSet } from "./browsing-set";
+import { createImageInput, type ImageInput } from "./image-input";
 import {
   createImageMotion,
   type ImageDisplayTarget,
@@ -118,6 +119,7 @@ export interface ViewerSnapshot {
     | "wrap-end"
     | null;
   readonly media: MediaSnapshot;
+  readonly controlsVisible: boolean;
   readonly informationOpen: boolean;
   readonly ratingEditable: boolean;
   readonly ratingWrite: RatingWriteSnapshot;
@@ -145,6 +147,7 @@ export interface ViewerSession {
   close(reason: CloseReason): void;
   whenClosed(): Promise<void>;
   attachImageDisplay(target: ImageDisplayTarget): () => void;
+  handleInput(input: ImageInput): "accepted" | "ignored" | "invalid";
 }
 
 export type ViewerCommand =
@@ -272,6 +275,7 @@ export function createViewerController(
         status: "open",
         ...collection.getSnapshot(),
         media: media.getSnapshot(),
+        controlsVisible: true,
         informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
         ratingEditable: writes.enabled,
         ratingWrite: writes.getSnapshot(collection.getSnapshot().image?.id),
@@ -360,7 +364,58 @@ export function createViewerController(
       const closed = new Promise<void>((resolve) => {
         resolveClosed = resolve;
       });
+      const input = createImageInput({
+        boundary: browser.motion,
+        settle: () => imageMotion.settle(),
+        pose: () =>
+          snapshot.view.zoom === null
+            ? null
+            : {
+                zoom: snapshot.view.zoom,
+                rotation: snapshot.view.rotation,
+                offset: snapshot.view.offset,
+              },
+        pinch: (from, zoom, anchor, translation) => {
+          clearTimeout(feedbackTimer);
+          view.pinch(snapshot, from, zoom, anchor, translation);
+          snapshot = Object.freeze({ ...snapshot, view: view.getSnapshot() });
+        },
+        pan: (offset) => {
+          view.pan(snapshot, offset);
+          snapshot = Object.freeze({ ...snapshot, view: view.getSnapshot() });
+        },
+        present: () => presentImage(),
+        publish: publishSession,
+        wheel: (event) => {
+          if (!Number.isFinite(event.deltaY)) return "invalid";
+          if (!event.deltaY) return "ignored";
+          return session.dispatch({
+            type: event.deltaY < 0 ? "zoom-in" : "zoom-out",
+            source: "wheel",
+            anchor: event,
+          });
+        },
+        doubleTap: (anchor) => {
+          session.dispatch({ type: "double-zoom", source: "pointer", anchor });
+        },
+        singleTap: () => {
+          if (snapshot.status !== "open") return;
+          const mobile = (browser.viewport?.().width ?? 0) < 1024;
+          snapshot = Object.freeze({
+            ...snapshot,
+            controlsVisible:
+              mobile && snapshot.informationOpen
+                ? snapshot.controlsVisible
+                : !snapshot.controlsVisible,
+            informationOpen: mobile ? false : snapshot.informationOpen,
+          });
+          collection.requireMetadata(snapshot.informationOpen);
+          publishSession();
+        },
+      });
       const session: ViewerSession = {
+        handleInput: (event) =>
+          snapshot.status === "open" ? input.handle(event) : "ignored",
         getSnapshot: () => snapshot,
         whenClosed: () => closed,
         attachImageDisplay: (target) =>
@@ -373,6 +428,12 @@ export function createViewerController(
         },
         dispatch(command) {
           if (snapshot.status !== "open") return "ignored";
+          if (
+            command.type !== "close" &&
+            command.type !== "measure-canvas" &&
+            !input.allowCommand()
+          )
+            return "ignored";
           if (command.type === "set-rating") {
             const image = snapshot.image;
             if (!image || !writes.enabled || image.rating100 === undefined)
@@ -444,6 +505,7 @@ export function createViewerController(
               snapshot.canvas.height === command.height
             )
               return "ignored";
+            input.interrupt();
             snapshot = Object.freeze({
               ...snapshot,
               canvas: Object.freeze({
@@ -496,6 +558,7 @@ export function createViewerController(
           unsubscribeMedia();
           unsubscribeCollection();
           unsubscribeWrites();
+          input.dispose();
           imageMotion.dispose();
           clearTimeout(feedbackTimer);
           media.stop();
