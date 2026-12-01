@@ -5,8 +5,6 @@ import IconChevronUp from "@tabler/icons-react/dist/esm/icons/IconChevronUp.mjs"
 import IconDroplet from "@tabler/icons-react/dist/esm/icons/IconDroplet.mjs";
 import IconDropletFilled from "@tabler/icons-react/dist/esm/icons/IconDropletFilled.mjs";
 import IconExternalLink from "@tabler/icons-react/dist/esm/icons/IconExternalLink.mjs";
-import IconStar from "@tabler/icons-react/dist/esm/icons/IconStar.mjs";
-import IconStarFilled from "@tabler/icons-react/dist/esm/icons/IconStarFilled.mjs";
 import IconX from "@tabler/icons-react/dist/esm/icons/IconX.mjs";
 import type { MouseEvent, ReactNode } from "react";
 import type { StashPluginApi } from "../host/types";
@@ -16,6 +14,7 @@ import type {
   ViewerSnapshot,
 } from "../viewer-session";
 import { messagesFor } from "./messages";
+import { createRatingControl } from "./rating";
 
 function filename(path?: string | null): string {
   return path?.split(/[\\/]/).at(-1) ?? "";
@@ -35,6 +34,7 @@ function sizeLabel(bytes: number): string {
 
 export function createInformationPanel(api: StashPluginApi) {
   const React = api.React;
+  const RatingControl = createRatingControl(api);
   function PanelTitle({ text }: { readonly text: string }) {
     const probe = React.useRef<HTMLSpanElement>(null);
     const [visible, setVisible] = React.useState(text);
@@ -228,7 +228,6 @@ export function createInformationPanel(api: StashPluginApi) {
           <div className="glide-meta-value">{value}</div>
         </div>
       ) : null;
-    const rating = image?.rating100;
     return (
       <aside
         className="glide-information-panel"
@@ -270,31 +269,13 @@ export function createInformationPanel(api: StashPluginApi) {
               </button>
             </div>
             <div className="glide-information-actions">
-              {rating !== undefined ? (
-                <output
-                  className="glide-rating"
-                  aria-label={`${messages.rating}: ${rating ? rating / (decimal ? 10 : 20) : messages.unrated}`}
-                >
-                  {!decimal ? (
-                    <span className="glide-rating-stars" aria-hidden="true">
-                      {[1, 2, 3, 4, 5].map((star) =>
-                        star <= Math.round((rating ?? 0) / 20) ? (
-                          <IconStarFilled
-                            key={star}
-                            size={17}
-                            className="rated"
-                          />
-                        ) : (
-                          <IconStar key={star} size={17} />
-                        ),
-                      )}
-                    </span>
-                  ) : null}
-                  <span className="glide-rating-number">
-                    {rating ? rating / (decimal ? 10 : 20) : messages.unrated}
-                  </span>
-                </output>
-              ) : null}
+              <RatingControl
+                key={image?.id}
+                session={session}
+                snapshot={snapshot}
+                decimal={decimal}
+                locale={locale}
+              />
               {image?.o_counter != null ? (
                 <output
                   className="glide-o-count"

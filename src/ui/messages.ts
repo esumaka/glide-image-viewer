@@ -49,6 +49,16 @@ const english = {
   showLess: "Show less",
   unrated: "Unrated",
   rating: "Rating",
+  editRating: "Edit rating",
+  rateStar: "Rate {stars} stars",
+  invalidRating:
+    "Enter a number from 0–{max} with at most two decimal places; the saved rating must be 1–100. Clear the input to remove the rating.",
+  savingRating: "Saving…",
+  recoveringRating: "Reading saved rating…",
+  ratingFailure:
+    "Rating could not be saved for {image}. The saved server rating has been restored.",
+  ratingRecoveryFailure:
+    "Rating could not be saved for {image}, and the server rating could not be read. Try again when connected.",
   metadataFailed: "Information could not be loaded. Click to retry.",
 
   viewer: "Image viewer",
@@ -126,6 +136,15 @@ const simplified: typeof english = {
   showLess: "收起",
   unrated: "未评分",
   rating: "评分",
+  editRating: "编辑评分",
+  rateStar: "评为 {stars} 星",
+  invalidRating:
+    "请输入 0–{max} 的数字，最多两位小数，换算后的评分须为 1–100；清空输入可移除评分。",
+  savingRating: "正在保存…",
+  recoveringRating: "正在读取已保存评分…",
+  ratingFailure: "{image} 的评分保存失败，已恢复服务端评分。",
+  ratingRecoveryFailure:
+    "{image} 的评分保存失败，且无法读取服务端评分，请在网络恢复后重试。",
   metadataFailed: "信息加载失败，点击重试",
 
   viewer: "图片浏览器",
@@ -203,6 +222,15 @@ const traditional: typeof english = {
   showLess: "收合",
   unrated: "未評分",
   rating: "評分",
+  editRating: "編輯評分",
+  rateStar: "評為 {stars} 星",
+  invalidRating:
+    "請輸入 0–{max} 的數字，最多兩位小數，換算後的評分須為 1–100；清空輸入可移除評分。",
+  savingRating: "正在儲存…",
+  recoveringRating: "正在讀取已儲存評分…",
+  ratingFailure: "{image} 的評分儲存失敗，已還原伺服器評分。",
+  ratingRecoveryFailure:
+    "{image} 的評分儲存失敗，且無法讀取伺服器評分，請在網路恢復後重試。",
   metadataFailed: "資訊載入失敗，點擊重試",
 
   viewer: "圖片瀏覽器",

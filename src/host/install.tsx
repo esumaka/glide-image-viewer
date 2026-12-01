@@ -6,6 +6,7 @@ import IconInfoCircle from "@tabler/icons-react/dist/esm/icons/IconInfoCircle.mj
 import IconX from "@tabler/icons-react/dist/esm/icons/IconX.mjs";
 import type { ReactNode } from "react";
 import placeholderSvg from "../assets/placeholder-main.svg?raw";
+import type { MetadataWriteBoundary } from "../metadata-writes";
 import { createBrowserActionDialog } from "../ui/browser-action-dialog";
 import { createImageControls, imageViewFeedback } from "../ui/image-controls";
 import { createInformationPanel } from "../ui/information-panel";
@@ -27,6 +28,7 @@ import type {
   ImageListProps,
   StashPluginApi,
 } from "./types";
+import { createHostMetadataBoundary } from "./writes";
 
 const installation = Symbol.for("glide-image-viewer.installation");
 type Controller = ReturnType<typeof createViewerController>;
@@ -91,7 +93,15 @@ export function installImageViewer(
   const installed = api as InstalledApi;
   if (installed[installation]) return installed[installation];
   const React = api.React;
-  const controller = createViewerController(browser);
+  let notifyFailure: MetadataWriteBoundary["failure"] = () => {};
+  const controller = createViewerController({
+    ...browser,
+    metadata:
+      browser.metadata ??
+      createHostMetadataBoundary(api, (image, recovered) =>
+        notifyFailure(image, recovered),
+      ),
+  });
   installed[installation] = controller;
   const InformationPanel = createInformationPanel(api);
   const ImageControls = createImageControls(api);
@@ -231,7 +241,23 @@ export function installImageViewer(
         value={{ listId, kind: entryKind(props.view), descriptor, variables }}
       >
         {content}
+        <ViewerOwner listId={listId} kind={entryKind(props.view)} />
       </Scope.Provider>
+    );
+  }
+
+  function ViewerOwner({ listId, kind }: Pick<ListScope, "listId" | "kind">) {
+    const session = React.useSyncExternalStore(
+      controller.subscribe,
+      controller.getSession,
+    );
+    React.useEffect(() => () => controller.closeEntry(listId), [listId, kind]);
+    if (!kind || !session || session.getSnapshot().entry.listId !== listId)
+      return null;
+    return (
+      <ViewerBoundary session={session}>
+        <Viewer session={session} />
+      </ViewerBoundary>
     );
   }
 
@@ -629,10 +655,6 @@ export function installImageViewer(
     second: unknown;
   }) {
     const scope = React.useContext(Scope);
-    const session = React.useSyncExternalStore(
-      controller.subscribe,
-      controller.getSession,
-    );
     const signature = JSON.stringify([
       scope?.kind,
       scope?.variables,
@@ -671,24 +693,7 @@ export function installImageViewer(
             images: props.images,
           } satisfies EntrySnapshot)
         : null;
-    React.useEffect(
-      () => () => {
-        if (scope?.listId) controller.closeEntry(scope.listId);
-      },
-      [scope?.listId],
-    );
-    const owned =
-      session && session.getSnapshot().entry.listId === scope?.listId;
-    return (
-      <Entry.Provider value={entry}>
-        {next(props, second)}
-        {owned ? (
-          <ViewerBoundary session={session}>
-            <Viewer session={session} />
-          </ViewerBoundary>
-        ) : null}
-      </Entry.Provider>
-    );
+    return <Entry.Provider value={entry}>{next(props, second)}</Entry.Provider>;
   }
 
   function CardEntry({
@@ -703,6 +708,19 @@ export function installImageViewer(
     const entry = React.useContext(Entry);
     const { locale } = api.libraries.Intl.useIntl();
     const toast = api.hooks.useToast();
+    const showToast = toast.toast;
+    notifyFailure = (image, recovered) => {
+      const messages = messagesFor(locale);
+      showToast({
+        content: (recovered
+          ? messages.ratingFailure
+          : messages.ratingRecoveryFailure
+        ).replace("{image}", `${image.title || image.id} (#${image.id})`),
+        variant: "danger",
+        priority: 100,
+        delay: 5000,
+      });
+    };
     const preview = props.onPreview;
     const onPreview: ImageCardProps["onPreview"] = preview
       ? (event) => {

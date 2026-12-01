@@ -1,3 +1,4 @@
+import type { MetadataRead, MetadataWrites } from "./metadata-writes";
 import type {
   EntrySnapshot,
   ImageDataBoundary,
@@ -13,6 +14,8 @@ type CollectionSnapshot = Omit<
   | "media"
   | "informationOpen"
   | "canvas"
+  | "ratingEditable"
+  | "ratingWrite"
   | "view"
   | "extensionOpen"
   | "browserActions"
@@ -34,6 +37,7 @@ interface DataRequest {
   selection: number;
   started: boolean;
   timer?: ReturnType<typeof setTimeout>;
+  read?: MetadataRead;
 }
 
 function readonlyCopy<T>(value: T): T {
@@ -52,6 +56,7 @@ export function createBrowsingSet(
   entry: EntrySnapshot,
   imageId: string,
   boundary?: ImageDataBoundary,
+  writes?: MetadataWrites,
 ) {
   const index = entry.images.findIndex((image) => image.id === imageId);
   const { page, per_page: perPage, sort } = entry.variables.filter;
@@ -85,6 +90,7 @@ export function createBrowsingSet(
     imageOffset: offset + start,
   });
   const records = new Map<number, CachedImage>();
+  const retained = writes?.retain();
   for (let at = start; at < Math.min(start + 1000, entry.images.length); at++) {
     const image = entry.images[at];
     if (image)
@@ -125,6 +131,7 @@ export function createBrowsingSet(
       cachedRecords: records.size,
       dataRequests: running,
       queuedDataRequests: requests.size - running,
+      metadataVersions: writes?.versionCount() ?? 0,
     });
   }
   function trim() {
@@ -183,6 +190,11 @@ export function createBrowsingSet(
   }
   function publish() {
     trim();
+    retained?.update(
+      [...records.values()].flatMap((record) =>
+        record.image ? [record.image.id] : [],
+      ),
+    );
     snapshot = Object.freeze({
       ...snapshot,
       position,
@@ -215,6 +227,7 @@ export function createBrowsingSet(
     requests.delete(key);
     clearTimeout(request.timer);
     request.abort.abort();
+    request.read?.release();
   }
   function cancelOutsideRange() {
     for (const [key, request] of requests) {
@@ -242,10 +255,18 @@ export function createBrowsingSet(
         version: record?.version ?? 0,
       });
   }
-  function merge(at: number, value: ViewerImage, order: number) {
+  function merge(
+    at: number,
+    value: ViewerImage,
+    order: number,
+    read?: MetadataRead,
+  ) {
     const previous = records.get(at);
     if (previous?.image && previous.image.id !== value.id) return;
-    const update = readonlyCopy(value);
+    const update = readonlyCopy(
+      read && writes ? writes.filterRead(value, read) : value,
+    );
+    let acceptedRating = false;
     const merged: Record<string, unknown> = { ...previous?.image };
     const versions: Record<string, number> = { ...previous?.fieldVersions };
     for (const [field, incoming] of Object.entries(update)) {
@@ -262,6 +283,7 @@ export function createBrowsingSet(
       } else if ((versions[field] ?? 0) <= order) {
         merged[field] = incoming;
         versions[field] = order;
+        if (field === "rating100") acceptedRating = true;
       }
     }
     records.set(at, {
@@ -270,6 +292,12 @@ export function createBrowsingSet(
       version: Math.max(previous?.version ?? 0, order),
       fieldVersions: versions,
     });
+    if (read && acceptedRating)
+      writes?.synchronizeRead({
+        id: value.id,
+        paths: {},
+        rating100: update.rating100,
+      });
   }
   function ensure() {
     if (
@@ -356,6 +384,7 @@ export function createBrowsingSet(
   async function run(key: string, request: DataRequest) {
     if (!boundary) return;
     const order = ++sequence;
+    request.read = writes?.beginRead();
     const valid = () =>
       !disposed &&
       !stopped &&
@@ -386,7 +415,7 @@ export function createBrowsingSet(
         for (const [at, record] of records) {
           if (record.image?.id !== request.imageId) continue;
           if (response) {
-            merge(at, response, order);
+            merge(at, response, order, request.read);
             if (metadataRequired && !hasMetadata(response)) {
               const accepted = records.get(at);
               if (accepted)
@@ -420,7 +449,7 @@ export function createBrowsingSet(
           throw new Error("The image page response is invalid.");
         response.images.forEach((value, index) => {
           const at = (request.page - 1) * 50 + index + 1;
-          if (at <= response.totalCount) merge(at, value, order);
+          if (at <= response.totalCount) merge(at, value, order, request.read);
         });
         const previousPosition = position;
         acceptTotal(response.totalCount, order, request);
@@ -459,6 +488,7 @@ export function createBrowsingSet(
         pump();
         publish();
       }
+      request.read?.release();
     }
   }
   publish();
@@ -471,6 +501,25 @@ export function createBrowsingSet(
   }
   return {
     getSnapshot: () => snapshot,
+    acceptRating(fields: {
+      readonly id: string;
+      readonly rating100: number | null;
+    }) {
+      if (stopped || disposed) return;
+      for (const [at, record] of records) {
+        if (record.image?.id === fields.id)
+          merge(
+            at,
+            { id: fields.id, paths: {}, rating100: fields.rating100 },
+            ++sequence,
+          );
+      }
+      snapshot = Object.freeze({
+        ...snapshot,
+        image: records.get(position)?.image ?? null,
+      });
+      publish();
+    },
     start: ensure,
     requireMetadata(required: boolean) {
       metadataRequired = required;
@@ -492,6 +541,7 @@ export function createBrowsingSet(
             | "close"
             | "retry-media"
             | "toggle-information"
+            | "set-rating"
             | "measure-canvas";
         }
       >,
@@ -574,6 +624,7 @@ export function createBrowsingSet(
       clearTimeout(noticeTimer);
       for (const [key, request] of requests) cancel(key, request);
       records.clear();
+      retained?.dispose();
       listeners.clear();
       snapshot = Object.freeze({
         ...snapshot,

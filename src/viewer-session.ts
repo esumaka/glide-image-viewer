@@ -22,6 +22,11 @@ import {
   type MediaSnapshot,
   type ThumbnailBoundary,
 } from "./media-resources";
+import {
+  createMetadataWrites,
+  type MetadataWriteBoundary,
+  type RatingWriteSnapshot,
+} from "./metadata-writes";
 
 export type JsonValue =
   | null
@@ -123,6 +128,8 @@ export interface ViewerSnapshot {
   readonly browserActions: BrowserActionsSnapshot;
   readonly controlsVisible: boolean;
   readonly informationOpen: boolean;
+  readonly ratingEditable: boolean;
+  readonly ratingWrite: RatingWriteSnapshot;
   readonly extensionOpen: boolean;
   readonly canvas: { readonly width: number; readonly height: number } | null;
   readonly view: ImageViewSnapshot;
@@ -136,6 +143,7 @@ export interface ViewerSnapshot {
     readonly cachedRecords: number;
     readonly dataRequests: number;
     readonly queuedDataRequests: number;
+    readonly metadataVersions: number;
   };
 }
 
@@ -159,6 +167,12 @@ export type ViewerCommand =
       readonly source: "button" | "keyboard";
     }
   | { readonly type: "toggle-extension"; readonly source: "menu" }
+  | {
+      readonly type: "set-rating";
+      readonly value: string;
+      readonly system: "stars" | "decimal";
+      readonly source: "rating";
+    }
   | {
       readonly type: "measure-canvas";
       readonly source: "layout";
@@ -201,6 +215,7 @@ export interface ImageDataBoundary {
 
 export interface BrowserLease {
   readonly download?: OriginalDownloadBoundary;
+  readonly metadata?: MetadataWriteBoundary;
   acquire(
     session: ViewerSession,
   ): (reason: CloseReason) => void | Promise<void>;
@@ -218,6 +233,7 @@ export function createViewerController(
   browser: BrowserLease,
   lifecycle: ViewerLifecycleBoundary = {},
 ) {
+  const writes = createMetadataWrites(browser.metadata);
   let active: ViewerSession | null = null;
   let settling = false;
   let settlingSession: ViewerSession | null = null;
@@ -244,7 +260,12 @@ export function createViewerController(
       entry: EntrySnapshot,
       imageId: string,
     ): { status: "accepted" | "ignored" | "invalid"; session?: ViewerSession } {
-      const collection = createBrowsingSet(entry, imageId, browser.data);
+      const collection = createBrowsingSet(
+        entry,
+        imageId,
+        browser.data,
+        writes,
+      );
       if (!collection) return { status: "invalid" };
       const current = active?.getSnapshot();
       if (
@@ -280,6 +301,8 @@ export function createViewerController(
         browserActions: browserActions.getSnapshot(),
         controlsVisible: true,
         informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
+        ratingEditable: writes.enabled,
+        ratingWrite: writes.getSnapshot(collection.getSnapshot().image?.id),
         extensionOpen: (browser.viewport?.().width ?? 0) >= 1024,
         canvas: null,
         view: view.getSnapshot(),
@@ -325,7 +348,11 @@ export function createViewerController(
         const changed =
           next.image?.id !== snapshot.image?.id ||
           (mediaSource(next) === null && mediaSource(snapshot) !== null);
-        snapshot = Object.freeze({ ...snapshot, ...next });
+        snapshot = Object.freeze({
+          ...snapshot,
+          ...next,
+          ratingWrite: writes.getSnapshot(next.image?.id),
+        });
         if (changed) {
           unsubscribeMedia();
           media.dispose();
@@ -339,6 +366,19 @@ export function createViewerController(
           unsubscribeMedia = media.subscribe(onMedia);
         }
         media.start(mediaSource(next));
+        publishSession();
+      });
+      const unsubscribeWrites = writes.subscribe((_id, fields) => {
+        if (snapshot.status !== "open") return;
+        if (fields) collection.acceptRating(fields);
+        snapshot = Object.freeze({
+          ...snapshot,
+          ratingWrite: writes.getSnapshot(snapshot.image?.id),
+          resources: Object.freeze({
+            ...snapshot.resources,
+            metadataVersions: writes.versionCount(),
+          }),
+        });
         publishSession();
       });
       let release: (reason: CloseReason) => void | Promise<void> = () => {};
@@ -439,6 +479,31 @@ export function createViewerController(
           }
           if (command.type === "toggle-fullscreen")
             return browserActions.toggle();
+          if (command.type === "set-rating") {
+            const image = snapshot.image;
+            if (!image || !writes.enabled || image.rating100 === undefined)
+              return "ignored";
+            if (
+              command.value !== "" &&
+              (!/^\d+(?:\.\d{1,2})?$/.test(command.value) ||
+                Number(command.value) > (command.system === "stars" ? 5 : 10))
+            )
+              return "invalid";
+            const rating100 =
+              command.value === ""
+                ? null
+                : Math.round(
+                    Number(command.value) *
+                      (command.system === "stars" ? 20 : 10),
+                  );
+            if (
+              rating100 !== null &&
+              (!Number.isFinite(rating100) || rating100 < 1 || rating100 > 100)
+            )
+              return "invalid";
+            writes.submit(image, rating100);
+            return "accepted";
+          }
           if (isImageViewCommand(command)) {
             const result = view.dispatch(command, snapshot);
             if (result === "accepted") {
@@ -537,6 +602,7 @@ export function createViewerController(
           settlingSession = session;
           unsubscribeMedia();
           unsubscribeCollection();
+          unsubscribeWrites();
           input.dispose();
           imageMotion.dispose();
           const browserCompletion = browserActions.stop();
