@@ -74,7 +74,7 @@ const stateExpression = `(() => {
   const main=document.querySelector('.glide-main-media');
   const selected=document.querySelector('.glide-filmstrip-item[aria-current]');
   const rect=node=>{const r=node?.getBoundingClientRect();return r?{x:r.x,y:r.y,width:r.width,height:r.height}:null;};
-  return {position:Number(document.querySelector('.glide-counter-current')?.textContent),total:Number(document.querySelector('.glide-counter-total')?.textContent),selected:rect(selected),canvas:rect(document.querySelector('.glide-main-canvas')),nodes:document.querySelectorAll('.glide-filmstrip-item').length,mainAnimations:document.getAnimations().filter(a=>a.effect?.target===main).length,filmAnimations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-filmstrip')).length,mainWidth:main?.naturalWidth,zoom:document.querySelector('.glide-zoom-percentage')?.textContent,title:document.querySelector('.glide-info-title')?.textContent};
+  return {position:Number(document.querySelector('.glide-counter-current')?.textContent),total:Number(document.querySelector('.glide-counter-total')?.textContent),selected:rect(selected),canvas:rect(document.querySelector('.glide-main-canvas')),nodes:document.querySelectorAll('.glide-filmstrip-item').length,mainAnimations:document.getAnimations().filter(a=>a.effect?.target===main).length,filmAnimations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-filmstrip')).length,mainWidth:main?.naturalWidth,zoom:document.querySelector('.glide-tool-scale')?.textContent,title:document.querySelector('.glide-info-title')?.textContent};
 })()`;
 async function state() {
   return evaluate(stateExpression);
@@ -216,16 +216,38 @@ try {
       type: "mouseWheel",
       ...point,
       deltaX: 0,
-      deltaY: 160,
+      deltaY: 100,
     });
     await waitFor(
-      "Number(document.querySelector('.glide-counter-current')?.textContent)===7",
+      "Number(document.querySelector('.glide-counter-current')?.textContent)===6",
     );
     results.push({
       phase,
       state: await state(),
       evidence: "CDP input, not physical hardware",
     });
+    phase = "native-gap-wheel";
+    const gapPoint = await evaluate(`(() => {
+      const nodes=[...document.querySelectorAll('.glide-filmstrip-item')];
+      const selected=nodes.findIndex(node=>node.hasAttribute('aria-current'));
+      const a=nodes[selected].getBoundingClientRect();
+      const b=nodes[selected+1].getBoundingClientRect();
+      const x=(a.right+b.left)/2;
+      const y=b.top+b.height/2;
+      return {x,y,hit:document.elementFromPoint(x,y)?.className};
+    })()`);
+    assert.equal(gapPoint.hit, "glide-filmstrip");
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: gapPoint.x,
+      y: gapPoint.y,
+      deltaX: 0,
+      deltaY: 100,
+    });
+    await waitFor(
+      "Number(document.querySelector('.glide-counter-current')?.textContent)===7",
+    );
+    results.push({ phase, point: gapPoint, state: await state() });
     phase = "wrap-direct";
     const total = (await state()).total;
     await jump(total);
