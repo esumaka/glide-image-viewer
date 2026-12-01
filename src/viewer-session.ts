@@ -129,6 +129,8 @@ export interface ViewerSnapshot {
   readonly controlsVisible: boolean;
   readonly informationOpen: boolean;
   readonly ratingEditable: boolean;
+  readonly oCountEditable: boolean;
+  readonly oCountWrite: RatingWriteSnapshot;
   readonly ratingWrite: RatingWriteSnapshot;
   readonly extensionOpen: boolean;
   readonly canvas: { readonly width: number; readonly height: number } | null;
@@ -159,6 +161,10 @@ export interface ViewerSession {
 }
 
 export type ViewerCommand =
+  | { readonly type: "retry-o-count"; readonly source: "o-count" }
+  | { readonly type: "increment-o-count"; readonly source: "o-count" }
+  | { readonly type: "decrement-o-count"; readonly source: "o-count" }
+  | { readonly type: "reset-o-count"; readonly source: "o-count" }
   | ImageViewCommand
   | { readonly type: "download-original"; readonly source: "menu" }
   | { readonly type: "dismiss-browser-error"; readonly source: "button" }
@@ -302,6 +308,11 @@ export function createViewerController(
         controlsVisible: true,
         informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
         ratingEditable: writes.enabled,
+        oCountEditable: writes.oCountEnabled,
+        oCountWrite: writes.getSnapshot(
+          collection.getSnapshot().image?.id,
+          "o_counter",
+        ),
         ratingWrite: writes.getSnapshot(collection.getSnapshot().image?.id),
         extensionOpen: (browser.viewport?.().width ?? 0) >= 1024,
         canvas: null,
@@ -352,6 +363,7 @@ export function createViewerController(
           ...snapshot,
           ...next,
           ratingWrite: writes.getSnapshot(next.image?.id),
+          oCountWrite: writes.getSnapshot(next.image?.id, "o_counter"),
         });
         if (changed) {
           unsubscribeMedia();
@@ -370,10 +382,11 @@ export function createViewerController(
       });
       const unsubscribeWrites = writes.subscribe((_id, fields) => {
         if (snapshot.status !== "open") return;
-        if (fields) collection.acceptRating(fields);
+        if (fields) collection.acceptMetadata(fields);
         snapshot = Object.freeze({
           ...snapshot,
           ratingWrite: writes.getSnapshot(snapshot.image?.id),
+          oCountWrite: writes.getSnapshot(snapshot.image?.id, "o_counter"),
           resources: Object.freeze({
             ...snapshot.resources,
             metadataVersions: writes.versionCount(),
@@ -479,6 +492,36 @@ export function createViewerController(
           }
           if (command.type === "toggle-fullscreen")
             return browserActions.toggle();
+          if (command.type === "retry-o-count") {
+            return snapshot.image && writes.retryOCount(snapshot.image.id)
+              ? "accepted"
+              : "ignored";
+          }
+          if (
+            command.type === "increment-o-count" ||
+            command.type === "decrement-o-count" ||
+            command.type === "reset-o-count"
+          ) {
+            const image = snapshot.image;
+            if (
+              !image ||
+              !writes.oCountEnabled ||
+              image.o_counter == null ||
+              !writes.canSubmitOCount(image.id)
+            )
+              return "ignored";
+            if (command.type !== "increment-o-count" && image.o_counter === 0)
+              return "ignored";
+            writes.submitOCount(
+              image,
+              command.type === "increment-o-count"
+                ? "increment"
+                : command.type === "decrement-o-count"
+                  ? "decrement"
+                  : "reset",
+            );
+            return "accepted";
+          }
           if (command.type === "set-rating") {
             const image = snapshot.image;
             if (!image || !writes.enabled || image.rating100 === undefined)

@@ -5,6 +5,17 @@ export interface RatingFields {
   readonly rating100: number | null;
 }
 
+export interface OCountFields {
+  readonly id: string;
+  readonly o_counter: number | null;
+}
+
+export type OCountOperation = "increment" | "decrement" | "reset";
+export type MetadataField = "rating100" | "o_counter";
+export type MetadataFields = { readonly id: string } & Partial<
+  Pick<ViewerImage, MetadataField>
+>;
+
 export interface MetadataWriteBoundary {
   rate(
     id: string,
@@ -13,26 +24,40 @@ export interface MetadataWriteBoundary {
   ): Promise<RatingFields>;
   rating(id: string, signal: AbortSignal): Promise<RatingFields>;
   synchronize(fields: RatingFields, invalidate?: boolean): void;
+  readonly oCount?: {
+    write(
+      id: string,
+      operation: OCountOperation,
+      signal: AbortSignal,
+    ): Promise<OCountFields>;
+    read(id: string, signal: AbortSignal): Promise<OCountFields>;
+    synchronize(fields: OCountFields, invalidate?: boolean): void;
+  };
   failure(
     image: { readonly id: string; readonly title?: string | null },
     recovered: boolean,
+    field?: MetadataField,
   ): void;
 }
 
 export interface RatingWriteSnapshot {
-  readonly status: "idle" | "saving" | "recovering" | "failed";
+  readonly status: "idle" | "saving" | "recovering" | "failed" | "blocked";
   readonly pending: number;
 }
 
-interface RatingOperation {
+interface MetadataOperation {
   readonly image: { readonly id: string; readonly title?: string | null };
-  readonly rating100: number | null;
+  readonly field: MetadataField;
+  readonly execute: (signal: AbortSignal) => Promise<MetadataFields>;
+  readonly recover: (signal: AbortSignal) => Promise<MetadataFields>;
 }
 interface ImageWrites {
-  readonly queue: RatingOperation[];
+  readonly queue: MetadataOperation[];
   status: RatingWriteSnapshot["status"];
-  version: number;
-  fields?: RatingFields;
+  failedField?: MetadataField;
+  blocked?: MetadataOperation;
+  readonly versions: Record<MetadataField, number>;
+  fields: MetadataFields;
 }
 
 export interface MetadataRead {
@@ -41,7 +66,7 @@ export interface MetadataRead {
 }
 
 export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
-  const listeners = new Set<(id: string, fields?: RatingFields) => void>();
+  const listeners = new Set<(id: string, fields?: MetadataFields) => void>();
   const images = new Map<string, ImageWrites>();
   let version = 0;
   const reads = new Set<MetadataRead>();
@@ -50,19 +75,22 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
     for (const [id, state] of images) {
       if (
         state.queue.length ||
+        state.blocked ||
         [...holders].some((holder) => holder.ids.has(id)) ||
-        [...reads].some((read) => read.version < state.version)
+        [...reads].some(
+          (read) => read.version < Math.max(...Object.values(state.versions)),
+        )
       )
         continue;
       images.delete(id);
     }
   }
-  const publish = (id: string, fields?: RatingFields) => {
+  const publish = (id: string, fields?: MetadataFields) => {
     for (const listener of listeners) listener(id, fields);
   };
   async function request(
-    operation: (signal: AbortSignal) => Promise<RatingFields>,
-  ): Promise<RatingFields> {
+    operation: (signal: AbortSignal) => Promise<MetadataFields>,
+  ): Promise<MetadataFields> {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -79,46 +107,66 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
       clearTimeout(timer);
     }
   }
+  function accept(
+    id: string,
+    state: ImageWrites,
+    operation: MetadataOperation,
+    fields: MetadataFields,
+  ) {
+    if (fields.id !== id)
+      throw new Error("The metadata response has an unexpected image ID.");
+    if (state.failedField === operation.field) state.failedField = undefined;
+    state.versions[operation.field] = ++version;
+    state.fields = { ...state.fields, ...fields };
+    synchronize(fields, true);
+    publish(id, fields);
+  }
+  function synchronize(fields: MetadataFields, invalidate = false) {
+    if (fields.rating100 !== undefined)
+      boundary?.synchronize(
+        { id: fields.id, rating100: fields.rating100 },
+        invalidate,
+      );
+    if (fields.o_counter !== undefined)
+      boundary?.oCount?.synchronize(
+        { id: fields.id, o_counter: fields.o_counter },
+        invalidate,
+      );
+  }
   async function run(id: string, state: ImageWrites) {
     const operation = state.queue[0];
     if (!boundary || !operation) return;
+    state.status = "saving";
+    publish(id);
     try {
-      const fields = await request((signal) =>
-        boundary.rate(id, operation.rating100, signal),
-      );
-      if (fields.id !== id)
-        throw new Error("The rating response has an unexpected image ID.");
-      state.version = ++version;
-      state.fields = fields;
-      boundary.synchronize(fields, true);
-      publish(id, fields);
+      const fields = await request(operation.execute);
+      accept(id, state, operation, fields);
     } catch {
       state.status = "recovering";
       publish(id);
       let recovered = false;
       try {
-        const fields = await request((signal) => boundary.rating(id, signal));
-        if (fields.id !== id)
-          throw new Error(
-            "The rating recovery returned an unexpected image ID.",
-          );
-        state.version = ++version;
-        state.fields = fields;
-        boundary.synchronize(fields, true);
-        publish(id, fields);
+        const fields = await request(operation.recover);
+        accept(id, state, operation, fields);
         recovered = true;
       } catch {
-        // Recovery is attempted once; a later explicit submission can try again.
+        // Failed O Count recovery pauses atomic operations until an explicit reread.
       }
+      if (operation.field === "o_counter" && !recovered)
+        state.blocked = operation;
       state.status = "failed";
+      state.failedField = operation.field;
       try {
-        boundary.failure(operation.image, recovered);
+        boundary.failure(operation.image, recovered, operation.field);
       } catch {
         /* Host notifications must not block queued writes. */
       }
     } finally {
       state.queue.shift();
-      if (state.queue.length) {
+      if (
+        state.queue.length &&
+        (!state.blocked || state.queue[0]?.field === "rating100")
+      ) {
         state.status = "saving";
         void run(id, state);
       } else if (state.status !== "failed") state.status = "idle";
@@ -126,8 +174,88 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
       publish(id);
     }
   }
+  function enqueue(
+    image: MetadataOperation["image"],
+    field: MetadataField,
+    execute: MetadataOperation["execute"],
+    recover: MetadataOperation["recover"],
+  ) {
+    let state = images.get(image.id);
+    if (!state) {
+      state = {
+        queue: [],
+        status: "idle",
+        versions: { rating100: 0, o_counter: 0 },
+        fields: { id: image.id },
+      };
+      images.set(image.id, state);
+    }
+    state.versions[field] = ++version;
+    state.queue.push({
+      image: { id: image.id, title: image.title },
+      field,
+      execute,
+      recover,
+    });
+    if (!state.blocked && state.status !== "recovering")
+      state.status = "saving";
+    publish(image.id);
+    if (
+      state.queue.length === 1 &&
+      state.status !== "recovering" &&
+      (!state.blocked || field === "rating100")
+    )
+      void run(image.id, state);
+  }
   return {
     enabled: !!boundary,
+    oCountEnabled: !!boundary?.oCount,
+    canSubmitOCount(id: string) {
+      const state = images.get(id);
+      return (
+        !state?.blocked &&
+        !(
+          state?.status === "recovering" &&
+          state.queue[0]?.field === "o_counter"
+        )
+      );
+    },
+    retryOCount(id: string) {
+      const state = images.get(id);
+      const operation = state?.blocked;
+      if (
+        !state ||
+        !operation ||
+        state.status === "recovering" ||
+        (state.queue.length > 0 && state.status === "saving")
+      )
+        return false;
+      state.status = "recovering";
+      publish(id);
+      void (async () => {
+        try {
+          const fields = await request(operation.recover);
+          accept(id, state, operation, fields);
+          state.blocked = undefined;
+          state.status = "idle";
+          if (state.queue.length) {
+            state.status = "saving";
+            void run(id, state);
+          }
+        } catch {
+          state.status = "failed";
+          try {
+            boundary?.failure(operation.image, false, "o_counter");
+          } catch {
+            // Host notifications must not block recovery.
+          }
+        } finally {
+          collect();
+          publish(id);
+        }
+      })();
+      return true;
+    },
     versionCount: () => images.size,
     retain() {
       const holder = { ids: new Set<string>() as ReadonlySet<string> };
@@ -156,25 +284,39 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
     },
     filterRead(image: ViewerImage, read: MetadataRead): ViewerImage {
       const state = images.get(image.id);
-      if (!state || (state.version <= read.version && !state.queue.length))
-        return image;
+      if (!state) return image;
       const result = { ...image };
-      if (state.fields) result.rating100 = state.fields.rating100;
-      else delete result.rating100;
+      for (const field of ["rating100", "o_counter"] as const) {
+        if (
+          state.versions[field] <= read.version &&
+          !state.queue.some((operation) => operation.field === field)
+        )
+          continue;
+        if (state.fields[field] !== undefined)
+          result[field] = state.fields[field];
+        else delete result[field];
+      }
       return result;
     },
     synchronizeRead(image: ViewerImage) {
-      if (image.rating100 !== undefined)
-        boundary?.synchronize({ id: image.id, rating100: image.rating100 });
+      synchronize(image);
     },
-    getSnapshot(id?: string): RatingWriteSnapshot {
+    getSnapshot(
+      id?: string,
+      field: MetadataField = "rating100",
+    ): RatingWriteSnapshot {
       const state = id ? images.get(id) : undefined;
-      return Object.freeze({
-        status: state?.status ?? "idle",
-        pending: state?.queue.length ?? 0,
-      });
+      const pending =
+        state?.queue.filter((operation) => operation.field === field).length ??
+        0;
+      let status: RatingWriteSnapshot["status"] = "idle";
+      if (field === "o_counter" && state?.blocked)
+        status = state.status === "recovering" ? "recovering" : "blocked";
+      else if (pending) status = state?.status ?? "idle";
+      else if (state?.failedField === field) status = "failed";
+      return Object.freeze({ status, pending });
     },
-    subscribe(listener: (id: string, fields?: RatingFields) => void) {
+    subscribe(listener: (id: string, fields?: MetadataFields) => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -185,19 +327,27 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
       rating100: number | null,
     ) {
       if (!boundary) return;
-      let state = images.get(image.id);
-      if (!state) {
-        state = { queue: [], status: "idle", version: 0 };
-        images.set(image.id, state);
-      }
-      state.version = ++version;
-      state.queue.push({
-        image: { id: image.id, title: image.title },
-        rating100,
-      });
-      state.status = "saving";
-      publish(image.id);
-      if (state.queue.length === 1) void run(image.id, state);
+      const id = image.id;
+      enqueue(
+        image,
+        "rating100",
+        (signal) => boundary.rate(id, rating100, signal),
+        (signal) => boundary.rating(id, signal),
+      );
+    },
+    submitOCount(
+      image: MetadataOperation["image"],
+      operation: OCountOperation,
+    ) {
+      const count = boundary?.oCount;
+      if (!count) return;
+      const id = image.id;
+      enqueue(
+        image,
+        "o_counter",
+        (signal) => count.write(id, operation, signal),
+        (signal) => count.read(id, signal),
+      );
     },
   };
 }

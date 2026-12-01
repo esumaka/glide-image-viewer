@@ -53,6 +53,16 @@ const english = {
   rateStar: "Rate {stars} stars",
   invalidRating:
     "Enter a number from 0–{max} with at most two decimal places; the saved rating must be 1–100. Clear the input to remove the rating.",
+  expandOCount: "More actions",
+  collapseOCount: "Collapse actions",
+  decrementOCount: "Subtract one",
+  resetOCount: "Reset to zero",
+  recoveringOCount: "Reading saved O Count…",
+  retryOCount: "Read server count to continue",
+  oCountFailure:
+    "O Count could not be saved for {image}. The server count has been restored; the action was not resent.",
+  oCountRecoveryFailure:
+    "O Count could not be saved for {image}, and the server count could not be read. Read the server count before continuing; the action was not resent.",
   savingRating: "Saving…",
   recoveringRating: "Reading saved rating…",
   ratingFailure:
@@ -140,6 +150,16 @@ const simplified: typeof english = {
   rateStar: "评为 {stars} 星",
   invalidRating:
     "请输入 0–{max} 的数字，最多两位小数，换算后的评分须为 1–100；清空输入可移除评分。",
+  expandOCount: "展开辅助操作",
+  collapseOCount: "收起操作项",
+  decrementOCount: "减少 1",
+  resetOCount: "重置为 0",
+  recoveringOCount: "正在读取已保存 O Count…",
+  retryOCount: "读取服务端计数后继续",
+  oCountFailure:
+    "{image} 的 O Count 保存失败，已恢复服务端计数，未重复发送该操作。",
+  oCountRecoveryFailure:
+    "{image} 的 O Count 保存失败，且无法读取服务端计数；请先读取服务端计数再继续，未重复发送该操作。",
   savingRating: "正在保存…",
   recoveringRating: "正在读取已保存评分…",
   ratingFailure: "{image} 的评分保存失败，已恢复服务端评分。",
@@ -226,6 +246,16 @@ const traditional: typeof english = {
   rateStar: "評為 {stars} 星",
   invalidRating:
     "請輸入 0–{max} 的數字，最多兩位小數，換算後的評分須為 1–100；清空輸入可移除評分。",
+  expandOCount: "展開輔助操作",
+  collapseOCount: "收合操作項",
+  decrementOCount: "減少 1",
+  resetOCount: "重設為 0",
+  recoveringOCount: "正在讀取已儲存 O Count…",
+  retryOCount: "讀取伺服器計數後繼續",
+  oCountFailure:
+    "{image} 的 O Count 儲存失敗，已還原伺服器計數，未重複傳送該操作。",
+  oCountRecoveryFailure:
+    "{image} 的 O Count 儲存失敗，且無法讀取伺服器計數；請先讀取伺服器計數再繼續，未重複傳送該操作。",
   savingRating: "正在儲存…",
   recoveringRating: "正在讀取已儲存評分…",
   ratingFailure: "{image} 的評分儲存失敗，已還原伺服器評分。",

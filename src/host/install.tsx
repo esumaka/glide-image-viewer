@@ -98,8 +98,8 @@ export function installImageViewer(
     ...browser,
     metadata:
       browser.metadata ??
-      createHostMetadataBoundary(api, (image, recovered) =>
-        notifyFailure(image, recovered),
+      createHostMetadataBoundary(api, (image, recovered, field) =>
+        notifyFailure(image, recovered, field),
       ),
   });
   installed[installation] = controller;
@@ -709,12 +709,16 @@ export function installImageViewer(
     const { locale } = api.libraries.Intl.useIntl();
     const toast = api.hooks.useToast();
     const showToast = toast.toast;
-    notifyFailure = (image, recovered) => {
+    notifyFailure = (image, recovered, field) => {
       const messages = messagesFor(locale);
       showToast({
-        content: (recovered
-          ? messages.ratingFailure
-          : messages.ratingRecoveryFailure
+        content: (field === "o_counter"
+          ? recovered
+            ? messages.oCountFailure
+            : messages.oCountRecoveryFailure
+          : recovered
+            ? messages.ratingFailure
+            : messages.ratingRecoveryFailure
         ).replace("{image}", `${image.title || image.id} (#${image.id})`),
         variant: "danger",
         priority: 100,

@@ -1679,3 +1679,111 @@ it("routes native canvas wheel and pointer taps to the session while preserving 
     vi.useRealTimers();
   }
 });
+it.each([
+  ["zh-CN", "展开辅助操作", "减少 1", "重置为 0", "O Count 保存失败"],
+  ["zh-TW", "展開輔助操作", "減少 1", "重設為 0", "O Count 儲存失敗"],
+  [
+    "fr-FR",
+    "More actions",
+    "Subtract one",
+    "Reset to zero",
+    "O Count could not be saved",
+  ],
+])("operates the O Count accordion and reports an original-image failure after closing for %s", async (locale, more, subtract, reset, failureText) => {
+  const host = createHost(locale);
+  let saved = 0;
+  let failReset: (() => void) | undefined;
+  const mutations: string[] = [];
+  const client = new ApolloClient({
+    cache: new InMemoryCache(),
+    link: new ApolloLink(
+      (operation) =>
+        new Observable((observer) => {
+          const name = operation.operationName;
+          if (name === "GlideViewerOCount") {
+            observer.next({
+              data: {
+                findImage: {
+                  __typename: "Image",
+                  id: "counted",
+                  o_counter: saved,
+                },
+              },
+            });
+          } else {
+            mutations.push(name);
+            if (name === "GlideViewerResetO") {
+              failReset = () => observer.error(new Error("Offline"));
+              return;
+            }
+            const field =
+              name === "GlideViewerIncrementO"
+                ? "imageIncrementO"
+                : "imageDecrementO";
+            saved =
+              name === "GlideViewerIncrementO"
+                ? saved + 1
+                : Math.max(0, saved - 1);
+            observer.next({ data: { [field]: saved } });
+          }
+          observer.complete();
+        }),
+    ),
+  });
+  Object.assign(host.api, {
+    utils: { StashService: { getClient: () => client } },
+  });
+  const controller = installImageViewer(host.api, {
+    viewport: () => ({ width: 1440, height: 900 }),
+    acquire: () => () => {},
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root?.render(
+      hostPage(host, "counted", undefined, { rating100: 85, o_counter: 0 })
+        .element,
+    ),
+  );
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  const button = (label: string) =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+      (node) => node.getAttribute("aria-label") === label,
+    );
+  expect(button("O Count +1")).toBeDefined();
+  expect(button(more)?.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => button(more)?.click());
+  expect(
+    document.querySelector(".glide-o-count-drawer")?.classList.contains("open"),
+  ).toBe(true);
+  expect(button(subtract)?.disabled).toBe(true);
+  expect(button(reset)?.disabled).toBe(true);
+  await act(async () => button("O Count +1")?.click());
+  expect(document.querySelector(".glide-o-count-value")?.textContent).toBe("1");
+  expect(button(subtract)?.disabled).toBe(false);
+  await act(async () => button(subtract)?.click());
+  expect(document.querySelector(".glide-o-count-value")?.textContent).toBe("0");
+  await act(async () => button("O Count +1")?.click());
+  await act(async () => {
+    button(reset)?.click();
+    controller.getSession()?.close("unmount");
+  });
+  await act(async () => failReset?.());
+  await vi.waitFor(() =>
+    expect(host.notices.some((message) => message.includes(failureText))).toBe(
+      true,
+    ),
+  );
+  expect(host.notices.at(-1)).toContain("counted (#counted)");
+  expect(mutations).toEqual([
+    "GlideViewerIncrementO",
+    "GlideViewerDecrementO",
+    "GlideViewerIncrementO",
+    "GlideViewerResetO",
+  ]);
+  expect(client.cache.extract()["Image:counted"]).toMatchObject({
+    o_counter: 1,
+  });
+  client.stop();
+});
