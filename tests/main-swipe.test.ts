@@ -118,7 +118,26 @@ it("commits one main-image swipe at release while the shared track continues set
   expect(run.session.dispatch({ type: "next", source: "keyboard" })).toBe(
     "ignored",
   );
+  expect(
+    run.session.handleFilmstripInput({
+      type: "wheel",
+      deltaX: 0,
+      deltaY: 240,
+      deltaMode: 0,
+    }),
+  ).toBe("ignored");
+  expect(run.session.getSnapshot().media.originalsPaused).toBe(false);
   run.frame(1500);
+  expect(
+    run.session.handleFilmstripInput({
+      type: "wheel",
+      deltaX: 0,
+      deltaY: 80,
+      deltaMode: 0,
+    }),
+  ).toBe("accepted");
+  expect(run.session.getSnapshot().position).toBe(3);
+  expect(run.session.getSnapshot().media.originalsPaused).toBe(true);
   expect(run.session.dispatch({ type: "next", source: "keyboard" })).toBe(
     "accepted",
   );
