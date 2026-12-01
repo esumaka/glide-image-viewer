@@ -203,7 +203,11 @@ describe("viewer session", () => {
     controller.open(entry, "b");
     const old = controller.getSession();
     await vi.waitFor(() =>
-      expect(old?.getSnapshot().media.status).toBe("ready"),
+      expect(
+        old
+          ?.getSnapshot()
+          .media.thumbnails.filter((item) => item.status === "ready"),
+      ).toHaveLength(2),
     );
     old?.close("button");
     expect(old?.getSnapshot()).toMatchObject({
@@ -224,7 +228,7 @@ describe("viewer session", () => {
         entry: { generation: 2 },
       }),
     );
-    expect(releasedMedia).toBe(1);
+    expect(releasedMedia).toBe(2);
     expect(releasedBrowser).toBe(1);
     const current = controller.getSession();
     old?.close("unmount");

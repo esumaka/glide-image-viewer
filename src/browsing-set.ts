@@ -1,3 +1,4 @@
+import { browsingWindow } from "./browsing-window";
 import type {
   MetadataFields,
   MetadataRead,
@@ -62,6 +63,7 @@ export function createBrowsingSet(
   entry: EntrySnapshot,
   imageId: string,
   boundary?: ImageDataBoundary,
+  prefetch = false,
   writes?: MetadataWrites,
 ) {
   const index = entry.images.findIndex((image) => image.id === imageId);
@@ -141,9 +143,12 @@ export function createBrowsingSet(
     });
   }
   function trim() {
+    const protectedPositions = new Set(
+      browsingWindow(position, snapshot.totalCount, 25),
+    );
     while (records.size > 1000) {
       const victim = [...records.keys()].find(
-        (at) => Math.abs(at - position) > 25,
+        (at) => !protectedPositions.has(at),
       );
       if (victim === undefined) break;
       records.delete(victim);
@@ -236,10 +241,15 @@ export function createBrowsingSet(
     request.read?.release();
   }
   function cancelOutsideRange() {
+    const required = prefetch
+      ? browsingWindow(position, snapshot.totalCount, 25)
+      : [position];
     for (const [key, request] of requests) {
-      const outsideWindow =
-        request.last < position - 25 || request.first > position + 25;
+      const outsideWindow = prefetch
+        ? !required.some((at) => at >= request.first && at <= request.last)
+        : request.last < position - 25 || request.first > position + 25;
       const queuedForAnotherPosition =
+        !prefetch &&
         !request.started &&
         (position < request.first || position > request.last);
       if (outsideWindow || queuedForAnotherPosition) cancel(key, request);
@@ -306,48 +316,55 @@ export function createBrowsingSet(
         ...accepted,
       });
   }
-  function ensure() {
+  function ensureAt(at: number) {
     if (
       stopped ||
       disposed ||
       snapshot.totalCount === 0 ||
-      position > snapshot.totalCount
+      at > snapshot.totalCount
     )
       return;
-    const record = records.get(position);
+    const record = records.get(at);
     if (record?.status === "failed" || record?.status === "unavailable") return;
     const existing = record?.image;
     if (
       existing &&
       (complete(existing) || !boundary) &&
-      (!metadataRequired ||
+      (at !== position ||
+        !metadataRequired ||
         !boundary ||
         hasMetadata(existing) ||
         record?.metadataFailed)
     )
       return;
     if (!boundary) {
-      records.set(position, { image: null, status: "failed", version: 0 });
-      publish();
+      records.set(at, { image: null, status: "failed", version: 0 });
       return;
     }
-    const requestedPage = Math.floor((position - 1) / 50) + 1;
+    const requestedPage = Math.floor((at - 1) / 50) + 1;
     const key = existing ? `image:${existing.id}` : `page:${requestedPage}`;
     const pending = requests.get(key);
     if (pending) {
-      pending.selection = selection;
+      if (at === position) pending.selection = selection;
       return;
     }
     requests.set(key, {
       abort: new AbortController(),
-      first: existing ? position : (requestedPage - 1) * 50 + 1,
-      last: existing ? position : requestedPage * 50,
-      requestedAt: position,
+      first: existing ? at : (requestedPage - 1) * 50 + 1,
+      last: existing ? at : requestedPage * 50,
+      requestedAt: at,
       page: requestedPage,
       imageId: existing?.id,
       selection,
       started: false,
     });
+  }
+  function ensure() {
+    const required =
+      prefetch && boundary
+        ? browsingWindow(position, snapshot.totalCount, 25)
+        : [position];
+    for (const at of required) ensureAt(at);
     pump();
     publish();
   }
@@ -359,8 +376,20 @@ export function createBrowsingSet(
       const next = [...requests]
         .filter(([, request]) => !request.started)
         .sort(([, a], [, b]) => {
-          const distance = (request: DataRequest) =>
-            Math.max(request.first - position, position - request.last, 0);
+          const distance = (request: DataRequest) => {
+            const direct = Math.max(
+              request.first - position,
+              position - request.last,
+              0,
+            );
+            return prefetch
+              ? Math.min(
+                  direct,
+                  Math.abs(position + snapshot.totalCount - request.last),
+                  Math.abs(request.first + snapshot.totalCount - position),
+                )
+              : direct;
+          };
           return distance(a) - distance(b);
         })[0];
       if (!next) return;
@@ -491,7 +520,11 @@ export function createBrowsingSet(
         clearTimeout(request.timer);
         requests.delete(key);
         cancelOutsideRange();
-        if (followup) ensure();
+        if (followup) ensureAt(position);
+        if (prefetch) {
+          for (const at of browsingWindow(position, snapshot.totalCount, 25))
+            if (records.get(at)?.image) ensureAt(at);
+        }
         pump();
         publish();
       }
@@ -508,6 +541,32 @@ export function createBrowsingSet(
   }
   return {
     getSnapshot: () => snapshot,
+    getMediaDemand() {
+      const at = (radius: number) =>
+        (position > snapshot.totalCount &&
+        snapshot.image &&
+        snapshot.totalCount > 0
+          ? [position]
+          : browsingWindow(position, snapshot.totalCount, radius)
+        ).flatMap((at, distance) => {
+          const record = records.get(at);
+          return record?.image && record.status !== "unavailable"
+            ? [{ image: record.image, distance }]
+            : [];
+        });
+      return {
+        current:
+          snapshot.dataStatus === "empty" ||
+          snapshot.dataStatus === "unavailable"
+            ? null
+            : snapshot.image,
+        thumbnails: at(25),
+        originals: at(1),
+        cachedImages: [...records.values()].flatMap((record) =>
+          record.image && record.status !== "unavailable" ? [record.image] : [],
+        ),
+      };
+    },
     acceptMetadata(fields: MetadataFields) {
       if (stopped || disposed) return;
       for (const [at, record] of records) {
@@ -541,12 +600,14 @@ export function createBrowsingSet(
             | "close"
             | "retry-media"
             | "toggle-information"
+            | "measure-canvas"
+            | "set-originals-paused"
+            | "set-visible-media"
             | "retry-o-count"
             | "increment-o-count"
             | "decrement-o-count"
             | "reset-o-count"
-            | "set-rating"
-            | "measure-canvas";
+            | "set-rating";
         }
       >,
     ): "accepted" | "ignored" | "invalid" {

@@ -174,6 +174,16 @@ export type ViewerCommand =
     }
   | { readonly type: "toggle-extension"; readonly source: "menu" }
   | {
+      readonly type: "set-visible-media";
+      readonly imageIds: readonly string[];
+      readonly source: "layout";
+    }
+  | {
+      readonly type: "set-originals-paused";
+      readonly paused: boolean;
+      readonly source: "filmstrip";
+    }
+  | {
       readonly type: "set-rating";
       readonly value: string;
       readonly system: "stars" | "decimal";
@@ -270,6 +280,7 @@ export function createViewerController(
         entry,
         imageId,
         browser.data,
+        !!browser.thumbnail,
         writes,
       );
       if (!collection) return { status: "invalid" };
@@ -289,7 +300,7 @@ export function createViewerController(
         active?.close("replaced");
         return { status: "accepted" };
       }
-      let media = createMediaResources(browser.thumbnail);
+      const media = createMediaResources(browser.thumbnail);
       const view = createImageView();
       const imageMotion = createImageMotion(browser.motion);
       const browserActions = createBrowserActions(() => {
@@ -339,45 +350,30 @@ export function createViewerController(
       const publishSession = () => {
         for (const listener of listeners) listener();
       };
+      let selectionChanged = false;
       const onMedia = () => {
         if (snapshot.status !== "open") return;
         snapshot = Object.freeze({ ...snapshot, media: media.getSnapshot() });
-        snapshot = Object.freeze({ ...snapshot, view: view.update(snapshot) });
+        snapshot = Object.freeze({
+          ...snapshot,
+          view: view.update(snapshot, selectionChanged ? "selection" : "media"),
+        });
+        selectionChanged = false;
         presentImage();
         publishSession();
       };
-      let unsubscribeMedia = media.subscribe(onMedia);
-      const mediaSource = (
-        state: Pick<ViewerSnapshot, "image" | "dataStatus">,
-      ) =>
-        state.dataStatus === "empty" || state.dataStatus === "unavailable"
-          ? null
-          : state.image;
+      const unsubscribeMedia = media.subscribe(onMedia);
       const unsubscribeCollection = collection.subscribe(() => {
         if (snapshot.status !== "open") return;
         const next = collection.getSnapshot();
-        const changed =
-          next.image?.id !== snapshot.image?.id ||
-          (mediaSource(next) === null && mediaSource(snapshot) !== null);
+        selectionChanged = next.image?.id !== snapshot.image?.id;
         snapshot = Object.freeze({
           ...snapshot,
           ...next,
           ratingWrite: writes.getSnapshot(next.image?.id),
           oCountWrite: writes.getSnapshot(next.image?.id, "o_counter"),
         });
-        if (changed) {
-          unsubscribeMedia();
-          media.dispose();
-          media = createMediaResources(browser.thumbnail);
-          snapshot = Object.freeze({ ...snapshot, media: media.getSnapshot() });
-          snapshot = Object.freeze({
-            ...snapshot,
-            view: view.update(snapshot, "selection"),
-          });
-          presentImage();
-          unsubscribeMedia = media.subscribe(onMedia);
-        }
-        media.start(mediaSource(next));
+        media.setDemand(collection.getMediaDemand());
         publishSession();
       });
       const unsubscribeWrites = writes.subscribe((_id, fields) => {
@@ -467,6 +463,10 @@ export function createViewerController(
         },
         dispatch(command) {
           if (snapshot.status !== "open") return "ignored";
+          if (command.type === "set-visible-media")
+            return media.setVisibleMedia(command.imageIds);
+          if (command.type === "set-originals-paused")
+            return media.setOriginalsPaused(command.paused);
           if (
             command.type !== "close" &&
             command.type !== "measure-canvas" &&
@@ -715,7 +715,7 @@ export function createViewerController(
         session.close("error");
         return { status: "invalid" };
       }
-      media.start(mediaSource(snapshot));
+      media.setDemand(collection.getMediaDemand());
       collection.requireMetadata(snapshot.informationOpen);
       collection.start();
       publish();
