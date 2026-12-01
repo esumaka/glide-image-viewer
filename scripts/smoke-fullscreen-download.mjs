@@ -125,6 +125,18 @@ async function pointer(selector, index = 0, activate = true) {
     clickCount: 1,
   });
 }
+async function wheelCanvas(deltaY) {
+  const point = await evaluate(
+    "(() => {const r=document.querySelector('.glide-main-canvas').getBoundingClientRect();return {x:r.x+r.width*0.65,y:r.y+r.height*0.6};})()",
+  );
+  await send("Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    ...point,
+    deltaX: 0,
+    deltaY,
+  });
+  await delay(220);
+}
 async function viewport(width, height) {
   await send("Emulation.setDeviceMetricsOverride", {
     width,
@@ -232,7 +244,18 @@ async function listenerCounts() {
   const counts = {};
   for (const [expression, types] of [
     ["document", ["fullscreenchange", "keydown", "keyup", "keypress"]],
-    ["window", ["resize", "popstate", "pagehide", "blur"]],
+    [
+      "window",
+      [
+        "resize",
+        "popstate",
+        "pagehide",
+        "blur",
+        "pointermove",
+        "pointerup",
+        "pointercancel",
+      ],
+    ],
   ]) {
     const remote = await send("Runtime.evaluate", { expression, contextId });
     const { listeners } = await send("DOMDebugger.getEventListeners", {
@@ -302,7 +325,16 @@ try {
     "document.querySelector('.glide-tool-scale')?.textContent !== '—'",
     "qualified image geometry",
   );
+  const inputBefore = await state();
+  await wheelCanvas(-100);
+  const inputZoomed = await state();
+  if (inputZoomed.percent === inputBefore.percent) await wheelCanvas(100);
   const before = await state();
+  assert.notEqual(
+    before.percent,
+    inputBefore.percent,
+    "Native canvas wheel must change image zoom before fullscreen",
+  );
   assert.equal(before.disabled, false);
   await pointer(".glide-fullscreen-btn");
   await waitFor(
@@ -346,6 +378,8 @@ try {
   );
   results.push({
     case: phase,
+    inputBefore,
+    inputZoomed,
     before,
     entered,
     escapedState,

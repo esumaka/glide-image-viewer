@@ -8,6 +8,7 @@ import type {
 
 type CollectionSnapshot = Omit<
   ViewerSnapshot,
+  | "controlsVisible"
   | "status"
   | "media"
   | "informationOpen"

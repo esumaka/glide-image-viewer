@@ -537,3 +537,89 @@ it("exits fullscreen owned by a descendant of this viewer when closing", async (
   await session.whenClosed();
   expect(element).toBeNull();
 });
+
+it("arbitrates fullscreen and download with active canvas input and accepts them after a geometry interruption", async () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  let element: Element | null = null;
+  const downloads: string[] = [];
+  Object.defineProperty(document, "fullscreenElement", {
+    configurable: true,
+    get: () => element,
+  });
+  Object.defineProperty(document, "fullscreenEnabled", {
+    configurable: true,
+    value: true,
+  });
+  Object.defineProperty(root, "requestFullscreen", {
+    configurable: true,
+    value: async () => {
+      element = root;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    },
+  });
+  Object.defineProperty(document, "exitFullscreen", {
+    configurable: true,
+    value: async () => {
+      element = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    },
+  });
+  const controller = createViewerController({
+    acquire: () => () => {},
+    download: (file) => downloads.push(file.url),
+    thumbnail: {
+      request: async () => new Response(new Uint8Array([1])),
+      decode: async () => ({
+        url: "data:image/test,ready",
+        width: 640,
+        height: 480,
+        release() {},
+      }),
+    },
+  });
+  const session = controller.open(entry, "a").session;
+  if (!session) throw new Error("Session did not open");
+  session.attachFullscreenTarget(createBrowserFullscreenTarget(root));
+  session.dispatch({
+    type: "measure-canvas",
+    source: "layout",
+    width: 320,
+    height: 240,
+  });
+  await vi.waitFor(() => expect(session.getSnapshot().view.enabled).toBe(true));
+  session.handleInput({
+    type: "pointerdown",
+    pointerId: 1,
+    pointerType: "touch",
+    x: 0,
+    y: 0,
+  });
+  expect(
+    session.dispatch({ type: "toggle-fullscreen", source: "keyboard" }),
+  ).toBe("ignored");
+  expect(session.dispatch({ type: "download-original", source: "menu" })).toBe(
+    "ignored",
+  );
+  expect(element).toBeNull();
+  expect(downloads).toEqual([]);
+  session.dispatch({
+    type: "measure-canvas",
+    source: "layout",
+    width: 640,
+    height: 480,
+  });
+  expect(
+    session.dispatch({ type: "toggle-fullscreen", source: "button" }),
+  ).toBe("accepted");
+  expect(session.getSnapshot()).toMatchObject({
+    controlsVisible: true,
+    view: { zoom: 1 },
+    browserActions: { fullscreen: true },
+  });
+  session.dispatch({ type: "download-original", source: "menu" });
+  expect(downloads).toEqual(["/image/a/image"]);
+  session.close("unmount");
+  await session.whenClosed();
+  expect(element).toBeNull();
+  expect(controller.getSession()).toBeNull();
+});
