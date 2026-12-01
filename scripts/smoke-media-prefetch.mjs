@@ -120,7 +120,7 @@ const sample = () =>
   );
 async function open() {
   await evaluate(
-    "document.querySelector('.image-card .preview-button button').click()",
+    "window.__glide04ImageObservation.generation++; document.querySelector('.image-card .preview-button button').click()",
   );
   await waitFor(`${state}?.status === 'open'`);
   await evaluate(`(() => {
@@ -169,6 +169,30 @@ async function heap(collectGarbage = false) {
     connected: await evaluate(
       "({elements:document.querySelectorAll('*').length,viewerElements:document.querySelectorAll('.glide-image-viewer *').length,images:document.images.length})",
     ),
+    // Dereference only after collection, in a separate browser task.
+    releasedImages: collectGarbage
+      ? await evaluate(`(() => {
+          const observation=window.__glide04ImageObservation;
+          const images=[];
+          observation.images=observation.images.filter(entry=>{
+            const image=entry.image.deref();
+            if(!image) return false;
+            const source=image.src;
+            images.push({
+              generation:entry.generation,
+              connected:image.isConnected,
+              width:image.naturalWidth,
+              height:image.naturalHeight,
+              complete:image.complete,
+              validEmptyPng:source.startsWith('data:image/png;base64,')&&image.complete&&image.naturalWidth===1&&image.naturalHeight===1,
+              source:source.slice(0,180),
+              sourceLength:source.length,
+            });
+            return true;
+          });
+          return {generation:observation.generation,images};
+        })()`)
+      : null,
   };
 }
 async function processMemory() {
@@ -260,6 +284,17 @@ try {
     url: `${host}/images?sortby=path&sortdir=asc&perPage=25`,
   });
   await waitFor("document.querySelector('.image-card .preview-button button')");
+  await evaluate(`(() => {
+    if(typeof WeakRef!=='function') throw new Error('WeakRef is required for image-lifetime observations');
+    const createElement=document.createElement;
+    const observation={generation:0,images:[],createElement};
+    window.__glide04ImageObservation=observation;
+    document.createElement=function(...args){
+      const element=createElement.apply(this,args);
+      if(element.localName==='img') observation.images.push({generation:observation.generation,image:new WeakRef(element)});
+      return element;
+    };
+  })()`);
   await observe("list-baseline", true);
   await open();
   await waitFor(`${state}.media.display === 'original'`);
@@ -384,6 +419,7 @@ try {
   phase = "repeat-close";
   const baseline = await observe("cycles-baseline", true);
   const closedBaseline = observations.at(-1).browserRuntime;
+  assert.deepEqual(closedBaseline.releasedImages.images, []);
   const cycles = [];
   for (let index = 0; index < 20; index++) {
     const cycle = index + 1;
@@ -424,17 +460,32 @@ try {
     await observe(`cycle-${cycle}-closed`, true);
     const recycled = observations.at(-1).browserRuntime;
     assert.deepEqual(recycled.connected, closedBaseline.connected);
-    assert.equal(recycled.dom.nodes, closedBaseline.dom.nodes);
+    assert.equal(recycled.dom.documents, closedBaseline.dom.documents);
     assert.equal(
       recycled.dom.jsEventListeners,
       closedBaseline.dom.jsEventListeners,
     );
+    for (const image of recycled.releasedImages.images) {
+      assert.equal(image.generation, recycled.releasedImages.generation);
+      assert.equal(image.connected, false);
+      assert.equal(image.validEmptyPng, true);
+    }
+    assert.equal(
+      recycled.dom.nodes - closedBaseline.dom.nodes,
+      recycled.releasedImages.images.length,
+      "Additional nodes must correspond exactly to this closure's empty decoder images",
+    );
   }
+  const after = await observe("cycles-after", true);
+  const finalRuntime = observations.at(-1).browserRuntime;
+  assert.deepEqual(finalRuntime.connected, closedBaseline.connected);
+  assert.deepEqual(finalRuntime.dom, closedBaseline.dom);
+  assert.deepEqual(finalRuntime.releasedImages.images, []);
   results.push({
     name: "twenty-open-close-cycles",
     cycles,
     baseline,
-    after: await observe("cycles-after", true),
+    after,
   });
   assert.deepEqual(exceptions, []);
   assert.deepEqual(mutations, []);
@@ -498,6 +549,11 @@ try {
   throw error;
 } finally {
   await evaluate(`${session}?.close('unmount')`).catch(() => {});
+  await evaluate(`(() => {
+    const observation=window.__glide04ImageObservation;
+    if(observation) document.createElement=observation.createElement;
+    delete window.__glide04ImageObservation;
+  })()`).catch(() => {});
   socket.close();
   await fetch(`${cdp}/json/close/${target.id}`).catch(() => {});
 }

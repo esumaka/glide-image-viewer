@@ -1,8 +1,7 @@
 import type { ThumbnailBoundary } from "../media-resources";
 
-const emptyImageUrl = `data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
-)}`;
+const emptyImageUrl =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWJiYGBgAAAAAP//XRcpzQAAAAZJREFUAwAADwADJDd96QAAAABJRU5ErkJggg==";
 
 export function createBrowserThumbnailBoundary(
   document: Document,
