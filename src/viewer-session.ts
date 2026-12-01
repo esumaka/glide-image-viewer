@@ -1,4 +1,9 @@
 import { createBrowsingSet } from "./browsing-set";
+import {
+  createFilmstrip,
+  type FilmstripDisplayTarget,
+  type FilmstripSnapshot,
+} from "./filmstrip";
 import { createImageInput, type ImageInput } from "./image-input";
 import {
   createImageMotion,
@@ -119,6 +124,7 @@ export interface ViewerSnapshot {
     | "wrap-end"
     | null;
   readonly media: MediaSnapshot;
+  readonly filmstrip: FilmstripSnapshot;
   readonly controlsVisible: boolean;
   readonly informationOpen: boolean;
   readonly ratingEditable: boolean;
@@ -148,11 +154,17 @@ export interface ViewerSession {
   dispatch(command: ViewerCommand): "accepted" | "ignored" | "invalid";
   close(reason: CloseReason): void;
   whenClosed(): Promise<void>;
+  attachFilmstripDisplay(target: FilmstripDisplayTarget): () => void;
   attachImageDisplay(target: ImageDisplayTarget): () => void;
   handleInput(input: ImageInput): "accepted" | "ignored" | "invalid";
 }
 
 export type ViewerCommand =
+  | {
+      readonly type: "select-filmstrip";
+      readonly position: number;
+      readonly source: "filmstrip";
+    }
   | { readonly type: "retry-o-count"; readonly source: "o-count" }
   | { readonly type: "increment-o-count"; readonly source: "o-count" }
   | { readonly type: "decrement-o-count"; readonly source: "o-count" }
@@ -287,11 +299,14 @@ export function createViewerController(
       }
       const media = createMediaResources(browser.thumbnail);
       const view = createImageView();
+      const filmstrip = createFilmstrip(browser.motion, () => publishSession());
+      let animateFilmstrip = true;
       const imageMotion = createImageMotion(browser.motion);
       let snapshot: ViewerSnapshot = Object.freeze({
         status: "open",
         ...collection.getSnapshot(),
         media: media.getSnapshot(),
+        filmstrip: filmstrip.getSnapshot(),
         controlsVisible: true,
         informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
         ratingEditable: writes.enabled,
@@ -324,6 +339,28 @@ export function createViewerController(
       const listeners = new Set<() => void>();
       let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
       const publishSession = () => {
+        snapshot = Object.freeze({
+          ...snapshot,
+          filmstrip: filmstrip.update(
+            snapshot.position,
+            snapshot.totalCount,
+            snapshot.canvas?.width ?? 0,
+            (browser.viewport?.().width ?? 0) >= 1024,
+            snapshot.controlsVisible && snapshot.status === "open",
+            collection.imageAt,
+            animateFilmstrip,
+          ),
+        });
+        collection.setVisiblePositions(
+          snapshot.filmstrip.items
+            .filter(
+              (item) =>
+                snapshot.filmstrip.visible &&
+                item.x < (snapshot.canvas?.width ?? 0) &&
+                item.x + item.width > 0,
+            )
+            .map((item) => item.position),
+        );
         for (const listener of listeners) listener();
       };
       let selectionChanged = false;
@@ -427,6 +464,8 @@ export function createViewerController(
           snapshot.status === "open" ? input.handle(event) : "ignored",
         getSnapshot: () => snapshot,
         whenClosed: () => closed,
+        attachFilmstripDisplay: (target) =>
+          snapshot.status === "open" ? filmstrip.attach(target) : () => {},
         attachImageDisplay: (target) =>
           snapshot.status === "open" ? imageMotion.attach(target) : () => {},
         subscribe(listener) {
@@ -441,6 +480,15 @@ export function createViewerController(
             return media.setVisibleMedia(command.imageIds);
           if (command.type === "set-originals-paused")
             return media.setOriginalsPaused(command.paused);
+          if (command.type === "select-filmstrip") {
+            if (
+              !Number.isSafeInteger(command.position) ||
+              command.position < 1 ||
+              command.position > snapshot.totalCount
+            )
+              return "invalid";
+            if (command.position === snapshot.position) return "ignored";
+          }
           if (
             command.type !== "close" &&
             command.type !== "measure-canvas" &&
@@ -573,7 +621,19 @@ export function createViewerController(
             publishSession();
             return "accepted";
           }
-          if (command.type !== "close") return collection.select(command);
+          if (command.type === "select-filmstrip") {
+            return collection.select({
+              type: "jump",
+              position: command.position,
+              source: "position",
+            });
+          }
+          if (command.type !== "close") {
+            animateFilmstrip = command.type !== "jump";
+            const result = collection.select(command);
+            animateFilmstrip = true;
+            return result;
+          }
           session.close(command.source === "button" ? "button" : "escape");
           return "accepted";
         },
@@ -603,6 +663,7 @@ export function createViewerController(
           unsubscribeWrites();
           input.dispose();
           imageMotion.dispose();
+          filmstrip.dispose();
           clearTimeout(feedbackTimer);
           media.stop();
           collection.stop();
@@ -610,6 +671,7 @@ export function createViewerController(
             ...snapshot,
             ...collection.getSnapshot(),
             status: "closing",
+            filmstrip: filmstrip.getSnapshot(),
             media: media.getSnapshot(),
           });
           if (immediate) pending = null;

@@ -1,4 +1,6 @@
 const english = {
+  filmstrip: "Filmstrip",
+  selectImage: "Select image {position}",
   menu: "More options",
   zoom: "Zoom",
   zoomIn: "Zoom in 10%",
@@ -85,6 +87,8 @@ const english = {
 };
 
 const simplified: typeof english = {
+  filmstrip: "缩略图条",
+  selectImage: "选择第 {position} 张图片",
   menu: "更多选项",
   zoom: "缩放",
   zoomIn: "放大 10%",
@@ -170,6 +174,8 @@ const simplified: typeof english = {
 };
 
 const traditional: typeof english = {
+  filmstrip: "縮圖列",
+  selectImage: "選擇第 {position} 張圖片",
   menu: "更多選項",
   zoom: "縮放",
   zoomIn: "放大 10%",

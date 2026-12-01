@@ -260,3 +260,14 @@
     .glide-jump-panel, .glide-menu-panel, .glide-submenu { animation: none; }
   }
 }
+
+.glide-image-viewer {
+  .glide-filmstrip { position: absolute; left: 0; right: 0; z-index: 10; overflow: hidden; pointer-events: none; }
+  &:has(.glide-filmstrip:not([hidden])) .glide-media-feedback { bottom: calc(94px + env(safe-area-inset-bottom, 0px)); }
+  @media (width < 1024px) { &:has(.glide-filmstrip:not([hidden])) .glide-media-feedback { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); } }
+  .glide-filmstrip[hidden] { display: none; }
+  .glide-filmstrip-item { position: absolute; left: 0; bottom: 0; height: var(--glide-filmstrip-height); padding: 0; margin: 0; border: 0; border-radius: 7px; overflow: hidden; background: transparent; cursor: pointer; pointer-events: auto; touch-action: manipulation; }
+  .glide-filmstrip-item img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; pointer-events: none; user-select: none; }
+  .glide-filmstrip-item:focus-visible { outline: 2px solid #88caff; outline-offset: -2px; }
+  @media (hover: hover) { .glide-filmstrip-item:not([aria-current]):hover img { filter: brightness(1.35); } }
+}

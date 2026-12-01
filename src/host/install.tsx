@@ -7,6 +7,7 @@ import IconX from "@tabler/icons-react/dist/esm/icons/IconX.mjs";
 import type { ReactNode } from "react";
 import placeholderSvg from "../assets/placeholder-main.svg?raw";
 import type { MetadataWriteBoundary } from "../metadata-writes";
+import { createFilmstripUI } from "../ui/filmstrip";
 import { createImageControls, imageViewFeedback } from "../ui/image-controls";
 import { createInformationPanel } from "../ui/information-panel";
 import { messagesFor } from "../ui/messages";
@@ -103,6 +104,7 @@ export function installImageViewer(
   installed[installation] = controller;
   const InformationPanel = createInformationPanel(api);
   const ImageControls = createImageControls(api);
+  const Filmstrip = createFilmstripUI(React);
   const Scope = React.createContext<ListScope | null>(null);
   const Entry = React.createContext<EntrySnapshot | null>(null);
   const recoveries = new WeakMap<ViewerSession, () => void>();
@@ -498,6 +500,7 @@ export function installImageViewer(
               </button>
             </>
           ) : null}
+          <Filmstrip session={session} locale={locale} />
           <div className="glide-top-toolbar-wrapper">
             <div className="glide-top-toolbar">
               <div className="glide-counter-wrapper" ref={jumpPanel}>

@@ -25,6 +25,7 @@ type CollectionSnapshot = Omit<
   | "oCountWrite"
   | "view"
   | "extensionOpen"
+  | "filmstrip"
 >;
 interface CachedImage {
   readonly image: ViewerImage | null;
@@ -110,6 +111,7 @@ export function createBrowsingSet(
   const listeners = new Set<() => void>();
   const requests = new Map<string, DataRequest>();
   let metadataRequired = false;
+  let visiblePositions: readonly number[] = [];
   let disposed = false;
   let stopped = false;
   let sequence = 0;
@@ -240,13 +242,20 @@ export function createBrowsingSet(
     request.read?.release();
   }
   function cancelOutsideRange() {
-    const required = prefetch
-      ? browsingWindow(position, snapshot.totalCount, 25)
-      : [position];
+    const required = [
+      ...visiblePositions,
+      ...(prefetch
+        ? browsingWindow(position, snapshot.totalCount, 25)
+        : [position]),
+    ];
     for (const [key, request] of requests) {
-      const outsideWindow = prefetch
-        ? !required.some((at) => at >= request.first && at <= request.last)
-        : request.last < position - 25 || request.first > position + 25;
+      const outsideWindow =
+        !visiblePositions.some(
+          (at) => at >= request.first && at <= request.last,
+        ) &&
+        (prefetch
+          ? !required.some((at) => at >= request.first && at <= request.last)
+          : request.last < position - 25 || request.first > position + 25);
       const queuedForAnotherPosition =
         !prefetch &&
         !request.started &&
@@ -363,7 +372,7 @@ export function createBrowsingSet(
       prefetch && boundary
         ? browsingWindow(position, snapshot.totalCount, 25)
         : [position];
-    for (const at of required) ensureAt(at);
+    for (const at of new Set([...required, ...visiblePositions])) ensureAt(at);
     pump();
     publish();
   }
@@ -540,6 +549,19 @@ export function createBrowsingSet(
   }
   return {
     getSnapshot: () => snapshot,
+    imageAt: (at: number) => records.get(at)?.image ?? null,
+    setVisiblePositions(positions: readonly number[]) {
+      if (
+        stopped ||
+        disposed ||
+        (positions.length === visiblePositions.length &&
+          positions.every((at, index) => at === visiblePositions[index]))
+      )
+        return;
+      visiblePositions = positions;
+      cancelOutsideRange();
+      ensure();
+    },
     getMediaDemand() {
       const at = (radius: number) =>
         (position > snapshot.totalCount &&
@@ -559,7 +581,27 @@ export function createBrowsingSet(
           snapshot.dataStatus === "unavailable"
             ? null
             : snapshot.image,
-        thumbnails: at(25),
+        thumbnails: [
+          ...at(25),
+          ...visiblePositions
+            .filter(
+              (value) =>
+                !browsingWindow(position, snapshot.totalCount, 25).includes(
+                  value,
+                ),
+            )
+            .flatMap((value) => {
+              const record = records.get(value);
+              return record?.image && record.status !== "unavailable"
+                ? [
+                    {
+                      image: record.image,
+                      distance: Math.abs(value - position),
+                    },
+                  ]
+                : [];
+            }),
+        ],
         originals: at(1),
         cachedImages: [...records.values()].flatMap((record) =>
           record.image && record.status !== "unavailable" ? [record.image] : [],
@@ -606,7 +648,8 @@ export function createBrowsingSet(
             | "increment-o-count"
             | "decrement-o-count"
             | "reset-o-count"
-            | "set-rating";
+            | "set-rating"
+            | "select-filmstrip";
         }
       >,
     ): "accepted" | "ignored" | "invalid" {
