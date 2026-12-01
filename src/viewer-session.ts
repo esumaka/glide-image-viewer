@@ -10,6 +10,7 @@ import {
   type FilmstripDisplayTarget,
   type FilmstripSnapshot,
 } from "./filmstrip";
+import { createFilmstripInput, type FilmstripInput } from "./filmstrip-input";
 import { createImageInput, type ImageInput } from "./image-input";
 import {
   createImageMotion,
@@ -165,6 +166,9 @@ export interface ViewerSession {
   attachImageDisplay(target: ImageDisplayTarget): () => void;
   attachFullscreenTarget(target: FullscreenTarget): () => void;
   handleInput(input: ImageInput): "accepted" | "ignored" | "invalid";
+  handleFilmstripInput(
+    input: FilmstripInput,
+  ): "accepted" | "ignored" | "invalid";
 }
 
 export type ViewerCommand =
@@ -484,7 +488,19 @@ export function createViewerController(
           publishSession();
         },
       });
+      const filmstripInput = createFilmstripInput({
+        width: () => snapshot.canvas?.width ?? 0,
+        select: (direction) => {
+          collection.select({ type: direction, source: "button" });
+        },
+      });
       const session: ViewerSession = {
+        handleFilmstripInput: (event) =>
+          snapshot.status === "open" &&
+          snapshot.filmstrip.visible &&
+          input.allowCommand()
+            ? filmstripInput.handle(event)
+            : "ignored",
         handleInput: (event) =>
           snapshot.status === "open" ? input.handle(event) : "ignored",
         getSnapshot: () => snapshot,
