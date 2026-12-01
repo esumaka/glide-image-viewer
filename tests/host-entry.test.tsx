@@ -1096,3 +1096,125 @@ it("follows the public host rating configuration without changing stored metadat
   expect(reads).toBe(1);
   await act(async () => controller.getSession()?.close("unmount"));
 });
+
+it("routes native canvas wheel and pointer taps to the session while preserving desktop information", async () => {
+  const host = createHost();
+  const controller = installImageViewer(host.api, {
+    viewport: () => ({ width: 1280, height: 800 }),
+    acquire: () => () => {},
+    thumbnail: {
+      request: async () => new Response(new Uint8Array([1])),
+      decode: async () => ({
+        url: "data:ready",
+        width: 640,
+        height: 480,
+        release() {},
+      }),
+    },
+  });
+  const page = hostPage(host, "input", undefined, {
+    paths: { thumbnail: "/thumb", image: "/original" },
+    visual_files: [{ __typename: "ImageFile", width: 640, height: 480 }],
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  const session = controller.getSession();
+  if (!session) throw new Error("Session did not open");
+  const canvas = document.querySelector<HTMLDivElement>(".glide-main-canvas");
+  if (!canvas) throw new Error("Canvas did not mount");
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 320, 240);
+  await act(async () =>
+    session.dispatch({
+      type: "measure-canvas",
+      source: "layout",
+      width: 320,
+      height: 240,
+    }),
+  );
+  await vi.waitFor(() => expect(session.getSnapshot().view.enabled).toBe(true));
+  const wheel = new WheelEvent("wheel", {
+    deltaY: -100,
+    clientX: 240,
+    clientY: 160,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => {
+    canvas.dispatchEvent(wheel);
+  });
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(session.getSnapshot().view).toMatchObject({
+    zoom: 0.6,
+    offset: { x: -16, y: -8 },
+  });
+  for (const [pointerId, clientX] of [
+    [11, 120],
+    [12, 200],
+  ]) {
+    await act(async () => {
+      canvas.dispatchEvent(
+        Object.assign(
+          new MouseEvent("pointerdown", {
+            clientX,
+            clientY: 120,
+            bubbles: true,
+            cancelable: true,
+          }),
+          { pointerId, pointerType: "touch" },
+        ),
+      );
+    });
+  }
+  expect(
+    document
+      .querySelector(".glide-action-indicator")
+      ?.classList.contains("active"),
+  ).toBe(false);
+  await act(async () => {
+    canvas.dispatchEvent(
+      Object.assign(new Event("pointercancel", { bubbles: true }), {
+        pointerId: 11,
+      }),
+    );
+  });
+  vi.useFakeTimers();
+  try {
+    for (const type of ["pointerdown", "pointerup"]) {
+      await act(async () => {
+        canvas.dispatchEvent(
+          Object.assign(
+            new MouseEvent(type, {
+              clientX: 160,
+              clientY: 120,
+              bubbles: true,
+              cancelable: true,
+            }),
+            { pointerId: 1, pointerType: "mouse" },
+          ),
+        );
+      });
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(session.getSnapshot()).toMatchObject({
+      controlsVisible: false,
+      informationOpen: true,
+    });
+    expect(
+      document
+        .querySelector(".glide-image-viewer")
+        ?.classList.contains("glide-controls-hidden"),
+    ).toBe(true);
+    expect(
+      document.querySelector<HTMLDivElement>(".glide-information-panel")
+        ?.hidden,
+    ).toBe(false);
+  } finally {
+    await act(async () => session.close("unmount"));
+    vi.useRealTimers();
+  }
+});

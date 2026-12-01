@@ -474,3 +474,38 @@ it("does not resize the canvas for a mobile information drawer and releases feed
     vi.useRealTimers();
   }
 });
+
+it("preserves a retained zoom lock when double-click enlargement is clamped to the unchanged default upper bound", async () => {
+  const session = await open(
+    [image("tiny", 10, 10), image("small", 100, 100)],
+    1000,
+    800,
+  );
+  session.dispatch({ type: "toggle-zoom-lock", source: "button" });
+  expect(session.getSnapshot().view.lockedZoom).toBe(80);
+  session.dispatch({ type: "next", source: "button" });
+  await vi.waitFor(() => expect(session.getSnapshot().view.enabled).toBe(true));
+  for (let index = 0; index < 2; index++) {
+    session.handleInput({
+      type: "pointerdown",
+      pointerId: 1,
+      pointerType: "mouse",
+      x: 0,
+      y: 0,
+    });
+    session.handleInput({
+      type: "pointerup",
+      pointerId: 1,
+      pointerType: "mouse",
+      x: 0,
+      y: 0,
+    });
+  }
+  expect(session.getSnapshot().view).toMatchObject({
+    zoom: 8,
+    defaultZoom: 8,
+    maxZoom: 8,
+    lockedZoom: 80,
+  });
+  session.close("unmount");
+});

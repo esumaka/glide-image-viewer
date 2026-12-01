@@ -344,7 +344,11 @@ try {
   await until(
     () =>
       failures.some(
-        (r) => r.phase === phase && r.canceled && r.receivedBytes > 0,
+        (r) =>
+          r.phase === phase &&
+          /\/image(?:\?|$)/.test(r.url) &&
+          r.canceled &&
+          r.receivedBytes > 0,
       ),
     "browser network cancellation after received bytes",
   );
