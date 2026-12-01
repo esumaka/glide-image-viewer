@@ -365,8 +365,10 @@ it("waits for the browser's original decode promise before replacing the placeho
     await vi.waitFor(() =>
       expect(session?.getSnapshot().media.display).toBe("original"),
     );
+    const displayedUrl = node.src;
     session?.close("button");
-    expect(node.getAttribute("src")).toBeNull();
+    expect(node.src).not.toBe(displayedUrl);
+    expect(session?.getSnapshot().media.url).toBeNull();
   } finally {
     controller.getSession()?.close("unmount");
     createSpy.mockRestore();

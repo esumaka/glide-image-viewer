@@ -1,5 +1,9 @@
 import type { ThumbnailBoundary } from "../media-resources";
 
+const emptyImageUrl = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+)}`;
+
 export function createBrowserThumbnailBoundary(
   document: Document,
 ): ThumbnailBoundary {
@@ -14,7 +18,8 @@ export function createBrowserThumbnailBoundary(
         function release() {
           if (released) return;
           released = true;
-          image.removeAttribute("src");
+          // A broken-image fallback can stay rooted in Blink's viewport listeners.
+          image.src = emptyImageUrl;
         }
         function detach() {
           image.onload = null;

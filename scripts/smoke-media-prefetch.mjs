@@ -154,11 +154,21 @@ async function close() {
   return closed;
 }
 async function heap(collectGarbage = false) {
+  const beforeCollection = collectGarbage
+    ? {
+        heap: await send("Runtime.getHeapUsage"),
+        dom: await send("Memory.getDOMCounters"),
+      }
+    : null;
   if (collectGarbage) await send("HeapProfiler.collectGarbage");
   return {
     collectedGarbage: collectGarbage,
+    beforeCollection,
     heap: await send("Runtime.getHeapUsage"),
     dom: await send("Memory.getDOMCounters"),
+    connected: await evaluate(
+      "({elements:document.querySelectorAll('*').length,viewerElements:document.querySelectorAll('.glide-image-viewer *').length,images:document.images.length})",
+    ),
   };
 }
 async function processMemory() {
@@ -373,6 +383,7 @@ try {
 
   phase = "repeat-close";
   const baseline = await observe("cycles-baseline", true);
+  const closedBaseline = observations.at(-1).browserRuntime;
   const cycles = [];
   for (let index = 0; index < 20; index++) {
     const cycle = index + 1;
@@ -411,6 +422,13 @@ try {
       closed: await close(),
     });
     await observe(`cycle-${cycle}-closed`, true);
+    const recycled = observations.at(-1).browserRuntime;
+    assert.deepEqual(recycled.connected, closedBaseline.connected);
+    assert.equal(recycled.dom.nodes, closedBaseline.dom.nodes);
+    assert.equal(
+      recycled.dom.jsEventListeners,
+      closedBaseline.dom.jsEventListeners,
+    );
   }
   results.push({
     name: "twenty-open-close-cycles",
