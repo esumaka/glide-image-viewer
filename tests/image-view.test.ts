@@ -243,7 +243,7 @@ it("commits zoom immediately while the image alone continues its 180ms cubic eas
 });
 
 it("continues native presentation from its displayed time and settles immediately when reduced motion changes", async () => {
-  let interrupt = () => {};
+  const interruptions = new Set<() => void>();
   let reduced = false;
   const cancelled: number[] = [];
   const animations: Array<{
@@ -260,9 +260,9 @@ it("continues native presentation from its displayed time and settles immediatel
     cancelFrame() {},
     reducedMotion: () => reduced,
     subscribeInterruption(listener) {
-      interrupt = listener;
+      interruptions.add(listener);
       return () => {
-        interrupt = () => {};
+        interruptions.delete(listener);
       };
     },
   });
@@ -292,7 +292,7 @@ it("continues native presentation from its displayed time and settles immediatel
   first.finish();
   expect(rendered.at(-1)?.zoom).toBeCloseTo(0.5875);
   reduced = true;
-  interrupt();
+  for (const interrupt of interruptions) interrupt();
   expect(rendered.at(-1)?.zoom).toBe(0.7);
   session.dispatch({ type: "zoom-in", source: "button" });
   expect(rendered.at(-1)?.zoom).toBe(0.8);

@@ -225,7 +225,7 @@ export type ViewerCommand =
     }
   | {
       readonly type: "next" | "previous";
-      readonly source: "button" | "keyboard";
+      readonly source: "button" | "keyboard" | "wheel";
     }
   | {
       readonly type: "jump";
@@ -374,7 +374,10 @@ export function createViewerController(
             snapshot.totalCount,
             snapshot.canvas?.width ?? 0,
             (browser.viewport?.().width ?? 0) >= 1024,
-            snapshot.controlsVisible && snapshot.status === "open",
+            snapshot.controlsVisible &&
+              snapshot.status === "open" &&
+              ((browser.viewport?.().width ?? 0) >= 1024 ||
+                !snapshot.informationOpen),
             collection.imageAt,
             animateFilmstrip,
             snapshot.media.dimensions,
@@ -490,19 +493,35 @@ export function createViewerController(
       });
       const filmstripInput = createFilmstripInput({
         width: () => snapshot.canvas?.width ?? 0,
+        pauseOriginals: (paused) => media.setOriginalsPaused(paused),
         select: (direction) => {
-          collection.select({ type: direction, source: "button" });
+          animateFilmstrip =
+            direction === "next"
+              ? snapshot.position < snapshot.totalCount
+              : snapshot.position > 1;
+          collection.select({ type: direction, source: "wheel" });
+          animateFilmstrip = true;
         },
       });
+      const unsubscribeWheel = browser.motion?.subscribeInterruption?.(() =>
+        filmstripInput.discard(),
+      );
       const session: ViewerSession = {
-        handleFilmstripInput: (event) =>
-          snapshot.status === "open" &&
-          snapshot.filmstrip.visible &&
-          input.allowCommand()
-            ? filmstripInput.handle(event)
-            : "ignored",
-        handleInput: (event) =>
-          snapshot.status === "open" ? input.handle(event) : "ignored",
+        handleFilmstripInput: (event) => {
+          if (
+            snapshot.status !== "open" ||
+            !snapshot.filmstrip.visible ||
+            !input.allowCommand()
+          ) {
+            filmstripInput.discard();
+            return "ignored";
+          }
+          return filmstripInput.handle(event);
+        },
+        handleInput: (event) => {
+          filmstripInput.discard();
+          return snapshot.status === "open" ? input.handle(event) : "ignored";
+        },
         getSnapshot: () => snapshot,
         attachFullscreenTarget: (target) =>
           snapshot.status === "open" ? browserActions.attach(target) : () => {},
@@ -538,6 +557,7 @@ export function createViewerController(
             !input.allowCommand()
           )
             return "ignored";
+          filmstripInput.discard();
           if (command.type === "download-original") {
             const file = snapshot.image?.visual_files?.[0];
             const url = snapshot.image?.paths.image;
@@ -723,6 +743,8 @@ export function createViewerController(
           unsubscribeMedia();
           unsubscribeCollection();
           unsubscribeWrites();
+          unsubscribeWheel?.();
+          filmstripInput.dispose();
           input.dispose();
           imageMotion.dispose();
           filmstrip.dispose();

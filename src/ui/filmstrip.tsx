@@ -2,6 +2,7 @@ import type * as ReactRuntime from "react";
 import placeholderSvg from "../assets/placeholder-thumb.svg?raw";
 import type { FilmstripItem } from "../filmstrip";
 import { createBrowserFilmstripDisplay } from "../host/filmstrip";
+import { bindFilmstripInput } from "../host/filmstrip-input";
 import type { ViewerSession } from "../viewer-session";
 import { messagesFor } from "./messages";
 
@@ -59,6 +60,11 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
       session.getSnapshot,
     );
     const filmstrip = snapshot.filmstrip;
+    const surface = React.useRef<HTMLElement>(null);
+    React.useLayoutEffect(() => {
+      const node = surface.current;
+      return node ? bindFilmstripInput(node, session) : undefined;
+    }, [session]);
     const browser = React.useMemo(createBrowserFilmstripDisplay, [session]);
     React.useLayoutEffect(
       () => session.attachFilmstripDisplay(browser.display),
@@ -95,6 +101,7 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
     );
     return (
       <nav
+        ref={surface}
         className="glide-filmstrip"
         aria-label={messages.filmstrip}
         hidden={!filmstrip.visible}

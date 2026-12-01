@@ -47,3 +47,69 @@ it("offers localized filmstrip selection through the same viewer session", async
   await act(async () => root.unmount());
   session.close("unmount");
 });
+
+it("binds non-passive wheel input over thumbnail buttons, consumes modifiers, and removes the binding on unmount", async () => {
+  const Filmstrip = createFilmstripUI(React);
+  const session = createViewerController({ acquire: () => () => {} }).open(
+    {
+      listId: "wheel-ui",
+      generation: 1,
+      kind: "images",
+      totalCount: 10,
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      images: Array.from({ length: 10 }, (_, index) => ({
+        id: String(index + 1),
+        paths: {},
+      })),
+    },
+    "3",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 800,
+    height: 600,
+    source: "layout",
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(<Filmstrip session={session} locale="en" />),
+  );
+  const thumbnail = container.querySelector("button");
+  if (!thumbnail) throw new Error("Thumbnail did not mount");
+  const wheel = (deltaY: number, extra: WheelEventInit = {}) =>
+    new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaY,
+      ...extra,
+    });
+  const first = wheel(60);
+  await act(async () => {
+    thumbnail.dispatchEvent(first);
+  });
+  expect(first.defaultPrevented).toBe(true);
+  expect(session.getSnapshot().position).toBe(3);
+  await act(async () => {
+    thumbnail.dispatchEvent(wheel(20));
+  });
+  expect(session.getSnapshot().position).toBe(4);
+  await act(async () => {
+    thumbnail.dispatchEvent(wheel(240, { ctrlKey: true }));
+  });
+  expect(session.getSnapshot().position).toBe(4);
+  const consumed = wheel(240);
+  consumed.preventDefault();
+  await act(async () => {
+    thumbnail.dispatchEvent(consumed);
+  });
+  expect(session.getSnapshot().position).toBe(4);
+  const nav = thumbnail.closest("nav");
+  await act(async () => root.unmount());
+  const after = wheel(80);
+  nav?.dispatchEvent(after);
+  expect(after.defaultPrevented).toBe(false);
+  expect(session.getSnapshot().position).toBe(4);
+  session.close("unmount");
+});
