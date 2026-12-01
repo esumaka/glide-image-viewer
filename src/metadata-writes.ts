@@ -200,7 +200,11 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
     if (!state.blocked && state.status !== "recovering")
       state.status = "saving";
     publish(image.id);
-    if (state.queue.length === 1 && (!state.blocked || field === "rating100"))
+    if (
+      state.queue.length === 1 &&
+      state.status !== "recovering" &&
+      (!state.blocked || field === "rating100")
+    )
       void run(image.id, state);
   }
   return {
@@ -305,19 +309,12 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
       const pending =
         state?.queue.filter((operation) => operation.field === field).length ??
         0;
-      return Object.freeze({
-        status:
-          field === "o_counter" && state?.blocked
-            ? state.status === "recovering"
-              ? "recovering"
-              : "blocked"
-            : pending
-              ? (state?.status ?? "idle")
-              : state?.failedField === field
-                ? "failed"
-                : "idle",
-        pending,
-      });
+      let status: RatingWriteSnapshot["status"] = "idle";
+      if (field === "o_counter" && state?.blocked)
+        status = state.status === "recovering" ? "recovering" : "blocked";
+      else if (pending) status = state?.status ?? "idle";
+      else if (state?.failedField === field) status = "failed";
+      return Object.freeze({ status, pending });
     },
     subscribe(listener: (id: string, fields?: MetadataFields) => void) {
       listeners.add(listener);

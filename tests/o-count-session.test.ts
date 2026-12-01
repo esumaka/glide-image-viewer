@@ -622,3 +622,84 @@ it("does not let an earlier aggregate refresh overwrite a later write to another
     client.stop();
   }
 });
+it("holds newly submitted ratings behind an explicit O Count recovery without sending a rating twice", async () => {
+  let reads = 0;
+  let finishRecovery: (() => void) | undefined;
+  const ratings: number[] = [];
+  const client = new ApolloClient({
+    cache: new InMemoryCache(),
+    link: new ApolloLink(
+      (operation) =>
+        new Observable((observer) => {
+          if (operation.operationName === "GlideViewerIncrementO") {
+            observer.error(new Error("Unknown count result"));
+            return;
+          }
+          if (operation.operationName === "GlideViewerOCount") {
+            if (++reads === 1) {
+              observer.error(new Error("Offline recovery"));
+              return;
+            }
+            finishRecovery = () => {
+              observer.next({
+                data: {
+                  findImage: { __typename: "Image", id: "a", o_counter: 6 },
+                },
+              });
+              observer.complete();
+            };
+            return;
+          }
+          const rating100 = operation.variables.input.rating100;
+          ratings.push(rating100);
+          observer.next({
+            data: { imageUpdate: { __typename: "Image", id: "a", rating100 } },
+          });
+          observer.complete();
+        }),
+    ),
+  });
+  const controller = createViewerController({
+    acquire: () => () => {},
+    metadata: createHostMetadataBoundary(
+      { utils: { StashService: { getClient: () => client } } },
+      () => {},
+    ),
+  });
+  const session = controller.open(entry, "a").session;
+  try {
+    session?.dispatch({ type: "increment-o-count", source: "o-count" });
+    await vi.waitFor(() =>
+      expect(session?.getSnapshot().oCountWrite.status).toBe("blocked"),
+    );
+    session?.dispatch({ type: "retry-o-count", source: "o-count" });
+    session?.dispatch({
+      type: "set-rating",
+      value: "1",
+      system: "stars",
+      source: "rating",
+    });
+    session?.dispatch({
+      type: "set-rating",
+      value: "4.8",
+      system: "stars",
+      source: "rating",
+    });
+    expect(
+      session?.dispatch({ type: "increment-o-count", source: "o-count" }),
+    ).toBe("ignored");
+    expect(ratings).toEqual([]);
+    finishRecovery?.();
+    await vi.waitFor(() =>
+      expect(session?.getSnapshot().ratingWrite.pending).toBe(0),
+    );
+    expect(ratings).toEqual([20, 96]);
+    expect(session?.getSnapshot().image).toMatchObject({
+      rating100: 96,
+      o_counter: 6,
+    });
+  } finally {
+    session?.close("unmount");
+    client.stop();
+  }
+});
