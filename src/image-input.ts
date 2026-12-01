@@ -361,10 +361,12 @@ export function createImageInput(options: {
       const swiping = pointer.swiping;
       const takeover = pointer.takeover;
       const width = pointer.edges?.width ?? 1;
+      const releaseVelocity =
+        !takeover && dx * pointer.swipeDirection < 0 ? 0 : velocity;
       pointer = null;
       if (swiping) {
         flush();
-        options.swipe?.release(velocity / width);
+        options.swipe?.release(releaseVelocity / width);
         options.publish();
         return "accepted";
       }

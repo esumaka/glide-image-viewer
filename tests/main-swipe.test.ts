@@ -53,7 +53,7 @@ async function open(totalCount = 4) {
       kind: "images",
       variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
       totalCount,
-      images: Array.from({ length: totalCount }, (_, index) => ({
+      images: Array.from({ length: Math.min(totalCount, 50) }, (_, index) => ({
         id: String(index + 1),
         paths: { thumbnail: `/t/${index}`, image: `/o/${index}` },
         visual_files: [
@@ -288,4 +288,175 @@ it("samples native takeover at its current time and invalidates the replaced com
   expect(run.session.getSnapshot().mainSwipe.active).toBe(true);
   run.session.handleInput({ type: "pointercancel", pointerId: 1 });
   expect(positions.at(-1)).toBe(1);
+});
+
+it("directly repositions a two-image filmstrip only when the swipe crosses a real endpoint", async () => {
+  const run = await open(2);
+  let items: readonly import("../src/filmstrip").FilmstripItem[] = [];
+  run.session.attachFilmstripDisplay({
+    render: (value) => {
+      items = value;
+    },
+  });
+  const initial = items.map((item) => ({ ...item }));
+  run.pointer("pointerdown", 0);
+  run.at(200);
+  run.pointer("pointermove", 100);
+  run.frame(200);
+  expect(items).toEqual(initial);
+  run.at(300);
+  run.pointer("pointerup", 100);
+  expect(run.session.getSnapshot().position).toBe(2);
+  expect(items.find((item) => item.position === 2)).toMatchObject({
+    x: 169.33333333333334,
+    y: -6,
+  });
+  run.frame(1500);
+  const second = items.find((item) => item.position === 2)?.x ?? 0;
+  run.pointer("pointerdown", 0);
+  run.at(1700);
+  run.pointer("pointermove", 100);
+  run.frame(1700);
+  expect(items.find((item) => item.position === 2)?.x).toBeGreaterThan(second);
+  expect(items.find((item) => item.position === 1)?.y).toBeCloseTo(-1.5);
+  run.at(1800);
+  run.pointer("pointerup", 100);
+  run.frame(3000);
+  expect(run.session.getSnapshot().position).toBe(1);
+});
+
+it("retracts into panning without gaining opposite-side eligibility or a release flick", async () => {
+  const run = await open();
+  run.session.dispatch({ type: "actual-size", source: "menu" });
+  run.pointer("pointerdown", 0, 0, 1, "mouse");
+  run.pointer("pointermove", -200, 0, 1, "mouse");
+  run.pointer("pointerup", -200, 0, 1, "mouse");
+  run.pointer("pointerdown", 100);
+  run.at(100);
+  run.pointer("pointermove", 0);
+  run.frame(100);
+  run.at(150);
+  run.pointer("pointermove", 120, 80);
+  run.frame(150);
+  run.at(180);
+  run.pointer("pointerup", 180, 100);
+  expect(run.session.getSnapshot().position).toBe(1);
+  run.frame(1500);
+  expect(run.session.getSnapshot().view.offset).toEqual({ x: -120, y: 100 });
+  expect(run.session.getSnapshot().informationOpen).toBe(false);
+});
+
+it("keeps horizontal control against extra fingers, vertical motion and conflicting commands, then releases every frame", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const run = await open();
+  run.pointer("pointerdown", 200);
+  run.at(100);
+  run.pointer("pointermove", 0);
+  run.frame(100);
+  expect(run.pointer("pointerdown", 50, 50, 2)).toBe("ignored");
+  run.at(200);
+  run.pointer("pointermove", 0, 300);
+  run.frame(200);
+  run.at(300);
+  run.pointer("pointerup", 0, 300);
+  expect(run.session.getSnapshot().position).toBe(2);
+  const controls = run.session.getSnapshot().controlsVisible;
+  run.pointer("pointerdown", 100);
+  run.at(310);
+  run.pointer("pointerup", 100);
+  run.pointer("pointerdown", 100);
+  run.at(320);
+  run.pointer("pointerup", 100);
+  expect(
+    run.session.dispatch({
+      type: "select-filmstrip",
+      position: 3,
+      source: "filmstrip",
+    }),
+  ).toBe("ignored");
+  expect(run.session.dispatch({ type: "actual-size", source: "menu" })).toBe(
+    "ignored",
+  );
+  expect(
+    run.session.dispatch({
+      type: "set-rotation",
+      rotation: 90,
+      source: "menu",
+    }),
+  ).toBe("ignored");
+  expect(
+    run.session.handleInput({ type: "wheel", x: 100, y: 100, deltaY: -100 }),
+  ).toBe("ignored");
+  run.pointer("pointerdown", 100);
+  run.at(500);
+  run.pointer("pointermove", 100, 200);
+  run.at(600);
+  run.pointer("pointerup", 100, 200);
+  run.frame(1500);
+  await vi.advanceTimersByTimeAsync(350);
+  expect(run.session.getSnapshot()).toMatchObject({
+    position: 2,
+    controlsVisible: controls,
+    informationOpen: false,
+    mainSwipe: { active: false },
+    view: { rotation: 0, offset: { x: 0, y: 0 } },
+  });
+  run.pointer("pointerdown", 100);
+  run.at(1700);
+  run.pointer("pointermove", 0);
+  expect(run.frames.size).toBeGreaterThan(0);
+  run.session.close("unmount");
+  await run.session.whenClosed();
+  expect(run.frames.size).toBe(0);
+  expect(run.pointer("pointerup", 0)).toBe("ignored");
+  expect(run.session.getSnapshot().mainSwipe.items).toHaveLength(0);
+  expect(run.session.getSnapshot().media.mainImages).toHaveLength(0);
+});
+
+it("retains the actually visible panels when rapid takeover targets run ahead of the displayed track", async () => {
+  const run = await open(80);
+  let visible = 0;
+  run.session.attachMainSwipeDisplay({
+    render: (value) => {
+      visible = value;
+    },
+  });
+  let thumbnails: readonly import("../src/filmstrip").FilmstripItem[] = [];
+  run.session.attachFilmstripDisplay({
+    render: (value) => {
+      thumbnails = value;
+    },
+  });
+  for (let gesture = 0; gesture < 40; gesture++) {
+    run.pointer("pointerdown", 100);
+    run.at(100);
+    run.pointer("pointermove", 0);
+    run.frame(100);
+    const panels = run.session
+      .getSnapshot()
+      .mainSwipe.items.map((item) => item.coordinate);
+    expect(panels).toContain(Math.floor(visible));
+    expect(panels).toContain(Math.ceil(visible));
+    const mounted = run.session
+      .getSnapshot()
+      .filmstrip.items.map((item) => item.position);
+    const visibleThumbnails = thumbnails.filter(
+      (item) => item.x < 400 && item.x + item.width > 0,
+    );
+    for (const item of visibleThumbnails)
+      expect(mounted).toContain(item.position);
+    expect(mounted[0]).toBe(
+      Math.max(1, (visibleThumbnails[0]?.position ?? 1) - 5),
+    );
+    expect(mounted.at(-1)).toBe(
+      Math.min(80, (visibleThumbnails.at(-1)?.position ?? 80) + 5),
+    );
+    run.pointer("pointerup", 0);
+    expect(
+      run.session.getSnapshot().mainSwipe.items.length,
+    ).toBeLessThanOrEqual(5);
+    expect(run.session.getSnapshot().position).toBe(gesture + 2);
+  }
+  run.frame(2000);
+  expect(run.session.getSnapshot().mainSwipe.items).toHaveLength(1);
 });

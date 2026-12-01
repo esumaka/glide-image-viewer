@@ -14,6 +14,8 @@ export function createProgressMotion(
   boundary: ImageMotionBoundary | undefined,
   display: ProgressDisplayTarget,
   settled: () => void,
+  // Native samples let finite windows follow the display without repainting every frame.
+  observed?: (position: number) => void,
 ) {
   let point = { position: 0, velocity: 0 };
   let target = 0;
@@ -27,6 +29,7 @@ export function createProgressMotion(
   const paint = (next: typeof point) => {
     point = next;
     display.render(point.position);
+    observed?.(point.position);
   };
   const cancel = () => {
     generation++;
@@ -72,7 +75,19 @@ export function createProgressMotion(
             if (identity === generation) finish();
           });
           if (identity !== generation) animation.cancel();
-          else native = { spring, animation };
+          else {
+            native = { spring, animation };
+            if (observed) {
+              const observe = () => {
+                if (identity !== generation || !native) return;
+                frame = null;
+                point = spring.sample(animation.currentTime());
+                observed(point.position);
+                frame = boundary.requestFrame(observe);
+              };
+              frame = boundary.requestFrame(observe);
+            }
+          }
           return;
         } catch {
           display.render(point.position);

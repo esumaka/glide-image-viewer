@@ -109,6 +109,16 @@ export function createFilmstrip(
   let sharedStart: readonly FilmstripItem[] = [];
   let sharedLayout: ((selected: number) => readonly FilmstripItem[]) | null =
     null;
+  const sharedWindow = (items: readonly FilmstripItem[]) => {
+    const visible = items.filter(
+      (item) => item.x < snapshot.center * 2 && item.x + item.width > 0,
+    );
+    const first = (visible[0]?.position ?? 1) - 5;
+    const last = (visible.at(-1)?.position ?? sharedTotal) + 5;
+    return items.filter(
+      (item) => item.position >= first && item.position <= last,
+    );
+  };
   const sharedItems = (delta: number) => {
     if (!sharedLayout) return rendered;
     const lower = Math.floor(delta);
@@ -119,23 +129,28 @@ export function createFilmstrip(
       1;
     const lowerPosition = mapped(lower);
     const upperPosition = mapped(upper);
-    if (Math.abs(lowerPosition - upperPosition) > 1)
-      return sharedLayout(position);
+    if (
+      Math.floor((sharedOrigin - 1 + lower) / sharedTotal) !==
+      Math.floor((sharedOrigin - 1 + upper) / sharedTotal)
+    )
+      return sharedWindow(sharedLayout(position));
     const fromItems = lower === 0 ? sharedStart : sharedLayout(lowerPosition);
     const to = upper === 0 ? sharedStart : sharedLayout(upperPosition);
     const from = new Map(fromItems.map((item) => [item.position, item]));
     const progress = delta - lower;
-    return to.map((item) => {
-      const start = from.get(item.position) ?? item;
-      const mix = (a: number, b: number) => a + (b - a) * progress;
-      return {
-        ...item,
-        x: mix(start.x, item.x),
-        y: mix(start.y, item.y),
-        width: mix(start.width, item.width),
-        opacity: mix(start.opacity, item.opacity),
-      };
-    });
+    return sharedWindow(
+      to.map((item) => {
+        const start = from.get(item.position) ?? item;
+        const mix = (a: number, b: number) => a + (b - a) * progress;
+        return {
+          ...item,
+          x: mix(start.x, item.x),
+          y: mix(start.y, item.y),
+          width: mix(start.width, item.width),
+          opacity: mix(start.opacity, item.opacity),
+        };
+      }),
+    );
   };
   const paint = (items: readonly FilmstripItem[]) => {
     rendered = items;
@@ -169,18 +184,28 @@ export function createFilmstrip(
       sharedTotal = total;
       sharedStart = rendered;
     },
-    retargetShared(nextPosition: number, total: number) {
+    retargetShared(nextPosition: number, total: number, direction: number) {
       if (!sharedLayout) return;
-      if (Math.abs(nextPosition - position) > 1) {
-        paint(sharedLayout(nextPosition));
+      if ((nextPosition - position) * direction < 0) {
+        paint(sharedWindow(sharedLayout(nextPosition)));
       }
       position = nextPosition;
       sharedTotal = total;
-      const items = sharedLayout(nextPosition);
-      snapshot = Object.freeze({ ...snapshot, items: Object.freeze(items) });
+      snapshot = Object.freeze({ ...snapshot, items: Object.freeze(rendered) });
     },
     presentShared(delta: number) {
-      if (shared) paint(sharedItems(delta));
+      if (!shared) return;
+      const items = sharedItems(delta);
+      paint(items);
+      if (
+        items.length !== snapshot.items.length ||
+        items.some(
+          (item, index) => item.position !== snapshot.items[index]?.position,
+        )
+      ) {
+        snapshot = Object.freeze({ ...snapshot, items: Object.freeze(items) });
+        changed();
+      }
     },
     animateShared(spring: Spring, finish: () => void) {
       if (!shared || !target?.animateProgress)

@@ -19,4 +19,8 @@ it("judges reverse velocity before distance and uses normalized release threshol
   expect(chooseSwipe(0.1, 0.61)).toBe(1);
   expect(chooseSwipe(0.3, -0.21)).toBe(0);
   expect(chooseSwipe(-0.3, 0.21)).toBe(0);
+  expect(chooseSwipe(0.1, 0.6)).toBe(1);
+  expect(chooseSwipe(0.3, -0.2)).toBe(0);
+  expect(chooseSwipe(0.015, -0.6)).toBe(-1);
+  expect(chooseSwipe(0.015001, -0.6)).toBe(0);
 });

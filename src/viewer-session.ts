@@ -389,9 +389,9 @@ export function createViewerController(
       let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
       const publishSession = () => {
         const state = swipe?.getSnapshot() ?? snapshot.mainSwipe;
-        const coordinates = state.active ? [-2, -1, 0, 1, 2] : [0];
-        const mainItems = coordinates.map((delta) => {
-          const coordinate = state.coordinate + delta;
+        const coordinates = swipe?.coordinates() ?? [state.coordinate];
+        const mainItems = coordinates.map((coordinate) => {
+          const delta = coordinate - state.coordinate;
           const position = snapshot.totalCount
             ? ((((snapshot.position - 1 + delta) % snapshot.totalCount) +
                 snapshot.totalCount) %
@@ -435,7 +435,7 @@ export function createViewerController(
           };
         });
         for (const coordinate of outgoingPoses.keys())
-          if (!state.active || Math.abs(coordinate - state.coordinate) > 2)
+          if (!state.active || !coordinates.includes(coordinate))
             outgoingPoses.delete(coordinate);
         snapshot = Object.freeze({
           ...snapshot,
@@ -560,7 +560,11 @@ export function createViewerController(
             type: direction > 0 ? "next" : "previous",
             source: "button",
           });
-          filmstrip.retargetShared(snapshot.position, snapshot.totalCount);
+          filmstrip.retargetShared(
+            snapshot.position,
+            snapshot.totalCount,
+            direction,
+          );
         },
         end() {
           filmstrip.endShared();

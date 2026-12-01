@@ -37,14 +37,33 @@ export function createMainSwipe(options: {
     if (pending) motion.drag(pending.position, pending.velocity);
     pending = null;
   };
-  const motion = createProgressMotion(options.boundary, options.display, () => {
-    running = false;
-    dragging = false;
-    committed = false;
-    options.end();
-    options.changed();
-  });
+  let windowPage = 0;
+  const motion = createProgressMotion(
+    options.boundary,
+    options.display,
+    () => {
+      running = false;
+      dragging = false;
+      committed = false;
+      options.end();
+      options.changed();
+    },
+    (position) => {
+      const page = Math.floor(position);
+      if (page === windowPage) return;
+      windowPage = page;
+      options.display.render(position);
+      options.changed();
+    },
+  );
   return {
+    coordinates() {
+      if (!running && !dragging) return [logical];
+      const page = Math.floor(motion.get().position);
+      return [...new Set([page - 1, page, page + 1, page + 2, logical])].sort(
+        (a, b) => a - b,
+      );
+    },
     getSnapshot: (): MainSwipeSnapshot =>
       Object.freeze({
         active: running || dragging,

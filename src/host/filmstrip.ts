@@ -19,6 +19,41 @@ export function createBrowserFilmstripDisplay() {
     effects: Map<number, Animation>;
     clock: Animation;
   } | null = null;
+  let progress: {
+    frames: Parameters<
+      NonNullable<FilmstripDisplayTarget["animateProgress"]>
+    >[0];
+    spring: Spring;
+    effects: Map<number, Animation>;
+    clock: Animation;
+  } | null = null;
+  const startProgress = (
+    node: HTMLButtonElement,
+    item: FilmstripItem,
+    frames: Parameters<
+      NonNullable<FilmstripDisplayTarget["animateProgress"]>
+    >[0],
+    spring: Spring,
+  ) => {
+    if (
+      !node.ownerDocument.defaultView?.CSS.supports(
+        "animation-timing-function",
+        spring.easing,
+      )
+    )
+      throw new Error("linear() is unavailable.");
+    const animation = node.animate(
+      frames.map((frame) => ({
+        ...properties(
+          frame.items.find((value) => value.position === item.position) ?? item,
+        ),
+        offset: frame.offset,
+      })),
+      { duration: spring.duration, easing: spring.easing, fill: "both" },
+    );
+    animation.startTime = node.ownerDocument.timeline.currentTime;
+    return animation;
+  };
   const paint = (node: HTMLButtonElement, item: FilmstripItem) => {
     Object.assign(node.style, properties(item));
   };
@@ -26,59 +61,43 @@ export function createBrowserFilmstripDisplay() {
     node: HTMLButtonElement,
     from: FilmstripItem,
     to: FilmstripItem,
-  ) =>
-    node.animate([properties(from), properties(to)], {
+  ) => {
+    const animation = node.animate([properties(from), properties(to)], {
       duration: 350,
       easing: "cubic-bezier(0.25, 0.13, 0.26, 0.98)",
       fill: "both",
     });
+    animation.startTime = node.ownerDocument.timeline.currentTime;
+    return animation;
+  };
   const display: FilmstripDisplayTarget = {
     animateProgress(frames, spring: Spring, finish) {
-      const effects: Animation[] = [];
+      const effects = new Map<number, Animation>();
       try {
-        const final = frames.at(-1);
-        for (const item of final?.items ?? []) {
-          const node = nodes.get(item.position);
-          if (!node) continue;
-          if (
-            !node.ownerDocument.defaultView?.CSS.supports(
-              "animation-timing-function",
-              spring.easing,
-            )
-          )
-            throw new Error("linear() is unavailable.");
-          effects.push(
-            node.animate(
-              frames.map((frame) => ({
-                ...properties(
-                  frame.items.find(
-                    (value) => value.position === item.position,
-                  ) ?? item,
-                ),
-                offset: frame.offset,
-              })),
-              {
-                duration: spring.duration,
-                easing: spring.easing,
-                fill: "both",
-              },
-            ),
-          );
+        for (const [position, node] of nodes) {
+          const item = rendered.get(position);
+          if (item)
+            effects.set(position, startProgress(node, item, frames, spring));
         }
-        const clock = effects[0];
+        const clock = effects.values().next().value;
         if (!clock)
           throw new Error("Shared filmstrip animations are unavailable.");
+        const running = { frames, spring, effects, clock };
+        progress = running;
         clock.onfinish = finish;
         return {
           currentTime: () =>
             typeof clock.currentTime === "number" ? clock.currentTime : 0,
           cancel() {
             clock.onfinish = null;
-            for (const effect of effects) effect.cancel();
+            clock.cancel();
+            for (const effect of effects.values()) effect.cancel();
+            effects.clear();
+            if (progress === running) progress = null;
           },
         };
       } catch (error) {
-        for (const effect of effects) effect.cancel();
+        for (const effect of effects.values()) effect.cancel();
         throw error;
       }
     },
@@ -135,16 +154,29 @@ export function createBrowserFilmstripDisplay() {
         nodes.delete(position);
         active?.effects.get(position)?.cancel();
         active?.effects.delete(position);
+        const effect = progress?.effects.get(position);
+        if (effect && effect !== progress?.clock) effect.cancel();
+        progress?.effects.delete(position);
         return;
       }
       nodes.set(position, node);
       const item = rendered.get(position);
       if (item) paint(node, item);
+      if (progress && item && !progress.effects.has(position)) {
+        const effect = startProgress(
+          node,
+          item,
+          progress.frames,
+          progress.spring,
+        );
+        effect.startTime = progress.clock.startTime;
+        progress.effects.set(position, effect);
+      }
       const from = active?.from.get(position);
       const to = active?.to.get(position);
       if (active && from && to && !active.effects.has(position)) {
         const effect = start(node, from, to);
-        effect.currentTime = active.clock.currentTime;
+        effect.startTime = active.clock.startTime;
         active.effects.set(position, effect);
       }
     },
