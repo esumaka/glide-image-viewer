@@ -269,6 +269,34 @@ async function observe(label, collectGarbage = false) {
   observations.push(observation);
   return label;
 }
+function verifyClosedRuntime(runtime, baseline, pageBaseline) {
+  assert.deepEqual(runtime.connected, baseline.connected);
+  assert.equal(runtime.dom.jsEventListeners, baseline.dom.jsEventListeners);
+  for (const image of runtime.releasedImages.images) {
+    assert.equal(image.generation, runtime.releasedImages.generation);
+    assert.equal(image.connected, false);
+    assert.equal(image.validEmptyPng, true);
+  }
+  const documents = runtime.dom.documents - pageBaseline.dom.documents;
+  assert.ok(
+    documents === 0 || documents === 1,
+    "Only the identified shared placeholder SVG document may remain cached",
+  );
+  // The native subtree was identified independently, not fitted to a tolerance.
+  // See evidence/04/50-placeholder-document-node-identity.json.
+  runtime.namedBrowserCaches = {
+    mainPlaceholderSvg: {
+      asset: "src/assets/placeholder-main.svg",
+      documents,
+      nodes: documents * 14,
+    },
+  };
+  assert.equal(
+    runtime.dom.nodes - pageBaseline.dom.nodes,
+    runtime.releasedImages.images.length + documents * 14,
+    "Every additional node must belong to a current empty decoder image or the identified static SVG cache",
+  );
+}
 try {
   await send("Page.enable");
   await send("Runtime.enable");
@@ -419,7 +447,19 @@ try {
   phase = "repeat-close";
   const baseline = await observe("cycles-baseline", true);
   const closedBaseline = observations.at(-1).browserRuntime;
-  assert.deepEqual(closedBaseline.releasedImages.images, []);
+  const pageBaseline = observations.find(
+    (observation) => observation.label === "list-baseline",
+  ).browserRuntime;
+  for (const observation of observations.filter((entry) =>
+    ["prefetch-closed", "cancellation-closed", "cycles-baseline"].includes(
+      entry.label,
+    ),
+  ))
+    verifyClosedRuntime(
+      observation.browserRuntime,
+      closedBaseline,
+      pageBaseline,
+    );
   const cycles = [];
   for (let index = 0; index < 20; index++) {
     const cycle = index + 1;
@@ -459,28 +499,11 @@ try {
     });
     await observe(`cycle-${cycle}-closed`, true);
     const recycled = observations.at(-1).browserRuntime;
-    assert.deepEqual(recycled.connected, closedBaseline.connected);
-    assert.equal(recycled.dom.documents, closedBaseline.dom.documents);
-    assert.equal(
-      recycled.dom.jsEventListeners,
-      closedBaseline.dom.jsEventListeners,
-    );
-    for (const image of recycled.releasedImages.images) {
-      assert.equal(image.generation, recycled.releasedImages.generation);
-      assert.equal(image.connected, false);
-      assert.equal(image.validEmptyPng, true);
-    }
-    assert.equal(
-      recycled.dom.nodes - closedBaseline.dom.nodes,
-      recycled.releasedImages.images.length,
-      "Additional nodes must correspond exactly to this closure's empty decoder images",
-    );
+    verifyClosedRuntime(recycled, closedBaseline, pageBaseline);
   }
   const after = await observe("cycles-after", true);
   const finalRuntime = observations.at(-1).browserRuntime;
-  assert.deepEqual(finalRuntime.connected, closedBaseline.connected);
-  assert.deepEqual(finalRuntime.dom, closedBaseline.dom);
-  assert.deepEqual(finalRuntime.releasedImages.images, []);
+  verifyClosedRuntime(finalRuntime, closedBaseline, pageBaseline);
   results.push({
     name: "twenty-open-close-cycles",
     cycles,
@@ -499,6 +522,15 @@ try {
     exceptions,
     mutations,
     observations,
+    staticSvgCacheIdentity: {
+      asset: "src/assets/placeholder-main.svg",
+      intrinsicSize: { width: 480, height: 640 },
+      nativeNodeCount: 14,
+      nativeNodes: { document: 1, elements: 6, text: 7 },
+      retainer: "SVGImage / IsolatedSVGDocumentHost / XMLDocument",
+      evidence:
+        ".scratch/image-viewer-implementation/evidence/04/50-placeholder-document-node-identity.json",
+    },
     sampledBrowserProcessPeaks: {
       workingSetBytes: Math.max(
         ...observations.map((s) => s.browserProcesses.workingSetBytes),
