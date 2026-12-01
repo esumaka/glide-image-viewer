@@ -349,6 +349,7 @@ export function createViewerController(
             snapshot.controlsVisible && snapshot.status === "open",
             collection.imageAt,
             animateFilmstrip,
+            snapshot.media.dimensions,
           ),
         });
         collection.setVisiblePositions(

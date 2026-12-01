@@ -479,3 +479,49 @@ it("builds only the target neighborhood on remote jumps and retains exactly five
   expect(session.getSnapshot().image).toBeNull();
   session.close("unmount");
 });
+
+it("widens the current thumbnail when the media owner discovers original dimensions without metadata dimensions", async () => {
+  const session = createViewerController({
+    acquire: () => () => {},
+    thumbnail: {
+      request: async () => new Response(new Uint8Array([1])),
+      decode: async () => ({
+        url: "data:image/test,decoded",
+        width: 1600,
+        height: 900,
+        release() {},
+      }),
+    },
+  }).open(
+    {
+      ...entry,
+      totalCount: 2,
+      images: [
+        {
+          id: "1",
+          paths: { thumbnail: "/thumb/1", image: "/original/1" },
+          visual_files: [{ __typename: "ImageFile", width: 0, height: 0 }],
+        },
+        { id: "2", paths: { thumbnail: "/thumb/2" } },
+      ],
+    },
+    "1",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 390,
+    height: 844,
+    source: "layout",
+  });
+  await vi.waitFor(() =>
+    expect(session.getSnapshot().media.dimensions).toEqual({
+      width: 1600,
+      height: 900,
+    }),
+  );
+  expect(session.getSnapshot().filmstrip.items[0]?.width).toBeCloseTo(
+    81.7777777778,
+  );
+  session.close("unmount");
+});

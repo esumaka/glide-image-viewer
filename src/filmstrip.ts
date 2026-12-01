@@ -132,13 +132,18 @@ export function createFilmstrip(
       visible: boolean,
       imageAt: (position: number) => ViewerImage | null,
       animate = true,
+      currentDimensions: {
+        readonly width: number;
+        readonly height: number;
+      } | null = null,
     ) {
       if (stopped) return snapshot;
       const height = wide ? 56 : 46;
       const gap = wide ? 8 : 6;
       const lift = wide ? 8 : 6;
       const normal = height * 0.75;
-      const selected = imageAt(nextPosition)?.visual_files?.[0];
+      const selected =
+        currentDimensions ?? imageAt(nextPosition)?.visual_files?.[0];
       const aspect =
         selected &&
         Number.isFinite(selected.width) &&
