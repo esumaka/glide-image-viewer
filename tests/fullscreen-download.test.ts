@@ -717,6 +717,11 @@ it("keeps filmstrip selection and geometry through native fullscreen, downloads 
     browserActions: { fullscreen: true, error: null },
     filmstrip: { center: 511.5, height: 46, gap: 6 },
   });
+  expect(session.getSnapshot().filmstrip).toMatchObject({
+    visible: false,
+    items: [],
+  });
+  session.dispatch({ type: "toggle-information", source: "button" });
   const selected = session
     .getSnapshot()
     .filmstrip.items.find((item) => item.position === 2);

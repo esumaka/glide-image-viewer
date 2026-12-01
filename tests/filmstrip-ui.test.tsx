@@ -113,3 +113,72 @@ it("binds non-passive wheel input over thumbnail buttons, consumes modifiers, an
   expect(session.getSnapshot().position).toBe(4);
   session.close("unmount");
 });
+
+it("advances exactly one image per captured Chrome mouse notch without accumulating pixel remainder", async () => {
+  const Filmstrip = createFilmstripUI(React);
+  const session = createViewerController({ acquire: () => () => {} }).open(
+    {
+      listId: "physical-mouse",
+      generation: 1,
+      kind: "images",
+      totalCount: 10,
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      images: Array.from({ length: 10 }, (_, index) => ({
+        id: String(index + 1),
+        paths: {},
+      })),
+    },
+    "1",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 800,
+    height: 600,
+    source: "layout",
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(<Filmstrip session={session} locale="en" />),
+  );
+  try {
+    for (const position of [2, 3, 4, 5]) {
+      const event = new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        deltaY: 100,
+        deltaMode: 0,
+      });
+      Object.defineProperties(event, {
+        wheelDelta: { value: -120 },
+        wheelDeltaX: { value: 0 },
+        wheelDeltaY: { value: -120 },
+      });
+      await act(async () => {
+        container.querySelector("button[aria-current]")?.dispatchEvent(event);
+      });
+      expect(session.getSnapshot().position).toBe(position);
+    }
+    for (const [deltaX, wheelDeltaX, position] of [
+      [389, -389, 9],
+      [11, -11, 10],
+      [-120, 120, 9],
+      [-40, 40, 8],
+    ]) {
+      const event = new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        deltaX,
+      });
+      Object.defineProperty(event, "wheelDeltaX", { value: wheelDeltaX });
+      await act(async () => {
+        container.querySelector("button[aria-current]")?.dispatchEvent(event);
+      });
+      expect(session.getSnapshot().position).toBe(position);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    session.close("unmount");
+  }
+});

@@ -100,12 +100,16 @@ try {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Page.bringToFront");
-  await send("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 900,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  if (recording) {
+    await send("Emulation.clearDeviceMetricsOverride");
+  } else {
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  }
   await send("Page.navigate", {
     url: `${host}/images?disp=0&sortby=title&perPage=25`,
   });
@@ -120,13 +124,35 @@ try {
   );
   await delay(400);
   if (recording) {
+    if (await evaluate("document.querySelector('.glide-filmstrip').hidden")) {
+      await evaluate(
+        "document.querySelector('.glide-information-close')?.click()",
+      );
+    }
+    await waitFor("!document.querySelector('.glide-filmstrip').hidden");
+    await delay(400);
+    await screenshot("ready");
     await evaluate(`(() => {
       window.__glideWheelRecording=[];
+      window.__glideWheelFrames=[];
+      window.__glideWheelController=new AbortController();
+      const frame=()=>{
+        const node=document.querySelector('.glide-filmstrip-item[aria-current]');
+        const canvas=document.querySelector('.glide-main-canvas');
+        if(node && canvas){
+          const r=node.getBoundingClientRect();
+          const c=canvas.getBoundingClientRect();
+          const animation=document.getAnimations().find(item=>item.effect?.target===node);
+          window.__glideWheelFrames.push({time:performance.now(),position:Number(document.querySelector('.glide-counter-current')?.textContent),x:r.x,width:r.width,error:r.x+r.width/2-c.x-c.width/2,clock:animation?.currentTime??null,pending:animation?.pending??null,startTime:animation?.startTime??null,timeline:document.timeline.currentTime});
+        }
+        window.__glideWheelFrame=requestAnimationFrame(frame);
+      };
+      window.__glideWheelFrame=requestAnimationFrame(frame);
       document.querySelector('.glide-filmstrip').addEventListener('wheel',event=>{
         const value={time:performance.now(),trusted:event.isTrusted,deltaX:event.deltaX,deltaY:event.deltaY,deltaMode:event.deltaMode,wheelDelta:event.wheelDelta,wheelDeltaX:event.wheelDeltaX,wheelDeltaY:event.wheelDeltaY,ctrl:event.ctrlKey,meta:event.metaKey,before:Number(document.querySelector('.glide-counter-current')?.textContent)};
         window.__glideWheelRecording.push(value);
         requestAnimationFrame(()=>{value.after=Number(document.querySelector('.glide-counter-current')?.textContent);value.consumed=event.defaultPrevented;});
-      },true);
+      },{capture:true,signal:window.__glideWheelController.signal});
     })()`);
     await writeFile(
       `${output}/ready.json`,
@@ -145,6 +171,14 @@ try {
       `Wheel recording ready on target ${target.id}; press Enter here after physical input.`,
     );
     await new Promise((resolve) => process.stdin.once("data", resolve));
+    process.stdin.pause();
+    await evaluate(
+      "window.__glideWheelController.abort();cancelAnimationFrame(window.__glideWheelFrame)",
+    );
+    await writeFile(
+      `${output}/physical-frames.json`,
+      JSON.stringify(await evaluate("window.__glideWheelFrames"), null, 2),
+    );
     await writeFile(
       `${output}/physical-input.json`,
       JSON.stringify(await evaluate("window.__glideWheelRecording"), null, 2),

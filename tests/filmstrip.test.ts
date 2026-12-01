@@ -49,6 +49,12 @@ it("centers the selected filmstrip item on the measured main canvas with exact r
     source: "layout",
   });
   expect(session.getSnapshot().filmstrip).toMatchObject({
+    visible: false,
+    items: [],
+  });
+  session.dispatch({ type: "toggle-information", source: "button" });
+  expect(session.getSnapshot().filmstrip).toMatchObject({
+    visible: true,
     height: 46,
     gap: 6,
     lift: 6,
