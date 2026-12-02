@@ -75,6 +75,7 @@ function interpolate(
       x: between(start.x, item.x),
       y: between(start.y, item.y),
       width: between(start.width, item.width),
+      fullWidth: Math.max(start.fullWidth, item.fullWidth),
       opacity: between(start.opacity, item.opacity),
     };
   });
@@ -281,6 +282,7 @@ export function createFilmstrip(
           x: mix(start.x, item.x),
           y: mix(start.y, item.y),
           width: mix(start.width, item.width),
+          fullWidth: Math.max(start.fullWidth, item.fullWidth),
           opacity: mix(start.opacity, item.opacity),
         };
       }),

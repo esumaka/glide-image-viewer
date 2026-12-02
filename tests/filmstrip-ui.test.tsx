@@ -1,7 +1,7 @@
 import * as React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createFilmstripUI } from "../src/ui/filmstrip";
 import { createViewerController } from "../src/viewer-session";
 
@@ -274,5 +274,155 @@ it("uses compositor-compatible effects for repeated and reversed wheel selection
       Object.defineProperty(Element.prototype, "animate", originalAnimate);
     else Reflect.deleteProperty(Element.prototype, "animate");
   }
+  expect(animations.filter((animation) => !animation.cancelled)).toEqual([]);
+});
+
+it.each([
+  "native",
+  "raf",
+])("keeps decoded thumbnails visible and centered during repeated %s wheel takeover without metadata dimensions", async (mode) => {
+  const originalAnimate = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "animate",
+  );
+  let now = 0;
+  let nextFrame = 0;
+  const frames = new Map<number, () => void>();
+  const animations: {
+    node: HTMLElement;
+    frames: Keyframe[];
+    cancelled: boolean;
+  }[] = [];
+  Object.defineProperty(Element.prototype, "animate", {
+    configurable: true,
+    value(this: HTMLElement, keyframes: Keyframe[]) {
+      if (mode === "raf") throw new Error("Native animation unavailable");
+      const started = now;
+      const record = { node: this, frames: keyframes, cancelled: false };
+      animations.push(record);
+      return {
+        get currentTime() {
+          return now - started;
+        },
+        startTime: 0,
+        onfinish: null,
+        cancel() {
+          record.cancelled = true;
+        },
+      };
+    },
+  });
+  const session = createViewerController({
+    acquire: () => () => {},
+    motion: {
+      now: () => now,
+      requestFrame(callback) {
+        frames.set(++nextFrame, callback);
+        return nextFrame;
+      },
+      cancelFrame: (id) => frames.delete(id),
+      reducedMotion: () => false,
+    },
+    thumbnail: {
+      request: async () => new Response(new Uint8Array([1])),
+      decode: async () => ({
+        url: "data:image/test,decoded",
+        width: 1600,
+        height: 900,
+        release() {},
+      }),
+    },
+  }).open(
+    {
+      listId: "decoded-wheel",
+      generation: 1,
+      kind: "images",
+      totalCount: 50,
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      images: Array.from({ length: 50 }, (_, index) => ({
+        id: String(index + 1),
+        paths: {
+          thumbnail: `/thumbnail/${index + 1}`,
+          image: `/original/${index + 1}`,
+        },
+        visual_files: [{ width: 0, height: 0 }],
+      })),
+    },
+    "20",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 800,
+    height: 600,
+    source: "layout",
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const Filmstrip = createFilmstripUI(React);
+  const x = (transform: string) =>
+    Number(transform.match(/^translate3d\(([-\d.]+)px/)?.[1]);
+  try {
+    await vi.waitFor(() =>
+      expect(session.getSnapshot().media.dimensions).toEqual({
+        width: 1600,
+        height: 900,
+      }),
+    );
+    await act(async () =>
+      root.render(<Filmstrip session={session} locale="en" />),
+    );
+    const nav = container.querySelector("nav");
+    if (!nav) throw new Error("Filmstrip did not mount");
+    for (const deltaY of [1, 1, 1, -1, -1]) {
+      await act(async () => {
+        now += 65;
+        const pending = [...frames.values()];
+        frames.clear();
+        for (const callback of pending) callback();
+        nav.dispatchEvent(
+          new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            deltaY,
+            deltaMode: 1,
+          }),
+        );
+      });
+      for (const button of container.querySelectorAll("button")) {
+        const window = button.querySelector<HTMLElement>(
+          ".glide-filmstrip-window",
+        );
+        const image = button.querySelector("img");
+        if (!window || !image) throw new Error("Thumbnail did not mount");
+        const fullWidth = Number.parseFloat(button.style.width);
+        const windowX = x(window.style.transform);
+        const visibleWidth = fullWidth + windowX;
+        expect(windowX).toBeLessThanOrEqual(0);
+        expect(visibleWidth).toBeGreaterThanOrEqual(
+          session.getSnapshot().filmstrip.height * 0.75 - 0.00001,
+        );
+        expect(windowX + x(image.style.transform) + fullWidth / 2).toBeCloseTo(
+          visibleWidth / 2,
+          5,
+        );
+      }
+      for (const animation of animations.filter(
+        (animation) =>
+          !animation.cancelled &&
+          animation.node.matches(".glide-filmstrip-window"),
+      ))
+        for (const frame of animation.frames)
+          expect(x(String(frame.transform))).toBeLessThanOrEqual(0);
+    }
+    expect(session.getSnapshot().position).toBe(21);
+  } finally {
+    await act(async () => root.unmount());
+    session.close("unmount");
+    if (originalAnimate)
+      Object.defineProperty(Element.prototype, "animate", originalAnimate);
+    else Reflect.deleteProperty(Element.prototype, "animate");
+  }
+  expect(frames.size).toBe(0);
   expect(animations.filter((animation) => !animation.cancelled)).toEqual([]);
 });
