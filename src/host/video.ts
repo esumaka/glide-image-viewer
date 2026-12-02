@@ -9,6 +9,23 @@ export function createBrowserVideoBoundary(document: Document): VideoBoundary {
       video.controls = true;
       video.playsInline = true;
       video.preload = "auto";
+      const diagnosisAbort = new AbortController();
+      let released = false;
+      let diagnosis: Promise<boolean> | undefined;
+      const unsupported = () => {
+        // Chromium also reports HTTP failures as MEDIA_ERR_SRC_NOT_SUPPORTED.
+        // A header-only check separates transport failures from codec rejection.
+        const request =
+          document.defaultView?.fetch?.bind(document.defaultView) ??
+          globalThis.fetch;
+        diagnosis ??= request(url, {
+          method: "HEAD",
+          signal: diagnosisAbort.signal,
+        })
+          .then((response) => response.ok)
+          .catch(() => false);
+        return diagnosis;
+      };
       const handlers = new Map<string, () => void>();
       const listen = (type: string, event: () => VideoEvent) => {
         const handler = () => report(event());
@@ -33,17 +50,39 @@ export function createBrowserVideoBoundary(document: Document): VideoBoundary {
           ? video.buffered.end(video.buffered.length - 1)
           : 0,
       }));
-      listen("error", () => ({
-        type: "error",
-        unsupported: video.error?.code === 4,
-      }));
+      const onError = async () => {
+        const rejected = video.error?.code === 4 ? await unsupported() : false;
+        if (!released) report({ type: "error", unsupported: rejected });
+      };
+      handlers.set("error", onError);
+      video.addEventListener("error", onError);
       video.src = url;
       return {
         mount(target) {
           target.append(video);
         },
-        play: () => video.play(),
+        async play() {
+          try {
+            await video.play();
+          } catch (error) {
+            if (
+              typeof error === "object" &&
+              error !== null &&
+              "name" in error &&
+              error.name === "NotSupportedError"
+            ) {
+              const failure = new Error(
+                "The native video source is unavailable.",
+              );
+              if (await unsupported()) failure.name = "NotSupportedError";
+              throw failure;
+            }
+            throw error;
+          }
+        },
         release() {
+          released = true;
+          diagnosisAbort.abort();
           for (const [type, handler] of handlers)
             video.removeEventListener(type, handler);
           handlers.clear();

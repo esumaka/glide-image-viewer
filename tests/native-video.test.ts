@@ -57,3 +57,75 @@ it("uses one native controls element with the original source and clears its sou
   expect(pause).toHaveBeenCalledTimes(1);
   expect(load).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  "event",
+  "play-rejection",
+] as const)("keeps HTTP failures retryable when native playback reports an unsupported source through %s", async (source) => {
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() =>
+    source === "play-rejection"
+      ? Promise.reject(
+          new DOMException("The source is unavailable", "NotSupportedError"),
+        )
+      : Promise.resolve(),
+  );
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 200 }));
+  const session = createViewerController({
+    acquire: () => () => {},
+    video: createBrowserVideoBoundary(document),
+  }).open(
+    {
+      listId: "source-failure",
+      generation: 1,
+      kind: "images",
+      totalCount: 1,
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      images: [
+        {
+          id: "video",
+          paths: { image: "/original.mp4" },
+          visual_files: [
+            {
+              __typename: "VideoFile",
+              video_codec: "h264",
+              width: 640,
+              height: 360,
+            },
+          ],
+        },
+      ],
+    },
+    "video",
+  ).session;
+  if (!session) throw new Error("Viewer session did not open");
+  const target = document.createElement("div");
+  session.attachVideoDisplay(target);
+  const fail = () => {
+    session.dispatch({ type: "play-video", source: "button" });
+    if (source === "event") {
+      const player = target.querySelector("video");
+      if (!player) throw new Error("Native player did not mount");
+      Object.defineProperty(player, "error", { value: { code: 4 } });
+      player.dispatchEvent(new Event("error"));
+    }
+  };
+  try {
+    fail();
+    await vi.waitFor(() =>
+      expect(session.getSnapshot().media.video.status).toBe("failed"),
+    );
+    expect(request.mock.calls[0]?.[1]?.method).toBe("HEAD");
+    fail();
+    await vi.waitFor(() =>
+      expect(session.getSnapshot().media.video.status).toBe("unsupported"),
+    );
+    expect(target.querySelector("video")).toBeNull();
+  } finally {
+    session.close("unmount");
+  }
+});

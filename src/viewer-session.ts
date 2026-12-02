@@ -691,7 +691,14 @@ export function createViewerController(
         },
         handleInput: (event) => {
           filmstripInput.discard();
-          return snapshot.status === "open" ? input.handle(event) : "ignored";
+          if (
+            snapshot.status !== "open" ||
+            (snapshot.media.video.active &&
+              event.type !== "consume" &&
+              event.type !== "interrupt")
+          )
+            return "ignored";
+          return input.handle(event);
         },
         getSnapshot: () => snapshot,
         attachMainSwipeDisplay(target) {

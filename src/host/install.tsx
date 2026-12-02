@@ -445,6 +445,11 @@ export function installImageViewer(
               className="glide-video-host"
               ref={videoHost}
               aria-busy={snapshot.media.video.status === "loading"}
+              style={{
+                bottom: snapshot.filmstrip.visible
+                  ? `calc(${snapshot.filmstrip.height + snapshot.filmstrip.lift + snapshot.filmstrip.bottom + 12}px + env(safe-area-inset-bottom, 0px))`
+                  : undefined,
+              }}
             />
             <div
               className="glide-video-overlay"

@@ -280,3 +280,41 @@ it("provides an explicit stop command that releases playback before another sess
   );
   session.close("unmount");
 });
+
+it("reserves canvas input for active and paused native playback, then restores image gestures at natural end", () => {
+  let report: ((event: VideoEvent) => void) | undefined;
+  const session = createViewerController({
+    acquire: () => () => {},
+    video: {
+      create(_url, next) {
+        report = next;
+        return { mount() {}, play: async () => {}, release() {} };
+      },
+    },
+  }).open(entry([video, { id: "image", paths: {} }]), video.id).session;
+  if (!session) throw new Error("Viewer session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 800,
+    height: 600,
+    source: "layout",
+  });
+  const press = {
+    type: "pointerdown",
+    pointerId: 1,
+    pointerType: "touch",
+    x: 0,
+    y: 0,
+  } as const;
+  session.dispatch({ type: "play-video", source: "button" });
+  expect(session.handleInput(press)).toBe("ignored");
+  report?.({ type: "pause" });
+  expect(session.handleInput(press)).toBe("ignored");
+  expect(session.dispatch({ type: "next", source: "button" })).toBe("accepted");
+  session.dispatch({ type: "previous", source: "button" });
+  session.dispatch({ type: "play-video", source: "button" });
+  report?.({ type: "ended" });
+  expect(session.handleInput(press)).toBe("accepted");
+  session.handleInput({ type: "pointercancel", pointerId: 1 });
+  session.close("unmount");
+});
