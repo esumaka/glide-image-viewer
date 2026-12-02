@@ -81,9 +81,10 @@ async function state(old = false) {
     for(const selector of ['.glide-main-canvas','.glide-viewer-backdrop','.glide-top-toolbar-wrapper','.glide-nav-left','.glide-nav-right','.glide-filmstrip']) {
       const n=document.querySelector(selector); if(!n)continue;
       const style=getComputedStyle(n),m=new DOMMatrixReadOnly(style.transform==='none'?undefined:style.transform);
-      styles[selector]={x:m.m41,y:m.m42,scale:m.a,opacity:Number(style.opacity),hidden:n.hidden};
+      styles[selector]={x:m.m41,y:m.m42,scale:m.a,opacity:Number(style.opacity),hidden:n.hidden,display:style.display};
     }
-    return {status:s.status,image:s.image?.id,position:s.position,canvas:s.canvas,view:s.view,media:s.media,resources:s.resources,mainItems:s.mainSwipe.items.length,filmstripItems:s.filmstrip.items.length,informationOpen:s.informationOpen,styles,portal:!!document.querySelector('.glide-image-viewer'),overflow:document.body.style.overflow,history:history.state,animations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-image-viewer')).map(a=>({target:a.effect.target.className,start:a.startTime,time:a.currentTime,pending:a.pending,easing:a.effect.getTiming().easing.startsWith('linear(')?'linear()':a.effect.getTiming().easing}))};
+    const media={...s.media,url:s.media.url?.slice(0,80),mainImages:s.media.mainImages.map(i=>({...i,url:i.url?.slice(0,80)})),thumbnails:s.media.thumbnails.map(i=>({...i,url:i.url?.slice(0,80)}))};
+    return {status:s.status,image:s.image?.id,position:s.position,canvas:s.canvas,view:s.view,media,resources:s.resources,mainItems:s.mainSwipe.items.length,filmstripItems:s.filmstrip.items.length,informationOpen:s.informationOpen,styles,portal:!!document.querySelector('.glide-image-viewer'),overflow:document.body.style.overflow,history:history.state,animations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-image-viewer')).map(a=>({target:a.effect.target.className,start:a.startTime,time:a.currentTime,pending:a.pending,easing:a.effect.getTiming().easing.startsWith('linear(')?'linear()':a.effect.getTiming().easing}))};
   })()`);
 }
 async function screenshot(name) {
@@ -128,7 +129,7 @@ async function open(video = false) {
 }
 async function remember() {
   await evaluate(
-    `window.__closingSession=${session};window.__closeDone=false;window.__closingSession.whenClosed().then(()=>window.__closeDone=true)`,
+    `window.__closingSession=${session};window.__closeDone=false;window.__closingSession.whenClosed().then(()=>window.__closeDone=true);true`,
   );
 }
 async function closed() {
@@ -174,7 +175,7 @@ function shared(value, progress, height, reduced = false) {
   near(main.y, height * progress, "main translation", 0.5);
   near(main.scale, reduced ? 1 : 1 - progress * 0.5, "main scale");
   for (const [selector, item] of Object.entries(value.styles)) {
-    if (item.hidden) continue;
+    if (item.hidden || item.display === "none") continue;
     near(item.opacity, 1 - progress, `${selector} opacity`);
     if (selector === ".glide-top-toolbar-wrapper")
       near(item.y, -10 * progress, "toolbar");
