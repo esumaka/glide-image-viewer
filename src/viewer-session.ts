@@ -665,7 +665,7 @@ export function createViewerController(
           ),
         holdTouch: () => filmstrip.holdTouch(),
         dragTouch: (coordinate) => filmstrip.dragTouch(coordinate),
-        endTouch: () => filmstrip.endTouch(),
+        endTouch: (immediate) => filmstrip.endTouch(immediate),
         releaseTouch: (velocity, done) =>
           filmstrip.releaseTouch(velocity, done),
         width: () => snapshot.canvas?.width ?? 0,
@@ -680,7 +680,7 @@ export function createViewerController(
         },
       });
       const unsubscribeWheel = browser.motion?.subscribeInterruption?.(() =>
-        filmstripInput.discard(),
+        filmstripInput.discard(true),
       );
       const session: ViewerSession = {
         handleFilmstripInput: (event) => {
@@ -697,7 +697,7 @@ export function createViewerController(
         handleInput: (event) => {
           if (filmstripInput.active() && event.type !== "interrupt")
             return "ignored";
-          filmstripInput.discard();
+          filmstripInput.discard(event.type === "interrupt");
           return snapshot.status === "open" ? input.handle(event) : "ignored";
         },
         getSnapshot: () => snapshot,

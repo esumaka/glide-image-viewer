@@ -23,6 +23,7 @@ function open(reduced = false) {
   let now = 0;
   let id = 0;
   const frames = new Map<number, () => void>();
+  const interruptions = new Set<() => void>();
   const session = createViewerController({
     acquire: () => () => {},
     viewport: () => ({ width: 1024, height: 800 }),
@@ -35,6 +36,12 @@ function open(reduced = false) {
       },
       cancelFrame: (frame) => {
         frames.delete(frame);
+      },
+      subscribeInterruption(listener) {
+        interruptions.add(listener);
+        return () => {
+          interruptions.delete(listener);
+        };
       },
     },
   }).open(entry, "20").session;
@@ -55,6 +62,9 @@ function open(reduced = false) {
     session,
     frames,
     rendered: () => rendered,
+    interrupt() {
+      for (const listener of interruptions) listener();
+    },
     advance(time: number) {
       now += time;
       const pending = [...frames.values()];
@@ -312,12 +322,19 @@ it("stops touch inertia before accepting a filmstrip wheel operation", () => {
     run.advance(50);
     run.pointer("pointermove", -100);
     run.pointer("pointerup", -100);
-    run.session.handleFilmstripInput({ type: "wheel", deltaX: 0, deltaY: 1, deltaMode: 1 });
+    run.session.handleFilmstripInput({
+      type: "wheel",
+      deltaX: 0,
+      deltaY: 1,
+      deltaMode: 1,
+    });
     expect(run.session.getSnapshot().position).toBe(23);
     run.advance(1000);
     run.advance(1000);
     expect(run.session.getSnapshot().position).toBe(23);
-  } finally { run.session.close("unmount"); }
+  } finally {
+    run.session.close("unmount");
+  }
 });
 
 it("takes the currently displayed native shrink shape when a control surface consumes the new touch", () => {
@@ -326,12 +343,19 @@ it("takes the currently displayed native shrink shape when a control surface con
   let duration = 0;
   let time = 0;
   let displayed: readonly FilmstripItem[] = [];
-  const animateProgress: NonNullable<FilmstripDisplayTarget["animateProgress"]> = (_frames, trajectory, _done, itemAt) => {
+  const animateProgress: NonNullable<
+    FilmstripDisplayTarget["animateProgress"]
+  > = (_frames, trajectory, _done, itemAt) => {
     duration = trajectory.duration;
     sample = itemAt;
     return { currentTime: () => time, cancel() {} };
   };
-  run.session.attachFilmstripDisplay({ render(items) { displayed = items; }, animateProgress });
+  run.session.attachFilmstripDisplay({
+    render(items) {
+      displayed = items;
+    },
+    animateProgress,
+  });
   try {
     run.pointer("pointerdown", 0);
     run.advance(50);
@@ -346,5 +370,99 @@ it("takes the currently displayed native shrink shape when a control surface con
     const item = displayed.find((item) => item.position === 20);
     expect(item?.width).toBeCloseTo(expected.width);
     expect(item?.x).toBeCloseTo(expected.x);
-  } finally { run.session.close("unmount"); }
+  } finally {
+    run.session.close("unmount");
+  }
+});
+
+it("continues shrinking from the visible native shape after a fresh touch freezes inertia", () => {
+  const run = open();
+  let time = 0;
+  let displayed: readonly FilmstripItem[] = [];
+  run.session.attachFilmstripDisplay({
+    render(items) {
+      displayed = items;
+    },
+    animateProgress() {
+      return { currentTime: () => time, cancel() {} };
+    },
+  });
+  try {
+    run.pointer("pointerdown", 0);
+    run.advance(50);
+    run.pointer("pointermove", -100);
+    run.pointer("pointerup", -100);
+    time = 150;
+    run.pointer("pointerdown", 0, 2);
+    const width = displayed.find((item) => item.position === 20)?.width;
+    expect(width).toBeGreaterThan(42);
+    run.pointer("pointermove", -10, 2);
+    run.advance(16);
+    expect(
+      displayed.find((item) => item.position === 20)?.width,
+    ).toBeLessThanOrEqual(width ?? 0);
+  } finally {
+    run.session.close("unmount");
+  }
+});
+
+it("keeps reduced-motion dragging immediate, snaps without inertia, and releases pending work on close", async () => {
+  vi.useFakeTimers();
+  const run = open(true);
+  try {
+    run.pointer("pointerdown", 0);
+    run.advance(10);
+    run.pointer("pointermove", -400);
+    run.advance(16);
+    expect(run.session.getSnapshot().position).toBe(28);
+    expect(
+      run.rendered().every((item) => item.width === 42 && item.y === 0),
+    ).toBe(true);
+    run.pointer("pointerup", -400);
+    expect(run.rendered().find((item) => item.position === 28)).toMatchObject({
+      x: 350.22222222222223,
+      y: -8,
+    });
+    run.advance(1000);
+    expect(run.session.getSnapshot().position).toBe(28);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(run.session.getSnapshot().media.originalsPaused).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.session.getSnapshot().media.originalsPaused).toBe(false);
+    run.pointer("pointerdown", 0, 2);
+    run.pointer("pointermove", -400, 2);
+    run.session.close("unmount");
+    expect(run.frames.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(run.session.getSnapshot().filmstrip.items).toHaveLength(0);
+    expect(run.session.getSnapshot().media.resources).toMatchObject({
+      thumbnailBytes: 0,
+      originalBytes: 0,
+      thumbnailDecodedBytes: 0,
+      originalDecodedBytes: 0,
+    });
+  } finally {
+    run.session.close("unmount");
+    vi.useRealTimers();
+  }
+});
+
+it("settles an interrupted drag without starting another animation or accepting stale finger events", () => {
+  const run = open();
+  try {
+    run.pointer("pointerdown", 0);
+    run.advance(50);
+    run.pointer("pointermove", -100);
+    run.advance(16);
+    run.interrupt();
+    expect(run.session.getSnapshot().position).toBe(22);
+    expect(run.frames.size).toBe(0);
+    expect(run.rendered().find((item) => item.position === 22)?.y).toBe(-8);
+    expect(run.pointer("pointermove", -1000)).toBe("ignored");
+    expect(run.pointer("pointerup", -1000)).toBe("ignored");
+    run.advance(1000);
+    expect(run.session.getSnapshot().position).toBe(22);
+  } finally {
+    run.session.close("unmount");
+  }
 });

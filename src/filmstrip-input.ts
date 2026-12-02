@@ -24,7 +24,7 @@ export function createFilmstripInput(options: {
   readonly beginTouch: () => number;
   readonly holdTouch: () => number | null;
   readonly dragTouch: (coordinate: number) => number;
-  readonly endTouch: () => boolean;
+  readonly endTouch: (immediate?: boolean) => boolean;
   readonly releaseTouch: (velocity: number, done: () => void) => void;
 }) {
   let remainder = 0;
@@ -47,9 +47,9 @@ export function createFilmstripInput(options: {
   };
   return {
     active: () => pointer !== null,
-    discard() {
+    discard(immediate = false) {
       remainder = 0;
-      const ended = options.endTouch();
+      const ended = options.endTouch(immediate);
       if (pointer || ended) {
         pointer = null;
         resume();
@@ -75,7 +75,7 @@ export function createFilmstripInput(options: {
             return "ignored";
           const hadPointer = pointer !== null;
           pointer = null;
-          if (!options.endTouch() && !hadPointer) return "ignored";
+          if (!options.endTouch(true) && !hadPointer) return "ignored";
           resume();
           return "accepted";
         }

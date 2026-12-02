@@ -122,6 +122,7 @@ export function createFilmstrip(
   } | null = null;
   let touchDone: (() => void) | null = null;
   let touchSnapping = false;
+  let touchImmediate = false;
   const completeTouch = () => {
     const done = touchDone;
     touchDone = null;
@@ -185,9 +186,7 @@ export function createFilmstrip(
       at <= Math.min(totalItems, lastVisible + 5);
       at++
     ) {
-      items.push(
-        touchItem(at, touch.coordinate, time, touch),
-      );
+      items.push(touchItem(at, touch.coordinate, time, touch));
     }
     return items;
   };
@@ -310,11 +309,17 @@ export function createFilmstrip(
     if (!touch) return;
     const inertia = touch.inertia;
     if (inertia?.animation) {
-      const elapsed = Math.min(inertia.duration, inertia.animation.currentTime());
+      const elapsed = Math.min(
+        inertia.duration,
+        inertia.animation.currentTime(),
+      );
       touch.coordinate =
         inertia.from +
         (inertia.velocity / 3) * (1 - Math.exp((-3 * elapsed) / 1000));
-      const next = elapsed >= inertia.duration ? inertia.target : nearestTouch(touch.coordinate);
+      const next =
+        elapsed >= inertia.duration
+          ? inertia.target
+          : nearestTouch(touch.coordinate);
       if (next !== position) touch.select(next);
       presentTouch(inertia.started + elapsed);
     }
@@ -327,6 +332,9 @@ export function createFilmstrip(
       touchDone = null;
       if (!touch) return null;
       takeTouch();
+      touch.from = new Map(rendered.map((item) => [item.position, item]));
+      touch.origin = touch.coordinate;
+      touch.started = boundary?.now() ?? 0;
       touchDone = null;
       return touch.coordinate;
     },
@@ -362,14 +370,16 @@ export function createFilmstrip(
       queueTouch();
       return touch.coordinate;
     },
-    endTouch() {
+    endTouch(immediate = false) {
       if (!touch && !touchSnapping) return false;
       if (!touch) finish();
       else {
         takeTouch();
         const done = touchDone;
         touchDone = null;
+        touchImmediate = immediate;
         snapTouch(done ?? undefined);
+        touchImmediate = false;
       }
       return true;
     },
@@ -674,6 +684,7 @@ export function createFilmstrip(
       });
       if (
         !animate ||
+        touchImmediate ||
         layoutChanged ||
         !from.length ||
         !items.length ||
