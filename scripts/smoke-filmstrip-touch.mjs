@@ -89,9 +89,11 @@ async function command(value) {
   return evaluate(`${session}.dispatch(${JSON.stringify(value)})`);
 }
 async function pointer(type, x, id = 1) {
-  return evaluate(
+  const result = await evaluate(
     `${session}.handleFilmstripInput(${JSON.stringify({ type, pointerId: id, pointerType: "touch", x, y: 0 })})`,
   );
+  assert.equal(result, "accepted", `${type} must reach the visible filmstrip`);
+  return result;
 }
 async function snapshot() {
   return evaluate(
@@ -165,6 +167,9 @@ try {
     maxTouchPoints: 5,
   });
   await open();
+  await evaluate(
+    "window.__touchEvents=[]; for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']) window.addEventListener(type,event=>window.__touchEvents.push({type,pointerId:event.pointerId,x:event.clientX,primary:event.isPrimary,target:event.target.className}),true)",
+  );
   phase = "trusted-wide-touch";
   await command({ type: "jump", position: 20, source: "position" });
   await settled();
@@ -188,7 +193,7 @@ try {
     "finger movement",
   );
   await screenshot("wide-following");
-  await touch("touchMove", [
+  await touch("touchStart", [
     { x: x - 50, y, id: 1 },
     { x: x + 50, y, id: 2 },
   ]);
@@ -196,6 +201,7 @@ try {
     { x: x - 100, y, id: 1 },
     { x: x + 100, y, id: 2 },
   ]);
+  await delay(50);
   assert.equal((await snapshot()).position, 22);
   await delay(130);
   await touch("touchEnd");
@@ -215,14 +221,13 @@ try {
   report.cases.push({ name: phase, initial, followed, docked });
 
   phase = "native-inertia-takeover";
-  await pointer("pointerdown", 0);
-  await delay(50);
-  await pointer("pointermove", -100);
-  await pointer("pointerup", -100);
+  const release = await evaluate(
+    `(async()=>{const session=${session}; const input=(type,x)=>session.handleFilmstripInput({type,pointerId:1,pointerType:'touch',x,y:0}); input('pointerdown',0);const started=performance.now();await new Promise(resolve=>setTimeout(resolve,50));input('pointermove',-100);input('pointerup',-100);return {position:session.getSnapshot().position,elapsed:performance.now()-started};})()`,
+  );
   await delay(90);
   const drifting = await snapshot();
   assert.ok(drifting.animations > 0);
-  assert.ok(drifting.position > 24);
+  assert.ok(drifting.position > release.position);
   await pointer("pointerdown", 0, 3);
   const held = await snapshot();
   await delay(300);
@@ -236,7 +241,7 @@ try {
   );
   await settled();
   assert.equal((await snapshot()).position, held.position - 1);
-  report.cases.push({ name: phase, drifting, held, frozen });
+  report.cases.push({ name: phase, release, drifting, held, frozen });
 
   phase = "unloaded-data-and-real-endpoints";
   deferPages = true;
@@ -334,11 +339,27 @@ try {
     mobile: false,
   });
   await delay(250);
+  const hidden = await snapshot();
+  assert.equal(hidden.visible, false);
+  assert.equal(hidden.animations, 0);
+  assert.equal(
+    await evaluate(
+      `${session}.handleFilmstripInput({type:'pointerdown',pointerId:80,pointerType:'touch',x:0,y:0})`,
+    ),
+    "ignored",
+  );
+  await command({ type: "toggle-information", source: "button" });
+  await waitFor(
+    `${session}.getSnapshot().filmstrip.visible`,
+    "visible narrow filmstrip",
+  );
   await pointer("pointerdown", 0, 8);
   await delay(50);
   await pointer("pointermove", -81, 8);
   await delay(380);
   const narrow = await snapshot();
+  assert.equal(narrow.visible, true);
+  assert.ok(narrow.items.length > 0);
   for (const item of narrow.items)
     near(item.width, 34.5, "narrow viewport width");
   await screenshot("narrow-following");
@@ -364,7 +385,7 @@ try {
       if (typeof value === "number") assert.equal(value, 0, `released ${key}`);
     cleanup.push(released);
   }
-  report.cases.push({ name: phase, narrow, cleanup });
+  report.cases.push({ name: phase, hidden, narrow, cleanup });
   assert.deepEqual(exceptions, []);
   assert.deepEqual(mutations, []);
   report.passed = true;
@@ -379,6 +400,11 @@ try {
   }
   process.exitCode = 1;
 } finally {
+  try {
+    report.touchEvents = await evaluate("window.__touchEvents ?? []");
+  } catch {
+    /* Preserve the initial failure. */
+  }
   deferPages = false;
   for (const requestId of deferred.splice(0)) {
     try {
