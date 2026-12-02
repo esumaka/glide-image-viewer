@@ -3,6 +3,7 @@ import type { FilmstripDisplayTarget, FilmstripItem } from "../src/filmstrip";
 import {
   createViewerController,
   type EntrySnapshot,
+  type ImageDataBoundary,
 } from "../src/viewer-session";
 
 const entry: EntrySnapshot = {
@@ -19,13 +20,14 @@ const entry: EntrySnapshot = {
   })),
 };
 
-function open(reduced = false) {
+function open(reduced = false, data?: ImageDataBoundary) {
   let now = 0;
   let id = 0;
   const frames = new Map<number, () => void>();
   const interruptions = new Set<() => void>();
   const session = createViewerController({
     acquire: () => () => {},
+    data,
     viewport: () => ({ width: 1024, height: 800 }),
     motion: {
       now: () => now,
@@ -117,6 +119,70 @@ it("selects the nearest filmstrip center immediately, retains equal-distance sel
   expect(run.frames.size).toBe(0);
 });
 
+it("keeps every filmstrip item equally opaque during dragging and inertia while selection still follows the nearest center", () => {
+  const run = open();
+  const normalOpacity = run
+    .rendered()
+    .find((item) => item.position === 19)?.opacity;
+  const expectUniformOpacity = () => {
+    expect(run.rendered().length).toBeGreaterThan(1);
+    expect(run.rendered().every((item) => item.opacity === normalOpacity)).toBe(
+      true,
+    );
+  };
+  try {
+    expect(run.rendered().find((item) => item.position === 20)?.opacity).toBe(
+      1,
+    );
+    run.pointer("pointerdown", 0);
+    run.advance(100);
+    expect(run.rendered().find((item) => item.position === 20)?.opacity).toBe(
+      1,
+    );
+    run.pointer("pointermove", -10);
+    run.advance(16);
+    expect(run.session.getSnapshot().position).toBe(20);
+    expectUniformOpacity();
+    run.advance(84);
+    run.pointer("pointermove", -50);
+    run.advance(16);
+    expect(run.session.getSnapshot()).toMatchObject({
+      position: 21,
+      image: { id: "21", title: "Image 21" },
+    });
+    expectUniformOpacity();
+    expect(
+      run.rendered().find((item) => item.position === 20)?.width,
+    ).toBeGreaterThan(42);
+    run.advance(334);
+    run.pointer("pointermove", -100);
+    run.advance(16);
+    expect(run.session.getSnapshot().position).toBe(22);
+    expectUniformOpacity();
+    run.pointer("pointerup", -100);
+    run.advance(100);
+    expectUniformOpacity();
+    run.advance(500);
+    expect(run.session.getSnapshot()).toMatchObject({
+      position: 23,
+      image: { id: "23", title: "Image 23" },
+    });
+    run.advance(350);
+    expect(run.rendered().find((item) => item.position === 23)).toMatchObject({
+      opacity: 1,
+      y: -8,
+    });
+    expect(
+      run
+        .rendered()
+        .filter((item) => item.position !== 23)
+        .every((item) => item.opacity === normalOpacity),
+    ).toBe(true);
+  } finally {
+    run.session.close("unmount");
+  }
+});
+
 it("predicts damped touch inertia, stops on entering the final selection range, then waits beyond 250ms after snapping to restore originals", async () => {
   vi.useFakeTimers();
   const run = open();
@@ -150,8 +216,19 @@ it("predicts damped touch inertia, stops on entering the final selection range, 
   expect(run.frames.size).toBe(0);
 });
 
-it("crosses unloaded positions and virtual windows, stops at real endpoints, and follows reversal immediately at the boundary", () => {
-  const run = open();
+it("crosses unloaded positions and virtual windows, fills late data without changing touch opacity, and stops at real endpoints", async () => {
+  const pending = new Map<
+    number,
+    (page: Awaited<ReturnType<ImageDataBoundary["page"]>>) => void
+  >();
+  const run = open(false, {
+    mediaFields: true,
+    page: (variables) =>
+      new Promise((resolve) => {
+        pending.set(variables.filter.page, resolve);
+      }),
+    image: async () => null,
+  });
   try {
     run.pointer("pointerdown", 0);
     run.advance(100);
@@ -167,6 +244,33 @@ it("crosses unloaded positions and virtual windows, stops at real endpoints, and
       width: 42,
       y: 0,
     });
+    const normalOpacity = run.rendered()[0]?.opacity;
+    expect(run.rendered().every((item) => item.opacity === normalOpacity)).toBe(
+      true,
+    );
+    pending.get(2)?.({
+      totalCount: 100,
+      images: Array.from({ length: 50 }, (_, index) => ({
+        id: String(index + 51),
+        title: `Image ${index + 51}`,
+        paths: {},
+        visual_files: [{ width: 1600, height: 900 }],
+      })),
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(run.session.getSnapshot()).toMatchObject({
+      position: 60,
+      image: { id: "60", title: "Image 60" },
+    });
+    expect(run.rendered().find((item) => item.position === 60)).toMatchObject({
+      imageId: "60",
+      width: 42,
+      y: 0,
+    });
+    expect(run.rendered().every((item) => item.opacity === normalOpacity)).toBe(
+      true,
+    );
     run.pointer("pointermove", -10000);
     expect(run.session.getSnapshot().position).toBe(100);
     run.pointer("pointermove", -9950);
@@ -364,6 +468,13 @@ it("takes the currently displayed native shrink shape when a control surface con
     time = 150;
     const expected = sample?.(20, time / duration);
     if (!expected) throw new Error("Native animation did not start");
+    const normalOpacity = run
+      .rendered()
+      .find((item) => item.position === 19)?.opacity;
+    for (const offset of [0, 0.2, 0.8, 0.99, 1]) {
+      for (const position of [20, 22, 27, 40])
+        expect(sample?.(position, offset).opacity).toBe(normalOpacity);
+    }
     run.session.handleInput({ type: "consume" });
     run.pointer("pointerdown", 0, 2);
     expect(run.session.getSnapshot().position).toBe(27);
@@ -418,10 +529,15 @@ it("keeps reduced-motion dragging immediate, snaps without inertia, and releases
     expect(
       run.rendered().every((item) => item.width === 42 && item.y === 0),
     ).toBe(true);
+    const normalOpacity = run.rendered()[0]?.opacity;
+    expect(run.rendered().every((item) => item.opacity === normalOpacity)).toBe(
+      true,
+    );
     run.pointer("pointerup", -400);
     expect(run.rendered().find((item) => item.position === 28)).toMatchObject({
       x: 350.22222222222223,
       y: -8,
+      opacity: 1,
     });
     run.advance(1000);
     expect(run.session.getSnapshot().position).toBe(28);
@@ -454,10 +570,17 @@ it("settles an interrupted drag without starting another animation or accepting 
     run.advance(50);
     run.pointer("pointermove", -100);
     run.advance(16);
+    const normalOpacity = run.rendered()[0]?.opacity;
+    expect(run.rendered().every((item) => item.opacity === normalOpacity)).toBe(
+      true,
+    );
     run.interrupt();
     expect(run.session.getSnapshot().position).toBe(22);
     expect(run.frames.size).toBe(0);
     expect(run.rendered().find((item) => item.position === 22)?.y).toBe(-8);
+    expect(run.rendered().find((item) => item.position === 22)?.opacity).toBe(
+      1,
+    );
     expect(run.pointer("pointermove", -1000)).toBe("ignored");
     expect(run.pointer("pointerup", -1000)).toBe("ignored");
     run.advance(1000);
