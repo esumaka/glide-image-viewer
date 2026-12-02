@@ -11,6 +11,7 @@ import { createBrowserActionDialog } from "../ui/browser-action-dialog";
 import { createFilmstripUI } from "../ui/filmstrip";
 import { createImageControls, imageViewFeedback } from "../ui/image-controls";
 import { createInformationPanel } from "../ui/information-panel";
+import { createBrowserCloseDisplay } from "./close";
 import { messagesFor } from "../ui/messages";
 import {
   type BrowserLease,
@@ -275,6 +276,15 @@ export function installImageViewer(
     const canvas = React.useRef<HTMLDivElement>(null);
     React.useLayoutEffect(() => {
       if (viewer.current)
+        return session.attachCloseDisplay(
+          createBrowserCloseDisplay(
+            viewer.current,
+            () => browser.motion?.reducedMotion() ?? false,
+          ),
+        );
+    }, [session]);
+    React.useLayoutEffect(() => {
+      if (viewer.current)
         return session.attachFullscreenTarget(
           createBrowserFullscreenTarget(viewer.current),
         );
@@ -387,6 +397,7 @@ export function installImageViewer(
         onKeyUp={(event) => event.stopPropagation()}
         onKeyPress={(event) => event.stopPropagation()}
       >
+        <div className="glide-viewer-backdrop" aria-hidden="true" />
         {snapshot.browserActions.error ? (
           <BrowserActionDialog
             session={session}

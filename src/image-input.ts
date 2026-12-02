@@ -41,6 +41,14 @@ export function createImageInput(options: {
     release(velocity: number): void;
     interrupt(): void;
   };
+  readonly pullDown?: {
+    busy(): boolean;
+    height(): number;
+    begin(): void;
+    move(delta: number, velocity: number): void;
+    release(velocity: number): void;
+    interrupt(): void;
+  };
   readonly swipe?: {
     busy(): boolean;
     begin(): void;
@@ -69,8 +77,10 @@ export function createImageInput(options: {
     edges: { previous: boolean; next: boolean; width: number } | null;
     swiping: boolean;
     information: boolean;
+    closing: boolean;
     verticalEligible: boolean;
     takeover: boolean;
+    closeTakeover: boolean;
     swipeDirection: number;
   };
   let pointer: Pointer | null = null;
@@ -179,6 +189,7 @@ export function createImageInput(options: {
     samples = [];
     options.swipe?.interrupt();
     options.information?.interrupt();
+    options.pullDown?.interrupt();
     options.settle();
     options.publish();
   };
@@ -210,13 +221,17 @@ export function createImageInput(options: {
       }
       if (![input.x, input.y].every(Number.isFinite)) return "invalid";
       if (input.type === "wheel") {
-        if (pointer || options.swipe?.busy()) return "ignored";
+        if (pointer || options.swipe?.busy() || options.pullDown?.busy())
+          return "ignored";
         clearTap();
         stopInertia();
         return options.wheel(input);
       }
       if (input.type === "pointerdown") {
-        if (options.swipe?.busy() && input.pointerType !== "touch")
+        if (
+          (options.swipe?.busy() || options.pullDown?.busy()) &&
+          input.pointerType !== "touch"
+        )
           return "ignored";
         if (input.button !== undefined && input.button !== 0) return "ignored";
         if (pointer) {
@@ -228,6 +243,8 @@ export function createImageInput(options: {
             second ||
             pointer.swiping ||
             pointer.information ||
+            pointer.closing ||
+            pointer.closeTakeover ||
             pointer.takeover
           )
             return "ignored";
@@ -266,9 +283,12 @@ export function createImageInput(options: {
             input.pointerType === "touch" ? (options.edges?.() ?? null) : null,
           swiping: false,
           information: false,
+          closing: false,
           verticalEligible:
             input.pointerType === "touch" && !!options.information?.eligible(),
           takeover: input.pointerType === "touch" && !!options.swipe?.busy(),
+          closeTakeover:
+            input.pointerType === "touch" && !!options.pullDown?.busy(),
           swipeDirection: 0,
         };
         return "accepted";
@@ -306,8 +326,10 @@ export function createImageInput(options: {
             edges: null,
             swiping: false,
             information: false,
+            closing: false,
             verticalEligible: false,
             takeover: false,
+            closeTakeover: false,
             swipeDirection: 0,
           };
           second = null;
@@ -358,16 +380,30 @@ export function createImageInput(options: {
       if (
         pointer.dragging === "y" &&
         !pointer.information &&
+        !pointer.closing &&
         pointer.verticalEligible &&
         dy < 0 &&
+        !pointer.closeTakeover &&
         !pointer.takeover
       ) {
         pointer.information = true;
         options.information?.begin();
       }
       if (
+        pointer.dragging === "y" &&
+        !pointer.information &&
+        !pointer.closing &&
+        pointer.verticalEligible &&
+        (dy > 0 || pointer.closeTakeover) &&
+        !pointer.takeover
+      ) {
+        pointer.closing = true;
+        options.pullDown?.begin();
+      }
+      if (
         pointer.dragging === "x" &&
         !pointer.swiping &&
+        !pointer.closeTakeover &&
         pointer.edges &&
         (pointer.takeover ||
           (dx < 0 ? pointer.edges.next : pointer.edges.previous))
@@ -376,7 +412,10 @@ export function createImageInput(options: {
         pointer.swipeDirection = Math.sign(dx);
         options.swipe?.begin();
       }
-      if (pointer.information) {
+      if (pointer.closing) {
+        const height = options.pullDown?.height() ?? 1;
+        options.pullDown?.move(dy / height, velocityY / height);
+      } else if (pointer.information) {
         const height = options.information?.height() ?? 1;
         options.information?.move(-dy / height, -velocityY / height);
       } else if (pointer.swiping && pointer.edges) {
@@ -389,20 +428,34 @@ export function createImageInput(options: {
           options.pan({ x: pointer.offset.x + dx, y: pointer.offset.y + dy });
           present();
         }
-      } else if (pointer.dragging && !pointer.takeover) {
+      } else if (
+        pointer.dragging &&
+        !pointer.takeover &&
+        !pointer.closeTakeover
+      ) {
         options.pan({ x: pointer.offset.x + dx, y: pointer.offset.y + dy });
         present();
       }
-      if (input.type !== "pointerup") return "accepted";
+      if (!pointer || input.type !== "pointerup") return "accepted";
       const dragged = pointer.dragging;
       const touch = pointer.type === "touch";
       const swiping = pointer.swiping;
       const information = pointer.information;
+      const closing = pointer.closing;
       const takeover = pointer.takeover;
+      const closeTakeover = pointer.closeTakeover;
       const width = pointer.edges?.width ?? 1;
       const releaseVelocity =
         !takeover && dx * pointer.swipeDirection < 0 ? 0 : velocity;
       pointer = null;
+      if (closing) {
+        flush();
+        options.pullDown?.release(
+          velocityY / (options.pullDown.height() || 1),
+        );
+        options.publish();
+        return "accepted";
+      }
       if (information) {
         flush();
         options.information?.release(
@@ -417,7 +470,7 @@ export function createImageInput(options: {
         options.publish();
         return "accepted";
       }
-      if (takeover) {
+      if (takeover || closeTakeover) {
         clearTap();
         return "accepted";
       }
@@ -445,7 +498,8 @@ export function createImageInput(options: {
       return "accepted";
     },
     allowCommand() {
-      if (pointer || options.swipe?.busy()) return false;
+      if (pointer || options.swipe?.busy() || options.pullDown?.busy())
+        return false;
       stopInertia();
       clearTap();
       return true;

@@ -24,6 +24,110 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
+it.each([false, true])("presents a shared pull-down across the real viewer with reduced motion %s", async (reduced) => {
+  const host = createHost();
+  const frames = new Map<number, () => void>();
+  let sequence = 0;
+  let time = 0;
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    viewport: () => ({ width: 1280, height: window.innerHeight }),
+    motion: {
+      now: () => time,
+      reducedMotion: () => reduced,
+      requestFrame(callback) {
+        frames.set(++sequence, callback);
+        return sequence;
+      },
+      cancelFrame(id) {
+        frames.delete(id);
+      },
+    },
+    thumbnail: {
+      request: async () => new Response(new Uint8Array([1])),
+      decode: async () => ({
+        url: "data:ready",
+        width: 640,
+        height: 480,
+        release() {},
+      }),
+    },
+  });
+  const page = hostPage(host, "pull-down", undefined, {
+    paths: { thumbnail: "/thumb", image: "/original" },
+    visual_files: [{ __typename: "ImageFile", width: 640, height: 480 }],
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  const session = controller.getSession();
+  if (!session) throw new Error("Session did not open");
+  await act(async () => {
+    session.dispatch({
+      type: "measure-canvas",
+      width: 1000,
+      height: 300,
+      source: "layout",
+    });
+  });
+  await vi.waitFor(() => expect(session.getSnapshot().view.enabled).toBe(true));
+  await act(async () => {
+    session.handleInput({ type: "pointerdown", pointerId: 1, pointerType: "touch", x: 0, y: 0 });
+    time = 300;
+    session.handleInput({ type: "pointermove", pointerId: 1, pointerType: "touch", x: 0, y: window.innerHeight / 4 });
+    const callbacks = [...frames.values()];
+    frames.clear();
+    for (const callback of callbacks) callback();
+  });
+  const style = (selector: string) => document.querySelector<HTMLElement>(selector)?.style;
+  expect(style(".glide-main-canvas")?.transform).toBe(`translate3d(0px, ${window.innerHeight / 4}px, 0) scale(${reduced ? 1 : 0.875})`);
+  expect(style(".glide-viewer-backdrop")?.opacity).toBe("0.75");
+  expect(style(".glide-top-toolbar-wrapper")?.transform).toBe("translate3d(0px, -2.5px, 0)");
+  expect(style(".glide-nav-left")?.transform).toBe("translate3d(-2.5px, 0px, 0)");
+  expect(style(".glide-nav-right")?.transform).toBe("translate3d(2.5px, 0px, 0)");
+  expect(style(".glide-filmstrip")?.transform).toBe("translate3d(0px, 2.5px, 0)");
+  for (const selector of [".glide-main-canvas", ".glide-top-toolbar-wrapper", ".glide-nav-left", ".glide-nav-right", ".glide-filmstrip"])
+    expect(style(selector)?.opacity).toBe("0.75");
+  if (!reduced) {
+    const previousCss = Object.getOwnPropertyDescriptor(window, "CSS");
+    const previousTimeline = Object.getOwnPropertyDescriptor(document, "timeline");
+    const previousAnimate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+    const effects: Array<{ startTime: number | null; currentTime: number; onfinish: (() => void) | null; cancel(): void }> = [];
+    Object.defineProperty(window, "CSS", { configurable: true, value: { supports: () => true } });
+    Object.defineProperty(document, "timeline", { configurable: true, value: { currentTime: 1234 } });
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value(_frames: Keyframe[], timing: KeyframeAnimationOptions) {
+        expect(timing.easing?.startsWith("linear(")).toBe(true);
+        const animation = { startTime: null, currentTime: 0, onfinish: null, cancel() {} };
+        effects.push(animation);
+        return animation;
+      },
+    });
+    try {
+      await act(async () => {
+        time = 500;
+        session.handleInput({ type: "pointerup", pointerId: 1, pointerType: "touch", x: 0, y: window.innerHeight / 4 });
+      });
+      expect(effects).toHaveLength(6);
+      expect(effects.map((effect) => effect.startTime)).toEqual([1234, 1234, 1234, 1234, 1234, 1234]);
+      await act(async () => effects[0]?.onfinish?.());
+      expect(style(".glide-main-canvas")?.transform).toBe("");
+      expect(style(".glide-top-toolbar-wrapper")?.opacity).toBe("");
+    } finally {
+      if (previousCss) Object.defineProperty(window, "CSS", previousCss);
+      else Reflect.deleteProperty(window, "CSS");
+      if (previousTimeline) Object.defineProperty(document, "timeline", previousTimeline);
+      else Reflect.deleteProperty(document, "timeline");
+      if (previousAnimate) Object.defineProperty(HTMLElement.prototype, "animate", previousAnimate);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  }
+  await act(async () => session.close("unmount"));
+});
+
 function makeFilter(): HostFilterModel {
   return {
     currentPage: 2,

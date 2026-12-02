@@ -154,7 +154,7 @@ export function createBrowserLease(
           detachNavigation();
           return;
         }
-        if (["button", "escape", "replaced", "link"].includes(reason)) {
+        if (["button", "escape", "pull-down", "replaced", "link"].includes(reason)) {
           return new Promise<void>((resolve) => {
             finishReclaim = () => {
               window.removeEventListener("popstate", completed, true);

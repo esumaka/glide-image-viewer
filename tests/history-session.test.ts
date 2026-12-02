@@ -22,6 +22,26 @@ afterEach(() => {
 });
 
 describe("viewer history", () => {
+  it("reclaims its own history entry exactly once after a pull-down close", async () => {
+    const hostState = { key: "list-before-pull-down", state: { page: 4 } };
+    history.replaceState(hostState, "", location.href);
+    const back = vi.spyOn(history, "back").mockImplementation(() => {});
+    const controller = createViewerController(
+      createBrowserLease(document, new EventTarget()),
+    );
+    controller.open(entry, "a");
+    const session = controller.getSession();
+    session?.close("pull-down");
+    session?.close("pull-down");
+    expect(back).toHaveBeenCalledTimes(1);
+    history.replaceState(hostState, "", location.href);
+    window.dispatchEvent(new PopStateEvent("popstate", { state: hostState }));
+    await session?.whenClosed();
+    expect(controller.getSession()).toBeNull();
+    expect(history.state).toEqual(hostState);
+    expect(document.body.style.overflow).toBe("");
+  });
+
   it("keeps a queued reopen when the Router effect precedes the browser popstate event", async () => {
     const hostState = { key: "router-early-effect" };
     history.replaceState(hostState, "", location.href);

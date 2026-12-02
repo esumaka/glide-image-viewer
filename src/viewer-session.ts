@@ -37,6 +37,7 @@ import {
   type RatingWriteSnapshot,
 } from "./metadata-writes";
 import type { ProgressDisplayTarget } from "./progress-motion";
+import { createPullDown } from "./pull-down";
 
 export type JsonValue =
   | null
@@ -113,6 +114,7 @@ export type CloseReason =
   | "button"
   | "link"
   | "escape"
+  | "pull-down"
   | "unmount"
   | "navigation"
   | "history"
@@ -184,6 +186,7 @@ export interface ViewerSession {
   attachFilmstripDisplay(target: FilmstripDisplayTarget): () => void;
   attachImageDisplay(target: ImageDisplayTarget): () => void;
   attachInformationDisplay(target: ProgressDisplayTarget): () => void;
+  attachCloseDisplay(target: ProgressDisplayTarget): () => void;
   attachMainSwipeDisplay(target: ProgressDisplayTarget): () => void;
   attachFullscreenTarget(target: FullscreenTarget): () => void;
   handleInformationInput(input: ImageInput): "accepted" | "ignored" | "invalid";
@@ -406,6 +409,10 @@ export function createViewerController(
       const listeners = new Set<() => void>();
       let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
       const publishSession = () => {
+        if (snapshot.status !== "open") {
+          for (const listener of listeners) listener();
+          return;
+        }
         const state = swipe?.getSnapshot() ?? snapshot.mainSwipe;
         const coordinates = swipe?.coordinates() ?? [state.coordinate];
         const mainItems = coordinates.map((coordinate) => {
@@ -626,10 +633,26 @@ export function createViewerController(
           browser.viewport?.().height ?? snapshot.canvas?.height ?? 0;
         return Math.max(1, Math.min(height, Math.max(height * 0.4, 420)));
       };
+      const pullDownHeight = () =>
+        Math.max(1, browser.viewport?.().height ?? snapshot.canvas?.height ?? 0);
+      const pullDown = createPullDown({
+        boundary: browser.motion,
+        height: pullDownHeight,
+        width: () => snapshot.canvas?.width ?? 0,
+        commit: () => session.close("pull-down"),
+      });
       const input = createImageInput({
         boundary: browser.motion,
         settle: () => imageMotion.settle(),
         swipe,
+        pullDown: {
+          busy: () => pullDown.busy(),
+          height: pullDownHeight,
+          begin: () => pullDown.begin(),
+          move: (delta, velocity) => pullDown.move(delta, velocity),
+          release: (velocity) => pullDown.release(velocity),
+          interrupt: () => pullDown.interrupt(),
+        },
         information: {
           eligible() {
             const height = snapshot.canvas?.height ?? 0;
@@ -768,6 +791,8 @@ export function createViewerController(
         getSnapshot: () => snapshot,
         attachInformationDisplay: (target) =>
           snapshot.status === "open" ? information.attach(target) : () => {},
+        attachCloseDisplay: (target) =>
+          snapshot.status === "open" ? pullDown.attach(target) : () => {},
         attachMainSwipeDisplay(target) {
           if (snapshot.status !== "open") return () => {};
           swipeTarget = target;
@@ -1001,7 +1026,20 @@ export function createViewerController(
           filmstrip.dispose();
           const browserCompletion = browserActions.stop();
           clearTimeout(feedbackTimer);
-          media.stop();
+          media.stop(
+            !immediate && (reason === "pull-down" || pullDown.hasDisplay())
+              ? {
+                  mainImageIds: snapshot.mainSwipe.items.flatMap((item) =>
+                    item.imageId ? [item.imageId] : [],
+                  ),
+                  thumbnailIds: snapshot.filmstrip.visible
+                    ? snapshot.filmstrip.items.flatMap((item) =>
+                        item.imageId ? [item.imageId] : [],
+                      )
+                    : [],
+                }
+              : undefined,
+          );
           collection.stop();
           snapshot = Object.freeze({
             ...snapshot,
@@ -1011,9 +1049,7 @@ export function createViewerController(
               ...snapshot.mainSwipe,
               active: false,
               settling: false,
-              items: Object.freeze([]),
             }),
-            filmstrip: filmstrip.getSnapshot(),
             media: media.getSnapshot(),
           });
           if (immediate) pending = null;
@@ -1027,6 +1063,7 @@ export function createViewerController(
           };
           finish = () => {
             if (snapshot.status === "closed") return;
+            pullDown.dispose();
             media.dispose();
             collection.dispose();
             snapshot = Object.freeze({
@@ -1034,6 +1071,11 @@ export function createViewerController(
               ...collection.getSnapshot(),
               status: "closed",
               media: media.getSnapshot(),
+              mainSwipe: Object.freeze({
+                ...snapshot.mainSwipe,
+                items: Object.freeze([]),
+              }),
+              filmstrip: filmstrip.getSnapshot(),
             });
             if (active === session) active = null;
             let completion: void | Promise<void>;
@@ -1055,7 +1097,9 @@ export function createViewerController(
           };
           for (const listener of listeners) listener();
           if (snapshot.status === "closed") return;
-          if (!immediate && lifecycle.exit) {
+          if (!immediate && (reason === "pull-down" || pullDown.hasDisplay())) {
+            pullDown.exit(finish);
+          } else if (!immediate && lifecycle.exit) {
             try {
               void lifecycle
                 .exit(snapshot, exitAbort.signal)

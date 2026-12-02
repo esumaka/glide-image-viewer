@@ -702,9 +702,22 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
       pump();
       publish();
     },
-    stop() {
+    stop(retained?: {
+      readonly mainImageIds: readonly string[];
+      readonly thumbnailIds: readonly string[];
+    }) {
       stopped = true;
       for (const current of resources.values()) {
+        if (retained) {
+          const ids = current.type === "original"
+            ? retained.mainImageIds
+            : [...retained.mainImageIds, ...retained.thumbnailIds];
+          if (!ids.some((id) => current.imageIds.has(id))) {
+            release(current);
+            current.demanded = false;
+            continue;
+          }
+        }
         clearTimeout(current.timer);
         current.abort?.abort();
         current.resumeDecode?.(false);
