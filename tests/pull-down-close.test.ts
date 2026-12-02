@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { ImageMotionBoundary } from "../src/image-motion";
+import type { VideoEvent } from "../src/native-video";
 import {
   createViewerController,
   type ViewerSession,
@@ -8,6 +9,7 @@ import {
 const sessions: ViewerSession[] = [];
 afterEach(() => {
   for (const session of sessions.splice(0)) session.close("unmount");
+  vi.useRealTimers();
 });
 
 async function open(totalCount = 1) {
@@ -53,15 +55,13 @@ async function open(totalCount = 1) {
       kind: "images",
       variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
       totalCount,
-      images: Array.from({ length: totalCount }, (_, index) =>
-        ({
-          id: String(index + 1),
-          paths: { thumbnail: `/t/${index + 1}`, image: `/o/${index + 1}` },
-          visual_files: [
-            { __typename: "ImageFile" as const, width: 800, height: 600 },
-          ],
-        }),
-      ),
+      images: Array.from({ length: totalCount }, (_, index) => ({
+        id: String(index + 1),
+        paths: { thumbnail: `/t/${index + 1}`, image: `/o/${index + 1}` },
+        visual_files: [
+          { __typename: "ImageFile" as const, width: 800, height: 600 },
+        ],
+      })),
     },
     "1",
   ).session;
@@ -95,11 +95,15 @@ async function open(totalCount = 1) {
       frames.clear();
       for (const callback of callbacks) callback();
     },
-    pointer(type: "pointerdown" | "pointermove" | "pointerup", y: number) {
+    pointer(
+      type: "pointerdown" | "pointermove" | "pointerup",
+      y: number,
+      pointerType: "touch" | "mouse" = "touch",
+    ) {
       return session.handleInput({
         type,
         pointerId: 1,
-        pointerType: "touch",
+        pointerType,
         x: 0,
         y,
       });
@@ -141,7 +145,9 @@ it("presents one shared pull-down progress per frame using the whole window heig
   const run = await open();
   const shown: number[] = [];
   const pose = run.session.getSnapshot().view;
-  run.session.attachCloseDisplay({ render: (progress) => shown.push(progress) });
+  run.session.attachCloseDisplay({
+    render: (progress) => shown.push(progress),
+  });
   run.pointer("pointerdown", 0);
   run.at(300);
   run.pointer("pointermove", 100);
@@ -160,7 +166,9 @@ it("presents one shared pull-down progress per frame using the whole window heig
 it("allows only another pull-down to take over the current retracting pose", async () => {
   const run = await open();
   const shown: number[] = [];
-  run.session.attachCloseDisplay({ render: (progress) => shown.push(progress) });
+  run.session.attachCloseDisplay({
+    render: (progress) => shown.push(progress),
+  });
   run.pointer("pointerdown", 0);
   run.at(300);
   run.pointer("pointermove", 84.4);
@@ -181,10 +189,15 @@ it("allows only another pull-down to take over the current retracting pose", asy
   expect(run.session.getSnapshot().status).toBe("open");
 });
 
-it("closes immediately upon reaching the distance threshold with reduced motion", async () => {
+it.each([
+  "pointermove",
+  "pointerup",
+] as const)("closes immediately upon reaching the distance threshold with reduced motion on %s", async (type) => {
   const run = await open();
   const shown: number[] = [];
-  run.session.attachCloseDisplay({ render: (progress) => shown.push(progress) });
+  run.session.attachCloseDisplay({
+    render: (progress) => shown.push(progress),
+  });
   run.reduce();
   run.pointer("pointerdown", 0);
   run.at(300);
@@ -193,7 +206,7 @@ it("closes immediately upon reaching the distance threshold with reduced motion"
   expect(run.session.getSnapshot().status).toBe("open");
   expect(shown.at(-1)).toBeCloseTo(119 / 844, 8);
   run.at(320);
-  run.pointer("pointermove", 120);
+  run.pointer(type, 120);
   expect(run.session.getSnapshot().status).toBe("closed");
   expect(run.frames.size).toBe(0);
   expect(run.pointer("pointerup", 120)).toBe("ignored");
@@ -203,7 +216,9 @@ it("keeps the displayed main image until a button exit finishes and releases it 
   const run = await open();
   const before = run.session.getSnapshot();
   const shown: number[] = [];
-  run.session.attachCloseDisplay({ render: (progress) => shown.push(progress) });
+  run.session.attachCloseDisplay({
+    render: (progress) => shown.push(progress),
+  });
   run.session.close("button");
   expect(run.session.getSnapshot()).toMatchObject({
     status: "closing",
@@ -217,7 +232,11 @@ it("keeps the displayed main image until a button exit finishes and releases it 
     status: "closed",
     media: {
       url: null,
-      resources: { thumbnailBytes: 0, thumbnailDecodedBytes: 0, retainedOriginals: 0 },
+      resources: {
+        thumbnailBytes: 0,
+        thumbnailDecodedBytes: 0,
+        retainedOriginals: 0,
+      },
     },
     mainSwipe: { items: [] },
   });
@@ -251,4 +270,198 @@ it("retains only the main image original while visible thumbnails finish the exi
     retainedOriginals: 0,
     cachedThumbnails: 0,
   });
+});
+
+it.each([
+  20, 300,
+])("does not close for a short 119.999px pull-down released after %sms", async (elapsed) => {
+  const run = await open();
+  run.pointer("pointerdown", 0);
+  run.at(elapsed);
+  run.pointer("pointerup", 119.999);
+  expect(run.session.getSnapshot().status).toBe("open");
+  run.frame(2000);
+  expect(run.session.getSnapshot().status).toBe("open");
+});
+
+it.each([
+  -1, 1,
+])("keeps a vertically pannable image in pan from edge %s even after reaching the other edge", async (direction) => {
+  const run = await open();
+  run.session.dispatch({ type: "actual-size", source: "button" });
+  run.pointer("pointerdown", 0);
+  run.at(300);
+  run.pointer("pointermove", direction * 500);
+  run.at(500);
+  run.pointer("pointerup", direction * 500);
+  run.interrupt();
+  expect(run.session.getSnapshot().view.offset.y).toBe(direction * 150);
+  const shown: number[] = [];
+  run.session.attachCloseDisplay({
+    render: (progress) => shown.push(progress),
+  });
+  run.pointer("pointerdown", 0);
+  run.at(800);
+  run.pointer("pointermove", 1000);
+  run.at(1000);
+  run.pointer("pointerup", 1000);
+  expect(run.session.getSnapshot().status).toBe("open");
+  expect(run.session.getSnapshot().view.offset.y).toBe(150);
+  expect(shown).toEqual([0]);
+});
+
+it("does not turn a mouse drag into a close", async () => {
+  const run = await open();
+  const shown: number[] = [];
+  run.session.attachCloseDisplay({
+    render: (progress) => shown.push(progress),
+  });
+  run.pointer("pointerdown", 0, "mouse");
+  run.at(300);
+  run.pointer("pointerup", 1000, "mouse");
+  expect(run.session.getSnapshot().status).toBe("open");
+  expect(shown).toEqual([0]);
+});
+
+it("cancels an unreleased pull-down without committing and ignores its residual pointer", async () => {
+  const run = await open();
+  const shown: number[] = [];
+  run.session.attachCloseDisplay({
+    render: (progress) => shown.push(progress),
+  });
+  run.pointer("pointerdown", 0);
+  run.at(300);
+  run.pointer("pointermove", 200);
+  run.frame(300);
+  expect(shown.at(-1)).toBeGreaterThan(0);
+  run.session.handleInput({ type: "pointercancel", pointerId: 1 });
+  expect(run.session.getSnapshot().status).toBe("open");
+  expect(shown.at(-1)).toBe(0);
+  expect(run.pointer("pointerup", 200)).toBe("ignored");
+  expect(run.frames.size).toBe(0);
+});
+
+it.each([
+  "unmount",
+  "error",
+] as const)("cleans an exit immediately on %s and ignores its old animation callback", async (reason) => {
+  const run = await open();
+  let finish: (() => void) | undefined;
+  run.session.attachCloseDisplay({
+    render() {},
+    animate(_spring, done) {
+      finish = done;
+      return { currentTime: () => 0, cancel() {} };
+    },
+  });
+  run.session.close("button");
+  expect(run.session.getSnapshot().status).toBe("closing");
+  run.session.close(reason);
+  expect(run.session.getSnapshot().status).toBe("closed");
+  finish?.();
+  expect(run.session.getSnapshot().media.resources).toMatchObject({
+    pendingRequests: 0,
+    cachedThumbnails: 0,
+    retainedOriginals: 0,
+  });
+  expect(run.frames.size).toBe(0);
+});
+
+it("rejects extra fingers during a pull-down and cannot rescue a committed close", async () => {
+  const run = await open();
+  run.pointer("pointerdown", 0);
+  run.at(300);
+  run.pointer("pointermove", 100);
+  expect(
+    run.session.handleInput({
+      type: "pointerdown",
+      pointerId: 2,
+      pointerType: "touch",
+      x: 20,
+      y: 100,
+    }),
+  ).toBe("ignored");
+  run.at(500);
+  run.pointer("pointerup", 120);
+  expect(run.session.getSnapshot().status).toBe("closing");
+  expect(run.pointer("pointerdown", 200)).toBe("ignored");
+  expect(run.pointer("pointermove", 0)).toBe("ignored");
+  run.frame(2000);
+  expect(run.session.getSnapshot().status).toBe("closed");
+});
+
+it("stops a native video and its timer as soon as the shared exit commits", () => {
+  vi.useFakeTimers();
+  let time = 0;
+  let frame: (() => void) | undefined;
+  let report: ((event: VideoEvent) => void) | undefined;
+  let released = 0;
+  const session = createViewerController({
+    acquire: () => () => {},
+    motion: {
+      now: () => time,
+      reducedMotion: () => false,
+      requestFrame(callback) {
+        frame = callback;
+        return 1;
+      },
+      cancelFrame() {
+        frame = undefined;
+      },
+    },
+    video: {
+      create(_url, listener) {
+        report = listener;
+        return {
+          mount() {},
+          play: async () => {},
+          release() {
+            released++;
+          },
+        };
+      },
+    },
+  }).open(
+    {
+      listId: "video-exit",
+      generation: 1,
+      kind: "images",
+      totalCount: 1,
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      images: [
+        {
+          id: "video",
+          paths: { image: "/original.mp4" },
+          visual_files: [
+            {
+              __typename: "VideoFile",
+              width: 640,
+              height: 360,
+              video_codec: "h264",
+            },
+          ],
+        },
+      ],
+    },
+    "video",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  sessions.push(session);
+  session.attachCloseDisplay({ render() {} });
+  expect(session.dispatch({ type: "play-video", source: "button" })).toBe(
+    "accepted",
+  );
+  expect(vi.getTimerCount()).toBe(1);
+  session.close("button");
+  expect(session.getSnapshot()).toMatchObject({
+    status: "closing",
+    media: { video: { active: false }, resources: { activeVideoPlayers: 0 } },
+  });
+  expect(released).toBe(1);
+  expect(vi.getTimerCount()).toBe(0);
+  report?.({ type: "playing" });
+  expect(session.getSnapshot().media.video.active).toBe(false);
+  time = 2000;
+  frame?.();
+  expect(session.getSnapshot().status).toBe("closed");
 });

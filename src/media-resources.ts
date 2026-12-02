@@ -746,9 +746,10 @@ export function createMediaResources(
       video.stop();
       for (const current of resources.values()) {
         if (retained) {
-          const ids = current.type === "original"
-            ? retained.mainImageIds
-            : [...retained.mainImageIds, ...retained.thumbnailIds];
+          const ids =
+            current.type === "original"
+              ? retained.mainImageIds
+              : [...retained.mainImageIds, ...retained.thumbnailIds];
           if (!ids.some((id) => current.imageIds.has(id))) {
             release(current);
             current.demanded = false;

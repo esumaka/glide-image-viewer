@@ -25,7 +25,10 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-it.each([false, true])("presents a shared pull-down across the real viewer with reduced motion %s", async (reduced) => {
+it.each([
+  false,
+  true,
+])("presents a shared pull-down across the real viewer with reduced motion %s", async (reduced) => {
   const host = createHost();
   const frames = new Map<number, () => void>();
   let sequence = 0;
@@ -75,34 +78,87 @@ it.each([false, true])("presents a shared pull-down across the real viewer with 
   });
   await vi.waitFor(() => expect(session.getSnapshot().view.enabled).toBe(true));
   await act(async () => {
-    session.handleInput({ type: "pointerdown", pointerId: 1, pointerType: "touch", x: 0, y: 0 });
+    session.handleInput({
+      type: "pointerdown",
+      pointerId: 1,
+      pointerType: "touch",
+      x: 0,
+      y: 0,
+    });
     time = 300;
-    session.handleInput({ type: "pointermove", pointerId: 1, pointerType: "touch", x: 0, y: window.innerHeight / 4 });
+    session.handleInput({
+      type: "pointermove",
+      pointerId: 1,
+      pointerType: "touch",
+      x: 0,
+      y: window.innerHeight / 4,
+    });
     const callbacks = [...frames.values()];
     frames.clear();
     for (const callback of callbacks) callback();
   });
-  const style = (selector: string) => document.querySelector<HTMLElement>(selector)?.style;
-  expect(style(".glide-main-canvas")?.transform).toBe(`translate3d(0px, ${window.innerHeight / 4}px, 0) scale(${reduced ? 1 : 0.875})`);
+  const style = (selector: string) =>
+    document.querySelector<HTMLElement>(selector)?.style;
+  expect(style(".glide-main-canvas")?.transform).toBe(
+    `translate3d(0px, ${window.innerHeight / 4}px, 0) scale(${reduced ? 1 : 0.875})`,
+  );
   expect(style(".glide-viewer-backdrop")?.opacity).toBe("0.75");
-  expect(style(".glide-top-toolbar-wrapper")?.transform).toBe("translate3d(0px, -2.5px, 0)");
-  expect(style(".glide-nav-left")?.transform).toBe("translate3d(-2.5px, 0px, 0)");
-  expect(style(".glide-nav-right")?.transform).toBe("translate3d(2.5px, 0px, 0)");
-  expect(style(".glide-filmstrip")?.transform).toBe("translate3d(0px, 2.5px, 0)");
-  for (const selector of [".glide-main-canvas", ".glide-top-toolbar-wrapper", ".glide-nav-left", ".glide-nav-right", ".glide-filmstrip"])
+  expect(style(".glide-top-toolbar-wrapper")?.transform).toBe(
+    "translate3d(0px, -2.5px, 0)",
+  );
+  expect(style(".glide-nav-left")?.transform).toBe(
+    "translate3d(-2.5px, 0px, 0)",
+  );
+  expect(style(".glide-nav-right")?.transform).toBe(
+    "translate3d(2.5px, 0px, 0)",
+  );
+  expect(style(".glide-filmstrip")?.transform).toBe(
+    "translate3d(0px, 2.5px, 0)",
+  );
+  for (const selector of [
+    ".glide-main-canvas",
+    ".glide-top-toolbar-wrapper",
+    ".glide-nav-left",
+    ".glide-nav-right",
+    ".glide-filmstrip",
+  ])
     expect(style(selector)?.opacity).toBe("0.75");
   if (!reduced) {
     const previousCss = Object.getOwnPropertyDescriptor(window, "CSS");
-    const previousTimeline = Object.getOwnPropertyDescriptor(document, "timeline");
-    const previousAnimate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
-    const effects: Array<{ startTime: number | null; currentTime: number; onfinish: (() => void) | null; cancel(): void }> = [];
-    Object.defineProperty(window, "CSS", { configurable: true, value: { supports: () => true } });
-    Object.defineProperty(document, "timeline", { configurable: true, value: { currentTime: 1234 } });
+    const previousTimeline = Object.getOwnPropertyDescriptor(
+      document,
+      "timeline",
+    );
+    const previousAnimate = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+    const effects: Array<{
+      startTime: number | null;
+      currentTime: number;
+      onfinish: (() => void) | null;
+      oncancel: (() => void) | null;
+      cancel(): void;
+    }> = [];
+    Object.defineProperty(window, "CSS", {
+      configurable: true,
+      value: { supports: () => true },
+    });
+    Object.defineProperty(document, "timeline", {
+      configurable: true,
+      value: { currentTime: 1234 },
+    });
     Object.defineProperty(HTMLElement.prototype, "animate", {
       configurable: true,
       value(_frames: Keyframe[], timing: KeyframeAnimationOptions) {
         expect(timing.easing?.startsWith("linear(")).toBe(true);
-        const animation = { startTime: null, currentTime: 0, onfinish: null, cancel() {} };
+        const animation = {
+          startTime: null,
+          currentTime: 0,
+          onfinish: null,
+          oncancel: null,
+          cancel() {},
+        };
         effects.push(animation);
         return animation;
       },
@@ -110,19 +166,37 @@ it.each([false, true])("presents a shared pull-down across the real viewer with 
     try {
       await act(async () => {
         time = 500;
-        session.handleInput({ type: "pointerup", pointerId: 1, pointerType: "touch", x: 0, y: window.innerHeight / 4 });
+        session.handleInput({
+          type: "pointerup",
+          pointerId: 1,
+          pointerType: "touch",
+          x: 0,
+          y: window.innerHeight / 4,
+        });
       });
       expect(effects).toHaveLength(6);
-      expect(effects.map((effect) => effect.startTime)).toEqual([1234, 1234, 1234, 1234, 1234, 1234]);
+      expect(effects.map((effect) => effect.startTime)).toEqual([
+        1234, 1234, 1234, 1234, 1234, 1234,
+      ]);
       await act(async () => effects[0]?.onfinish?.());
       expect(style(".glide-main-canvas")?.transform).toBe("");
       expect(style(".glide-top-toolbar-wrapper")?.opacity).toBe("");
+      await act(async () => session.close("button"));
+      expect(session.getSnapshot().status).toBe("closing");
+      await act(async () => effects[6]?.oncancel?.());
+      expect(session.getSnapshot().status).toBe("closed");
     } finally {
       if (previousCss) Object.defineProperty(window, "CSS", previousCss);
       else Reflect.deleteProperty(window, "CSS");
-      if (previousTimeline) Object.defineProperty(document, "timeline", previousTimeline);
+      if (previousTimeline)
+        Object.defineProperty(document, "timeline", previousTimeline);
       else Reflect.deleteProperty(document, "timeline");
-      if (previousAnimate) Object.defineProperty(HTMLElement.prototype, "animate", previousAnimate);
+      if (previousAnimate)
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "animate",
+          previousAnimate,
+        );
       else Reflect.deleteProperty(HTMLElement.prototype, "animate");
     }
   }

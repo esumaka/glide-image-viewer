@@ -639,7 +639,10 @@ export function createViewerController(
         return Math.max(1, Math.min(height, Math.max(height * 0.4, 420)));
       };
       const pullDownHeight = () =>
-        Math.max(1, browser.viewport?.().height ?? snapshot.canvas?.height ?? 0);
+        Math.max(
+          1,
+          browser.viewport?.().height ?? snapshot.canvas?.height ?? 0,
+        );
       const pullDown = createPullDown({
         boundary: browser.motion,
         height: pullDownHeight,

@@ -457,9 +457,7 @@ export function createImageInput(options: {
       pointer = null;
       if (closing) {
         flush();
-        options.pullDown?.release(
-          velocityY / (options.pullDown.height() || 1),
-        );
+        options.pullDown?.release(velocityY / (options.pullDown.height() || 1));
         options.publish();
         return "accepted";
       }

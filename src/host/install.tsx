@@ -12,7 +12,6 @@ import { createBrowserActionDialog } from "../ui/browser-action-dialog";
 import { createFilmstripUI } from "../ui/filmstrip";
 import { createImageControls, imageViewFeedback } from "../ui/image-controls";
 import { createInformationPanel } from "../ui/information-panel";
-import { createBrowserCloseDisplay } from "./close";
 import { messagesFor } from "../ui/messages";
 import {
   type BrowserLease,
@@ -21,6 +20,7 @@ import {
   type ViewerSession,
 } from "../viewer-session";
 import { createBrowserFullscreenTarget } from "./capabilities";
+import { createBrowserCloseDisplay } from "./close";
 import { bindCanvasInput } from "./image-input";
 import { createBrowserImageDisplayTarget } from "./image-motion";
 import { createBrowserMainSwipeDisplay } from "./main-swipe";
