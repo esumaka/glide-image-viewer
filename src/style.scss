@@ -89,7 +89,8 @@
   .glide-information-status, .glide-information-retry { font-size: 12px; color: #8c93a0; }
   .glide-information-retry { border: 0; background: transparent; padding: 0; text-align: left; cursor: pointer; }
   .glide-information-panel a:focus-visible, .glide-expand-description:focus-visible, .glide-information-retry:focus-visible { outline: 2px solid #64b5f6; outline-offset: 2px; }
-  .glide-drawer-handle { display: none; }
+  .glide-drawer-handle { display: none; width: 100%; margin: 0; border: 0; background: transparent; }
+  .glide-drawer-handle:focus-visible { outline: 2px solid #64b5f6; outline-offset: -2px; border-radius: 18px 18px 0 0; }
   .glide-information-toggle { order: -1; }
   .glide-menu-toggle { margin-left: auto; }
   .glide-information-toggle.active { color: #64b5f6; background: rgba(100, 181, 246, .12); }
@@ -265,7 +266,7 @@
     .glide-information-content { flex: 1; }
     .glide-information-header { padding: 10px 16px 12px; }
     .glide-title-label { white-space: nowrap; }
-    .glide-drawer-handle { display: flex; justify-content: center; align-items: center; padding: 10px 0 2px; flex-shrink: 0; }
+    .glide-drawer-handle { touch-action: none; cursor: grab; display: flex; justify-content: center; align-items: center; padding: 10px 0 2px; flex-shrink: 0; }
     .glide-drawer-handle span { width: 36px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .28); }
   }
 

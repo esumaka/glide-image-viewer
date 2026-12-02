@@ -19,6 +19,7 @@ type CollectionSnapshot = Omit<
   | "status"
   | "media"
   | "informationOpen"
+  | "information"
   | "canvas"
   | "ratingEditable"
   | "ratingWrite"

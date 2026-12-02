@@ -24,6 +24,7 @@ import {
   type ImageViewSnapshot,
   isImageViewCommand,
 } from "./image-view";
+import { createInformationMotion } from "./information-motion";
 import { createMainSwipe, type MainSwipeSnapshot } from "./main-swipe";
 import {
   createMediaResources,
@@ -149,6 +150,11 @@ export interface ViewerSnapshot {
   };
   readonly controlsVisible: boolean;
   readonly informationOpen: boolean;
+  readonly information: {
+    readonly visible: boolean;
+    readonly dragging: boolean;
+    readonly settling: boolean;
+  };
   readonly ratingEditable: boolean;
   readonly oCountEditable: boolean;
   readonly oCountWrite: RatingWriteSnapshot;
@@ -178,9 +184,11 @@ export interface ViewerSession {
   whenClosed(): Promise<void>;
   attachFilmstripDisplay(target: FilmstripDisplayTarget): () => void;
   attachImageDisplay(target: ImageDisplayTarget): () => void;
+  attachInformationDisplay(target: ProgressDisplayTarget): () => void;
   attachMainSwipeDisplay(target: ProgressDisplayTarget): () => void;
   attachFullscreenTarget(target: FullscreenTarget): () => void;
   attachVideoDisplay(target: HTMLElement): () => void;
+  handleInformationInput(input: ImageInput): "accepted" | "ignored" | "invalid";
   handleInput(input: ImageInput): "accepted" | "ignored" | "invalid";
   handleFilmstripInput(
     input: FilmstripInput,
@@ -342,6 +350,7 @@ export function createViewerController(
       let swipe: ReturnType<typeof createMainSwipe> | undefined;
       let swipeTarget: ProgressDisplayTarget | null = null;
       let swipeOrigin = 0;
+      let filmstripNative = false;
       const outgoingPoses = new Map<number, ImagePresentation>();
       const imageMotion = createImageMotion(browser.motion);
       const browserActions = createBrowserActions(() => {
@@ -367,6 +376,11 @@ export function createViewerController(
         }),
         controlsVisible: true,
         informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
+        information: {
+          visible: (browser.viewport?.().width ?? 0) >= 1024,
+          dragging: false,
+          settling: false,
+        },
         ratingEditable: writes.enabled,
         oCountEditable: writes.oCountEnabled,
         oCountWrite: writes.getSnapshot(
@@ -460,7 +474,7 @@ export function createViewerController(
             snapshot.controlsVisible &&
               snapshot.status === "open" &&
               ((browser.viewport?.().width ?? 0) >= 1024 ||
-                !snapshot.informationOpen),
+                !snapshot.information.visible),
             collection.imageAt,
             animateFilmstrip,
             snapshot.media.dimensions,
@@ -530,7 +544,6 @@ export function createViewerController(
         display: {
           render(position) {
             swipeTarget?.render(position);
-            filmstrip.presentShared(position - swipeOrigin);
           },
           animate(spring, done) {
             if (!swipeTarget?.animate)
@@ -545,11 +558,13 @@ export function createViewerController(
               const film = snapshot.filmstrip.visible
                 ? filmstrip.animateShared(filmSpring, () => {})
                 : null;
+              filmstripNative = film !== null;
               return {
                 currentTime: main.currentTime,
                 cancel() {
                   main.cancel();
                   film?.cancel();
+                  filmstripNative = false;
                 },
               };
             } catch (error) {
@@ -557,6 +572,10 @@ export function createViewerController(
               throw error;
             }
           },
+        },
+        observed(position, windowChanged) {
+          if (!filmstripNative || windowChanged)
+            filmstrip.presentShared(position - swipeOrigin);
         },
         begin() {
           swipeOrigin = snapshot.mainSwipe.coordinate;
@@ -587,10 +606,54 @@ export function createViewerController(
           animateFilmstrip = true;
         },
       });
+      const information = createInformationMotion({
+        boundary: browser.motion,
+        open: snapshot.informationOpen,
+        changed() {
+          const state = information.snapshot();
+          snapshot = Object.freeze({
+            ...snapshot,
+            informationOpen: state.open,
+            information: {
+              ...state,
+              visible:
+                (browser.viewport?.().width ?? 0) >= 1024
+                  ? state.open
+                  : state.visible,
+            },
+          });
+          collection.requireMetadata(state.visible);
+          publishSession();
+        },
+      });
+      const informationHeight = () => {
+        const height =
+          browser.viewport?.().height ?? snapshot.canvas?.height ?? 0;
+        return Math.max(1, Math.min(height, Math.max(height * 0.4, 420)));
+      };
       const input = createImageInput({
         boundary: browser.motion,
         settle: () => imageMotion.settle(),
         swipe,
+        information: {
+          eligible() {
+            const height = snapshot.canvas?.height ?? 0;
+            const size = snapshot.media.dimensions;
+            const zoom = snapshot.view.zoom;
+            const sideways = Math.abs(snapshot.view.rotation) % 180 === 90;
+            return (
+              height > 0 &&
+              !!size &&
+              zoom !== null &&
+              (sideways ? size.width : size.height) * zoom <= height + 1e-6
+            );
+          },
+          height: informationHeight,
+          begin: () => information.begin(),
+          move: (delta, velocity) => information.move(delta, velocity),
+          release: (velocity) => information.release(velocity),
+          interrupt: () => information.interrupt(),
+        },
         edges: () => {
           const width = snapshot.canvas?.width ?? 0;
           const size = snapshot.media.dimensions;
@@ -649,15 +712,14 @@ export function createViewerController(
         singleTap: () => {
           if (snapshot.status !== "open") return;
           const mobile = (browser.viewport?.().width ?? 0) < 1024;
+          if (mobile && snapshot.information.visible) {
+            information.set(false);
+            return;
+          }
           snapshot = Object.freeze({
             ...snapshot,
-            controlsVisible:
-              mobile && snapshot.informationOpen
-                ? snapshot.controlsVisible
-                : !snapshot.controlsVisible,
-            informationOpen: mobile ? false : snapshot.informationOpen,
+            controlsVisible: !snapshot.controlsVisible,
           });
-          collection.requireMetadata(snapshot.informationOpen);
           publishSession();
         },
       });
@@ -682,14 +744,30 @@ export function createViewerController(
           if (
             snapshot.status !== "open" ||
             !snapshot.filmstrip.visible ||
-            !input.allowCommand()
+            !input.allowCommand() ||
+            information.handling()
           ) {
             filmstripInput.discard();
             return "ignored";
           }
           return filmstripInput.handle(event);
         },
+        handleInformationInput: (event) => {
+          if (
+            snapshot.status !== "open" ||
+            (browser.viewport?.().width ?? 0) >= 1024
+          )
+            return "ignored";
+          if (
+            event.type === "pointerdown" &&
+            (!input.allowCommand() || information.handling())
+          )
+            return "ignored";
+          return information.handle(event, informationHeight());
+        },
         handleInput: (event) => {
+          if (information.handling() && event.type !== "interrupt")
+            return "ignored";
           filmstripInput.discard();
           if (
             snapshot.status !== "open" ||
@@ -701,6 +779,8 @@ export function createViewerController(
           return input.handle(event);
         },
         getSnapshot: () => snapshot,
+        attachInformationDisplay: (target) =>
+          snapshot.status === "open" ? information.attach(target) : () => {},
         attachMainSwipeDisplay(target) {
           if (snapshot.status !== "open") return () => {};
           swipeTarget = target;
@@ -747,7 +827,7 @@ export function createViewerController(
           if (
             command.type !== "close" &&
             command.type !== "measure-canvas" &&
-            !input.allowCommand()
+            (!input.allowCommand() || information.handling())
           )
             return "ignored";
           filmstripInput.discard();
@@ -890,12 +970,7 @@ export function createViewerController(
             return "accepted";
           }
           if (command.type === "toggle-information") {
-            snapshot = Object.freeze({
-              ...snapshot,
-              informationOpen: !snapshot.informationOpen,
-            });
-            collection.requireMetadata(snapshot.informationOpen);
-            publishSession();
+            information.set(!snapshot.informationOpen);
             return "accepted";
           }
           if (command.type === "select-filmstrip") {
@@ -941,6 +1016,7 @@ export function createViewerController(
           unsubscribeWheel?.();
           filmstripInput.dispose();
           input.dispose();
+          information.dispose();
           swipe?.dispose();
           swipeTarget = null;
           imageMotion.dispose();
