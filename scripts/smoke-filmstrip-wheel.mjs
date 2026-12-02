@@ -211,7 +211,7 @@ try {
     await screenshot("wide-wheel");
     phase = "native-cdp-wheel";
     const point = await evaluate(
-      "(() => {const r=document.querySelector('.glide-filmstrip-item[aria-current]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()",
+      `(() => {const r=(${filmstripBounds})(document.querySelector('.glide-filmstrip-item[aria-current]'));return {x:r.x+r.width/2,y:r.y+r.height/2};})()`,
     );
     await send("Input.dispatchMouseEvent", {
       type: "mouseWheel",
@@ -231,8 +231,8 @@ try {
     const gapPoint = await evaluate(`(() => {
       const nodes=[...document.querySelectorAll('.glide-filmstrip-item')];
       const selected=nodes.findIndex(node=>node.hasAttribute('aria-current'));
-      const a=nodes[selected].getBoundingClientRect();
-      const b=nodes[selected+1].getBoundingClientRect();
+      const a=(${filmstripBounds})(nodes[selected]);
+      const b=(${filmstripBounds})(nodes[selected+1]);
       const x=(a.right+b.left)/2;
       const y=b.top+b.height/2;
       return {x,y,hit:document.elementFromPoint(x,y)?.className};
