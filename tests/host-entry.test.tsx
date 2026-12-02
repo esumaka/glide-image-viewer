@@ -1787,3 +1787,55 @@ it.each([
   });
   client.stop();
 });
+
+it.each([
+  ["zh-CN", "拖动手柄收起信息"],
+  ["zh-TW", "拖動手柄收起資訊"],
+  ["en", "Drag handle to close information"],
+  ["ja", "Drag handle to close information"],
+])("binds the real information handle and localizes its action for %s", async (locale, label) => {
+  const host = createHost(locale);
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    viewport: () => ({ width: 390, height: 844 }),
+  });
+  const Page = hostPage(host);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(Page.element));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  await act(async () =>
+    controller
+      .getSession()
+      ?.dispatch({ type: "toggle-information", source: "button" }),
+  );
+  const handle = document.querySelector<HTMLElement>(
+    `.glide-drawer-handle[aria-label="${label}"]`,
+  );
+  expect(handle).not.toBeNull();
+  const pointer = (type: string, y: number) =>
+    Object.assign(
+      new MouseEvent(type, { bubbles: true, cancelable: true, clientY: y }),
+      { pointerId: 7, pointerType: "touch" },
+    );
+  await act(async () => {
+    document
+      .querySelector(".glide-information-scroll")
+      ?.dispatchEvent(pointer("pointerdown", 0));
+    window.dispatchEvent(pointer("pointermove", -400));
+    window.dispatchEvent(pointer("pointerup", -400));
+  });
+  expect(controller.getSession()?.getSnapshot().informationOpen).toBe(true);
+  await act(async () => handle?.dispatchEvent(pointer("pointerdown", 0)));
+  await act(async () =>
+    controller.getSession()?.handleInput({ type: "interrupt" }),
+  );
+  await act(async () => handle?.dispatchEvent(pointer("pointerdown", 0)));
+  await act(async () => window.dispatchEvent(pointer("pointermove", 100)));
+  await act(async () => window.dispatchEvent(pointer("pointerup", 100)));
+  expect(controller.getSession()?.getSnapshot().informationOpen).toBe(false);
+  expect(
+    document.querySelector<HTMLElement>(".glide-information-panel")?.hidden,
+  ).toBe(true);
+});
