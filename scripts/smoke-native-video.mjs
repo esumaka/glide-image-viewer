@@ -246,6 +246,8 @@ async function verifyControls() {
     key: "Enter",
     code: "Enter",
     windowsVirtualKeyCode: 13,
+    text: "\r",
+    unmodifiedText: "\r",
   });
   await send("Input.dispatchKeyEvent", {
     type: "keyUp",
@@ -329,6 +331,8 @@ async function verifyControls() {
     key: " ",
     code: "Space",
     windowsVirtualKeyCode: 32,
+    text: " ",
+    unmodifiedText: " ",
   });
   await send("Input.dispatchKeyEvent", {
     type: "keyUp",
@@ -351,7 +355,8 @@ async function verifyControls() {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  await command({ type: "toggle-information", source: "button" });
+  if (!(await evaluate(`${session}.getSnapshot().informationOpen`)))
+    await command({ type: "toggle-information", source: "button" });
   await delay(350);
   const wide = await state();
   assert.equal(wide.canvas.x, 330);
@@ -370,6 +375,7 @@ async function verifyControls() {
 try {
   await send("Runtime.enable");
   await send("Network.enable");
+  await send("Network.setCacheDisabled", { cacheDisabled: true });
   await send("Page.enable");
   await send("Page.bringToFront");
   await send("Emulation.setDeviceMetricsOverride", {
