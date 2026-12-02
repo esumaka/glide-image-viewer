@@ -60,6 +60,44 @@ it.each([
   const playButton =
     document.querySelector<HTMLButtonElement>(".glide-video-play");
   expect(playButton?.getAttribute("aria-label")).toBe(play);
+  const session = controller.getSession();
+  if (!session) throw new Error("Viewer session did not open");
+  await act(async () => {
+    session.dispatch({
+      type: "measure-canvas",
+      width: 800,
+      height: 600,
+      source: "layout",
+    });
+    session.handleInput({
+      type: "pointerdown",
+      pointerId: 1,
+      pointerType: "mouse",
+      x: 0,
+      y: 0,
+    });
+    session.handleInput({
+      type: "pointermove",
+      pointerId: 1,
+      pointerType: "mouse",
+      x: 20,
+      y: 0,
+    });
+    session.handleInput({
+      type: "pointerup",
+      pointerId: 1,
+      pointerType: "mouse",
+      x: 20,
+      y: 0,
+    });
+    playButton?.click();
+  });
+  expect(session.getSnapshot().media.video.active).toBe(false);
+  await act(async () => {
+    playButton?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+  });
   await act(async () => playButton?.click());
   expect(controller.getSession()?.getSnapshot().media.video.active).toBe(true);
   expect(document.querySelector(".glide-video-play")).toBeNull();
