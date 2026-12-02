@@ -15,6 +15,7 @@ import type {
   HostPatch,
   StashPluginApi,
 } from "../src/host/types";
+import type { VideoEvent } from "../src/native-video";
 import type { ViewerImage } from "../src/viewer-session";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -22,6 +23,63 @@ let root: Root | undefined;
 afterEach(async () => {
   await act(async () => root?.unmount());
   document.body.replaceChildren();
+});
+
+it.each([
+  ["zh-CN", "播放视频", "视频加载失败，点击重试", "暂不支持此视频格式"],
+  ["zh-TW", "播放影片", "影片載入失敗，點擊重試", "暫不支援此影片格式"],
+  [
+    "fr-FR",
+    "Play video",
+    "Video loading failed. Click to retry.",
+    "This video format is not supported.",
+  ],
+])("offers real video play and retry actions with a noninteractive unsupported message for %s", async (locale, play, failed, unsupported) => {
+  const host = createHost(locale);
+  let report: ((event: VideoEvent) => void) | undefined;
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    video: {
+      create(_url, next) {
+        report = next;
+        return { mount() {}, play: async () => {}, release() {} };
+      },
+    },
+  });
+  const page = hostPage(host, "video-ui", undefined, {
+    paths: { image: "/original.mp4" },
+    visual_files: [
+      { __typename: "VideoFile", width: 640, height: 360, video_codec: "h264" },
+    ],
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  const playButton =
+    document.querySelector<HTMLButtonElement>(".glide-video-play");
+  expect(playButton?.getAttribute("aria-label")).toBe(play);
+  await act(async () => playButton?.click());
+  expect(controller.getSession()?.getSnapshot().media.video.active).toBe(true);
+  expect(document.querySelector(".glide-video-play")).toBeNull();
+  await act(async () => report?.({ type: "error", unsupported: false }));
+  const retry = [
+    ...document.querySelectorAll<HTMLButtonElement>("button"),
+  ].find((node) => node.textContent === failed);
+  expect(retry).toBeDefined();
+  await act(async () => retry?.click());
+  expect(controller.getSession()?.getSnapshot().media.video.active).toBe(true);
+  await act(async () => report?.({ type: "error", unsupported: true }));
+  expect(
+    document.querySelector(".glide-media-feedback")?.textContent,
+  ).toContain(unsupported);
+  expect(
+    [...document.querySelectorAll("button")].some(
+      (node) => node.textContent === unsupported,
+    ),
+  ).toBe(false);
+  await act(async () => controller.getSession()?.close("unmount"));
 });
 
 function makeFilter(): HostFilterModel {

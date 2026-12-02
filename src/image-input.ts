@@ -64,6 +64,7 @@ export function createImageInput(options: {
     swipeDirection: number;
   };
   let pointer: Pointer | null = null;
+  let suppressActivation = false;
   let second: { id: number; latest: Point } | null = null;
   let pinch: { from: ImagePose; distance: number; anchor: Point } | null = null;
   const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -178,11 +179,13 @@ export function createImageInput(options: {
       if (input.type === "consume") {
         clearTap();
         if (pointer) return "ignored";
+        suppressActivation = false;
         stopInertia();
         return "accepted";
       }
       if (input.type === "interrupt") {
         interrupt();
+        suppressActivation = true;
         return "accepted";
       }
       if (
@@ -195,6 +198,7 @@ export function createImageInput(options: {
         )
           return "ignored";
         interrupt();
+        suppressActivation = true;
         return "accepted";
       }
       if (![input.x, input.y].every(Number.isFinite)) return "invalid";
@@ -222,6 +226,7 @@ export function createImageInput(options: {
           flush();
           clearTap();
           pointer.dragging = "free";
+          suppressActivation = true;
           second = { id: input.pointerId, latest: { x: input.x, y: input.y } };
           pinch = pose
             ? {
@@ -240,6 +245,7 @@ export function createImageInput(options: {
           return "accepted";
         }
         stopInertia();
+        suppressActivation = false;
         options.settle();
         samples = [];
         sample(input);
@@ -306,6 +312,7 @@ export function createImageInput(options: {
       const dx = input.x - pointer.start.x;
       const dy = input.y - pointer.start.y;
       if (!pointer.dragging && Math.hypot(dx, dy) >= 8) {
+        suppressActivation = true;
         const x = Math.abs(dx);
         const y = Math.abs(dy);
         pointer.dragging =
@@ -403,6 +410,7 @@ export function createImageInput(options: {
       clearTap();
       return true;
     },
+    allowActivation: () => !suppressActivation,
     dispose() {
       presentationGeneration++;
       unsubscribe?.();

@@ -35,6 +35,7 @@ import {
   type MetadataWriteBoundary,
   type RatingWriteSnapshot,
 } from "./metadata-writes";
+import type { VideoBoundary } from "./native-video";
 import type { ProgressDisplayTarget } from "./progress-motion";
 
 export type JsonValue =
@@ -179,6 +180,7 @@ export interface ViewerSession {
   attachImageDisplay(target: ImageDisplayTarget): () => void;
   attachMainSwipeDisplay(target: ProgressDisplayTarget): () => void;
   attachFullscreenTarget(target: FullscreenTarget): () => void;
+  attachVideoDisplay(target: HTMLElement): () => void;
   handleInput(input: ImageInput): "accepted" | "ignored" | "invalid";
   handleFilmstripInput(
     input: FilmstripInput,
@@ -186,6 +188,8 @@ export interface ViewerSession {
 }
 
 export type ViewerCommand =
+  | { readonly type: "play-video"; readonly source: "button" }
+  | { readonly type: "stop-video"; readonly source: "slideshow" }
   | {
       readonly type: "select-filmstrip";
       readonly position: number;
@@ -260,6 +264,7 @@ export interface ImageDataBoundary {
 }
 
 export interface BrowserLease {
+  readonly video?: VideoBoundary;
   readonly download?: OriginalDownloadBoundary;
   readonly metadata?: MetadataWriteBoundary;
   acquire(
@@ -330,7 +335,7 @@ export function createViewerController(
         active?.close("replaced");
         return { status: "accepted" };
       }
-      const media = createMediaResources(browser.thumbnail);
+      const media = createMediaResources(browser.thumbnail, browser.video);
       const view = createImageView();
       const filmstrip = createFilmstrip(browser.motion, () => publishSession());
       let animateFilmstrip = true;
@@ -672,6 +677,7 @@ export function createViewerController(
         filmstripInput.discard(),
       );
       const session: ViewerSession = {
+        attachVideoDisplay: media.attachVideoDisplay,
         handleFilmstripInput: (event) => {
           if (
             snapshot.status !== "open" ||
@@ -711,6 +717,13 @@ export function createViewerController(
         },
         dispatch(command) {
           if (snapshot.status !== "open") return "ignored";
+          if (
+            ["play-video", "retry-media", "retry-data"].includes(
+              command.type,
+            ) &&
+            !input.allowActivation()
+          )
+            return "ignored";
           if (command.type === "set-visible-media")
             return media.setVisibleMedia(command.imageIds);
           if (command.type === "set-originals-paused")
@@ -731,6 +744,8 @@ export function createViewerController(
           )
             return "ignored";
           filmstripInput.discard();
+          if (command.type === "play-video") return media.playVideo();
+          if (command.type === "stop-video") return media.stopVideo();
           if (command.type === "download-original") {
             const file = snapshot.image?.visual_files?.[0];
             const url = snapshot.image?.paths.image;
