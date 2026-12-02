@@ -168,7 +168,7 @@ export function createFilmstrip(
       x: x + (start ? start.x - initialX : 0) * (1 - progress),
       y: (start?.y ?? 0) * (1 - progress),
       width: normal + ((start?.width ?? normal) - normal) * (1 - progress),
-      opacity: at === nearestTouch(coordinate) ? 1 : 0.65,
+      opacity: 0.65,
     };
   };
   const touchItems = (time = boundary?.now() ?? duration) => {
