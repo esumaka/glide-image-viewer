@@ -1,31 +1,142 @@
-export interface FilmstripInput {
-  readonly type: "wheel";
-  readonly deltaX: number;
-  readonly deltaY: number;
-  readonly deltaMode: 0 | 1 | 2;
-  readonly wheelDeltaX?: number;
-  readonly wheelDeltaY?: number;
-  readonly ctrlKey?: boolean;
-  readonly metaKey?: boolean;
-}
+import type { ImageInput } from "./image-input";
+import type { ImageMotionBoundary } from "./image-motion";
 
-/** Owns wheel accumulation, not filmstrip geometry or animation. */
+export type FilmstripInput =
+  | Exclude<ImageInput, { readonly type: "wheel" }>
+  | {
+      readonly type: "wheel";
+      readonly deltaX: number;
+      readonly deltaY: number;
+      readonly deltaMode: 0 | 1 | 2;
+      readonly wheelDeltaX?: number;
+      readonly wheelDeltaY?: number;
+      readonly ctrlKey?: boolean;
+      readonly metaKey?: boolean;
+    };
+
+/** Owns touch recognition, wheel accumulation and the originals idle gate. */
 export function createFilmstripInput(options: {
   readonly width: () => number;
   readonly pauseOriginals: (paused: boolean) => void;
   readonly select: (direction: "next" | "previous") => void;
+  readonly boundary?: ImageMotionBoundary;
+  readonly stride: () => number;
+  readonly beginTouch: () => number;
+  readonly holdTouch: () => number | null;
+  readonly dragTouch: (coordinate: number) => number;
+  readonly endTouch: (immediate?: boolean) => boolean;
+  readonly releaseTouch: (velocity: number, done: () => void) => void;
 }) {
   let remainder = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let pointer: {
+    id: number;
+    x: number;
+    y: number;
+    origin: number;
+    resumed: boolean;
+    dragging: boolean;
+    lastX: number;
+    lastTime: number;
+    velocity: number;
+  } | null = null;
+  const now = () => options.boundary?.now() ?? Date.now();
+  const resume = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => options.pauseOriginals(false), 251);
+  };
   return {
-    discard() {
+    active: () => pointer !== null,
+    discard(immediate = false) {
       remainder = 0;
+      const ended = options.endTouch(immediate);
+      if (pointer || ended) {
+        pointer = null;
+        resume();
+      }
     },
     dispose() {
       clearTimeout(timer);
       remainder = 0;
+      pointer = null;
     },
     handle(event: FilmstripInput): "accepted" | "ignored" | "invalid" {
+      if (event.type !== "wheel") {
+        if (event.type === "consume") return "ignored";
+        if (
+          event.type === "interrupt" ||
+          event.type === "pointercancel" ||
+          event.type === "lostpointercapture"
+        ) {
+          if (
+            event.type !== "interrupt" &&
+            (!pointer || pointer.id !== event.pointerId)
+          )
+            return "ignored";
+          const hadPointer = pointer !== null;
+          pointer = null;
+          if (!options.endTouch(true) && !hadPointer) return "ignored";
+          resume();
+          return "accepted";
+        }
+        if (event.pointerType !== "touch") return "ignored";
+        if (![event.x, event.y].every(Number.isFinite)) return "invalid";
+        if (event.type === "pointerdown") {
+          if (pointer) return "ignored";
+          remainder = 0;
+          clearTimeout(timer);
+          options.pauseOriginals(true);
+          const coordinate = options.holdTouch();
+          pointer = {
+            id: event.pointerId,
+            x: event.x,
+            y: event.y,
+            origin: coordinate ?? 0,
+            resumed: coordinate !== null,
+            dragging: false,
+            lastX: event.x,
+            lastTime: now(),
+            velocity: 0,
+          };
+          return "accepted";
+        }
+        if (!pointer || pointer.id !== event.pointerId) return "ignored";
+        if (event.type === "pointerup") {
+          const released = pointer;
+          pointer = null;
+          if (released.dragging || released.resumed)
+            options.releaseTouch(
+              !released.dragging || now() - released.lastTime > 100
+                ? 0
+                : released.velocity,
+              resume,
+            );
+          else options.releaseTouch(0, resume);
+          return "accepted";
+        }
+        const delta = event.x - pointer.x;
+        const movement = pointer.dragging ? event.x - pointer.lastX : delta;
+        const elapsed = now() - pointer.lastTime;
+        if (elapsed > 0)
+          pointer.velocity =
+            (-(event.x - pointer.lastX) / options.stride() / elapsed) * 1000;
+        pointer.lastX = event.x;
+        pointer.lastTime = now();
+        if (
+          !pointer.dragging &&
+          Math.abs(delta) >= 8 &&
+          Math.abs(delta) >= Math.abs(event.y - pointer.y) * 1.2
+        ) {
+          pointer.dragging = true;
+          if (!pointer.resumed) pointer.origin = options.beginTouch();
+        }
+        if (pointer.dragging)
+          pointer.origin = options.dragTouch(
+            pointer.origin - movement / options.stride(),
+          );
+        return "accepted";
+      }
+      if (pointer) return "ignored";
       if (event.ctrlKey || event.metaKey) {
         remainder = 0;
         return "ignored";
@@ -36,9 +147,9 @@ export function createFilmstripInput(options: {
       const raw = horizontal ? event.deltaX : event.deltaY;
       const legacy = horizontal ? event.wheelDeltaX : event.wheelDeltaY;
       if (!raw) return "ignored";
+      options.endTouch();
       options.pauseOriginals(true);
-      clearTimeout(timer);
-      timer = setTimeout(() => options.pauseOriginals(false), 251);
+      resume();
       let steps: number;
       if (
         event.deltaMode === 0 &&

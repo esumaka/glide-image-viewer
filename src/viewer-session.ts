@@ -750,6 +750,17 @@ export function createViewerController(
         },
       });
       const filmstripInput = createFilmstripInput({
+        boundary: browser.motion,
+        stride: () => snapshot.filmstrip.height * 0.75 + snapshot.filmstrip.gap,
+        beginTouch: () =>
+          filmstrip.beginTouch((position) =>
+            collection.select({ type: "jump", position, source: "position" }),
+          ),
+        holdTouch: () => filmstrip.holdTouch(),
+        dragTouch: (coordinate) => filmstrip.dragTouch(coordinate),
+        endTouch: (immediate) => filmstrip.endTouch(immediate),
+        releaseTouch: (velocity, done) =>
+          filmstrip.releaseTouch(velocity, done),
         width: () => snapshot.canvas?.width ?? 0,
         pauseOriginals: (paused) => media.setOriginalsPaused(paused),
         select: (direction) => {
@@ -762,7 +773,7 @@ export function createViewerController(
         },
       });
       const unsubscribeWheel = browser.motion?.subscribeInterruption?.(() =>
-        filmstripInput.discard(),
+        filmstripInput.discard(true),
       );
       const session: ViewerSession = {
         attachVideoDisplay: media.attachVideoDisplay,
@@ -792,9 +803,12 @@ export function createViewerController(
           return information.handle(event, informationHeight());
         },
         handleInput: (event) => {
-          if (information.handling() && event.type !== "interrupt")
+          if (
+            (filmstripInput.active() || information.handling()) &&
+            event.type !== "interrupt"
+          )
             return "ignored";
-          filmstripInput.discard();
+          filmstripInput.discard(event.type === "interrupt");
           if (
             snapshot.status !== "open" ||
             (snapshot.media.video.active &&
@@ -855,7 +869,9 @@ export function createViewerController(
           if (
             command.type !== "close" &&
             command.type !== "measure-canvas" &&
-            (!input.allowCommand() || information.handling())
+            (!input.allowCommand() ||
+              filmstripInput.active() ||
+              information.handling())
           )
             return "ignored";
           filmstripInput.discard();

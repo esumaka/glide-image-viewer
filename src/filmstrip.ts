@@ -32,6 +32,7 @@ export interface FilmstripDisplayTarget {
     }[],
     spring: Spring,
     finish: () => void,
+    itemAt?: (position: number, offset: number) => FilmstripItem,
   ): { currentTime(): number; cancel(): void };
   animate?(
     from: readonly FilmstripItem[],
@@ -104,6 +105,136 @@ export function createFilmstrip(
   let position = 0;
   let stopped = false;
   let shared = false;
+  let touch: {
+    coordinate: number;
+    origin: number;
+    started: number;
+    from: Map<number, FilmstripItem>;
+    select: (position: number) => void;
+    inertia?: {
+      started: number;
+      from: number;
+      velocity: number;
+      duration: number;
+      target: number;
+      animation?: { currentTime(): number; cancel(): void };
+    };
+  } | null = null;
+  let touchDone: (() => void) | null = null;
+  let touchSnapping = false;
+  let touchImmediate = false;
+  const completeTouch = () => {
+    const done = touchDone;
+    touchDone = null;
+    touchSnapping = false;
+    done?.();
+  };
+  const nearestTouch = (coordinate: number) =>
+    Math.abs(coordinate - position) <= 0.5 ? position : Math.round(coordinate);
+  const snapTouch = (done?: () => void) => {
+    if (!touch) {
+      done?.();
+      return;
+    }
+    cancel();
+    touch = null;
+    committed = [];
+    touchSnapping = true;
+    touchDone = done ?? null;
+    changed();
+  };
+  let totalItems = 0;
+  let imageAt: (position: number) => ViewerImage | null = () => null;
+  const touchItem = (
+    at: number,
+    coordinate: number,
+    time: number,
+    state: NonNullable<typeof touch>,
+  ): FilmstripItem => {
+    const normal = snapshot.height * 0.75;
+    const stride = normal + snapshot.gap;
+    const progress = boundary?.reducedMotion()
+      ? 1
+      : eased(time - state.started);
+    const x = snapshot.center + (at - coordinate) * stride - normal / 2;
+    const initialX =
+      snapshot.center + (at - state.origin) * stride - normal / 2;
+    const start = state.from.get(at);
+    const image = imageAt(at);
+    return {
+      position: at,
+      imageId: image?.id ?? null,
+      title: image?.title ?? null,
+      x: x + (start ? start.x - initialX : 0) * (1 - progress),
+      y: (start?.y ?? 0) * (1 - progress),
+      width: normal + ((start?.width ?? normal) - normal) * (1 - progress),
+      opacity: at === nearestTouch(coordinate) ? 1 : 0.65,
+    };
+  };
+  const touchItems = (time = boundary?.now() ?? duration) => {
+    if (!touch) return rendered;
+    const normal = snapshot.height * 0.75;
+    const stride = normal + snapshot.gap;
+    const firstVisible =
+      Math.floor(touch.coordinate - (snapshot.center + normal / 2) / stride) +
+      1;
+    const lastVisible =
+      Math.ceil(touch.coordinate + (snapshot.center + normal / 2) / stride) - 1;
+    const items: FilmstripItem[] = [];
+    for (
+      let at = Math.max(1, firstVisible - 5);
+      at <= Math.min(totalItems, lastVisible + 5);
+      at++
+    ) {
+      items.push(touchItem(at, touch.coordinate, time, touch));
+    }
+    return items;
+  };
+  const presentTouch = (time?: number) => {
+    if (!touch) return;
+    const items = touchItems(time);
+    const windowChanged =
+      items.length !== snapshot.items.length ||
+      items.some(
+        (item, index) => item.position !== snapshot.items[index]?.position,
+      );
+    paint(items);
+    snapshot = Object.freeze({ ...snapshot, items: Object.freeze(items) });
+    if (windowChanged) changed();
+  };
+  const queueTouch = () => {
+    if (!boundary || frame !== null) return;
+    const identity = generation;
+    frame = boundary.requestFrame(() => {
+      frame = null;
+      if (identity !== generation || !touch) return;
+      const inertia = touch.inertia;
+      if (inertia) {
+        const elapsed = Math.min(
+          inertia.duration,
+          inertia.animation?.currentTime() ?? boundary.now() - inertia.started,
+        );
+        touch.coordinate =
+          inertia.from +
+          (inertia.velocity / 3) * (1 - Math.exp((-3 * elapsed) / 1000));
+        const next =
+          elapsed >= inertia.duration
+            ? inertia.target
+            : nearestTouch(touch.coordinate);
+        if (next !== position) touch.select(next);
+        presentTouch();
+        if (elapsed >= inertia.duration) {
+          const done = touchDone;
+          touchDone = null;
+          snapTouch(done ?? undefined);
+          return;
+        }
+      }
+      presentTouch();
+      if (touch.inertia || boundary.now() - touch.started < duration)
+        queueTouch();
+    });
+  };
   let sharedOrigin = 0;
   let sharedDelta = 0;
   let sharedTotal = 0;
@@ -163,17 +294,186 @@ export function createFilmstrip(
     frame = null;
     native?.animation.cancel();
     native = null;
+    touch?.inertia?.animation?.cancel();
+    if (touch?.inertia) touch.inertia.animation = undefined;
   };
   const finish = (notify = true) => {
     const extra = snapshot.items.length !== committed.length;
     cancel();
     paint(committed);
     snapshot = Object.freeze({ ...snapshot, items: committed });
+    completeTouch();
     if (notify && extra) changed();
   };
   const unsubscribe = boundary?.subscribeInterruption?.(() => finish());
+  const takeTouch = () => {
+    if (!touch) return;
+    const inertia = touch.inertia;
+    if (inertia?.animation) {
+      const elapsed = Math.min(
+        inertia.duration,
+        inertia.animation.currentTime(),
+      );
+      touch.coordinate =
+        inertia.from +
+        (inertia.velocity / 3) * (1 - Math.exp((-3 * elapsed) / 1000));
+      const next =
+        elapsed >= inertia.duration
+          ? inertia.target
+          : nearestTouch(touch.coordinate);
+      if (next !== position) touch.select(next);
+      presentTouch(inertia.started + elapsed);
+    }
+    cancel();
+    touch.inertia = undefined;
+  };
   return {
     getSnapshot: () => snapshot,
+    holdTouch() {
+      touchDone = null;
+      if (!touch) return null;
+      takeTouch();
+      touch.from = new Map(rendered.map((item) => [item.position, item]));
+      touch.origin = touch.coordinate;
+      touch.started = boundary?.now() ?? 0;
+      touchDone = null;
+      return touch.coordinate;
+    },
+    beginTouch(select: (position: number) => void) {
+      if (native)
+        paint(
+          interpolate(native.from, native.to, native.animation.currentTime()),
+        );
+      cancel();
+      touchDone = null;
+      touchSnapping = false;
+      const selected = rendered.find((item) => item.position === position);
+      const coordinate =
+        position +
+        (snapshot.center -
+          (selected ? selected.x + selected.width / 2 : snapshot.center)) /
+          (snapshot.height * 0.75 + snapshot.gap);
+      touch = {
+        coordinate,
+        origin: coordinate,
+        started: boundary?.now() ?? 0,
+        from: new Map(rendered.map((item) => [item.position, item])),
+        select,
+      };
+      queueTouch();
+      return coordinate;
+    },
+    dragTouch(coordinate: number) {
+      if (!touch) return coordinate;
+      touch.coordinate = Math.max(1, Math.min(totalItems, coordinate));
+      const nearest = nearestTouch(touch.coordinate);
+      if (nearest !== position) touch.select(nearest);
+      queueTouch();
+      return touch.coordinate;
+    },
+    endTouch(immediate = false) {
+      if (!touch && !touchSnapping) return false;
+      if (!touch) finish();
+      else {
+        takeTouch();
+        const done = touchDone;
+        touchDone = null;
+        touchImmediate = immediate;
+        snapTouch(done ?? undefined);
+        touchImmediate = false;
+      }
+      return true;
+    },
+    releaseTouch(velocity: number, done: () => void) {
+      if (!touch) {
+        if (touchSnapping) touchDone = done;
+        else done();
+        return;
+      }
+      const prediction = Math.max(
+        1,
+        Math.min(totalItems, touch.coordinate + velocity / 3),
+      );
+      const finalPosition =
+        Math.abs((prediction % 1) - 0.5) < 1e-9 &&
+        Math.abs(prediction - position) > 0.5
+          ? velocity > 0
+            ? Math.floor(prediction)
+            : Math.ceil(prediction)
+          : nearestTouch(prediction);
+      if (
+        !boundary ||
+        boundary.reducedMotion() ||
+        !velocity ||
+        finalPosition === position
+      ) {
+        snapTouch(done);
+        return;
+      }
+      const edge = finalPosition - Math.sign(velocity) * 0.5;
+      const seconds =
+        -Math.log(1 - ((edge - touch.coordinate) * 3) / velocity) / 3;
+      touch.inertia = {
+        started: boundary.now(),
+        from: touch.coordinate,
+        velocity,
+        duration: Math.max(0, seconds * 1000),
+        target: finalPosition,
+      };
+      touchDone = done;
+      if (target?.animateProgress && touch.inertia.duration > 0) {
+        const state = touch;
+        const inertia = touch.inertia;
+        const sample = (time: number) => ({
+          position:
+            inertia.from +
+            (velocity / 3) *
+              (1 - Math.exp((-3 * Math.min(time, inertia.duration)) / 1000)),
+          velocity:
+            velocity * Math.exp((-3 * Math.min(time, inertia.duration)) / 1000),
+        });
+        const end = sample(inertia.duration).position;
+        const trajectory: Spring = {
+          duration: inertia.duration,
+          low: Math.min(inertia.from, end),
+          high: Math.max(inertia.from, end),
+          easing: "linear(0, 1)",
+          sample,
+        };
+        const frames: { offset: number; items: readonly FilmstripItem[] }[] = [
+          { offset: 0, items: rendered },
+        ];
+        for (let time = 8; time < inertia.duration; time += 8)
+          frames.push({ offset: time / inertia.duration, items: [] });
+        frames.push({ offset: 1, items: [] });
+        try {
+          const identity = generation;
+          inertia.animation = target.animateProgress(
+            frames,
+            trajectory,
+            () => {
+              if (generation !== identity || touch !== state) return;
+              state.coordinate = end;
+              if (position !== inertia.target) state.select(inertia.target);
+              presentTouch();
+              const done = touchDone;
+              touchDone = null;
+              snapTouch(done ?? undefined);
+            },
+            (at, offset) =>
+              touchItem(
+                at,
+                sample(offset * inertia.duration).position,
+                inertia.started + offset * inertia.duration,
+                state,
+              ),
+          );
+        } catch {
+          presentTouch();
+        }
+      }
+      queueTouch();
+    },
     beginShared(origin: number, total: number) {
       if (native)
         paint(
@@ -249,7 +549,7 @@ export function createFilmstrip(
       width: number,
       wide: boolean,
       visible: boolean,
-      imageAt: (position: number) => ViewerImage | null,
+      imageAtPosition: (position: number) => ViewerImage | null,
       animate = true,
       currentDimensions: {
         readonly width: number;
@@ -261,6 +561,13 @@ export function createFilmstrip(
         (shared && snapshot.visible === (visible && total > 1 && width > 0))
       )
         return snapshot;
+      totalItems = total;
+      imageAt = imageAtPosition;
+      if (touch) {
+        position = nextPosition;
+        presentTouch();
+        return snapshot;
+      }
       const height = wide ? 56 : 46;
       const gap = wide ? 8 : 6;
       const lift = wide ? 8 : 6;
@@ -394,6 +701,7 @@ export function createFilmstrip(
       }
       if (
         !animate ||
+        touchImmediate ||
         layoutChanged ||
         !from.length ||
         !items.length ||
@@ -403,6 +711,7 @@ export function createFilmstrip(
         Math.abs(nextPosition - previousPosition) * (normal + gap) > width
       ) {
         paint(committed);
+        completeTouch();
         return snapshot;
       }
       const retained = from.filter(
@@ -462,6 +771,8 @@ export function createFilmstrip(
     dispose() {
       if (stopped) return;
       stopped = true;
+      touch = null;
+      touchDone = null;
       cancel();
       unsubscribe?.();
       committed = [];
