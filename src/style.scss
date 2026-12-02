@@ -202,6 +202,13 @@
   .glide-main-canvas:active { cursor: grabbing; }
   .glide-main-media { pointer-events: none; }
   .glide-main-page { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .glide-video-host, .glide-video-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  .glide-video-overlay { z-index: 4; }
+  .glide-native-video { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; pointer-events: auto; touch-action: auto; cursor: auto; }
+  .glide-video-play { border: 0; padding: 0; pointer-events: auto; cursor: pointer; }
+  .glide-video-play:hover { background: rgba(45, 46, 49, .45); color: #fff; }
+  .glide-video-play:active { background: rgba(45, 46, 49, .5); }
+  .glide-video-play:focus-visible { outline: 2px solid #64b5f6; outline-offset: 2px; }
   .glide-top-toolbar-wrapper, .glide-nav-zone { transition: opacity .26s cubic-bezier(.16, 1, .3, 1), transform .26s cubic-bezier(.16, 1, .3, 1), visibility .26s; }
   &.glide-controls-hidden {
     .glide-top-toolbar-wrapper, .glide-nav-zone { opacity: 0; visibility: hidden; pointer-events: none; }

@@ -1,6 +1,7 @@
 import type { BrowserLease, CloseReason } from "../viewer-session";
 
 import { createBrowserDownloadBoundary } from "./capabilities";
+import { createBrowserVideoBoundary } from "./video";
 
 const historyKey = "__glideImageViewer";
 
@@ -9,6 +10,7 @@ export function createBrowserLease(
   events: EventTarget,
 ): BrowserLease {
   return {
+    video: createBrowserVideoBoundary(document),
     download: createBrowserDownloadBoundary(document),
     viewport: () => ({
       width: document.defaultView?.innerWidth ?? 0,
@@ -81,6 +83,23 @@ export function createBrowserLease(
         )
           return;
         const target = event.target;
+        if (
+          target instanceof window.Element &&
+          target.closest("video") &&
+          [
+            " ",
+            "Enter",
+            "ArrowLeft",
+            "ArrowRight",
+            "ArrowUp",
+            "ArrowDown",
+            "Home",
+            "End",
+            "PageUp",
+            "PageDown",
+          ].includes(event.key)
+        )
+          return;
         if (
           target instanceof window.Element &&
           target.closest(

@@ -18,6 +18,13 @@ export function bindCanvasInput(node: HTMLElement, session: ViewerSession) {
   const consume = (event: Event) => {
     if (control(event)) session.handleInput({ type: "consume" });
   };
+  const consumeKey = (event: Event) => {
+    if (
+      event instanceof window.KeyboardEvent &&
+      (event.key === "Enter" || event.key === " ")
+    )
+      consume(event);
+  };
   const down = (event: PointerEvent) => {
     if (control(event)) return;
     rect = node.getBoundingClientRect();
@@ -88,6 +95,7 @@ export function bindCanvasInput(node: HTMLElement, session: ViewerSession) {
     event.preventDefault();
   };
   surface.addEventListener("pointerdown", consume, true);
+  surface.addEventListener("keydown", consumeKey, true);
   node.addEventListener("pointerdown", down);
   node.addEventListener("wheel", wheel, { passive: false });
   window.addEventListener("pointermove", update, { passive: false });
@@ -96,6 +104,7 @@ export function bindCanvasInput(node: HTMLElement, session: ViewerSession) {
   node.addEventListener("lostpointercapture", cancel);
   return () => {
     surface.removeEventListener("pointerdown", consume, true);
+    surface.removeEventListener("keydown", consumeKey, true);
     node.removeEventListener("pointerdown", down);
     node.removeEventListener("wheel", wheel);
     window.removeEventListener("pointermove", update);

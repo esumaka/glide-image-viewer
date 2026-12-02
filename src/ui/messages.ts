@@ -96,6 +96,9 @@ const english = {
   mediaFailed: "Image loading failed. Click to retry.",
   noFile: "No file is available for this image",
   video: "Video",
+  playVideo: "Play video",
+  videoFailed: "Video loading failed. Click to retry.",
+  videoUnsupported: "This video format is not supported.",
   fallback:
     "The image viewer could not verify this list or the required host capabilities. Opening the Stash preview instead.",
 };
@@ -195,6 +198,9 @@ const simplified: typeof english = {
   mediaFailed: "图片加载失败，点击重试",
   noFile: "此图片没有可用文件",
   video: "视频",
+  playVideo: "播放视频",
+  videoFailed: "视频加载失败，点击重试",
+  videoUnsupported: "暂不支持此视频格式",
   fallback:
     "图片浏览器无法确认此列表上下文或所需的宿主能力，已改用 Stash 原预览。",
 };
@@ -294,6 +300,9 @@ const traditional: typeof english = {
   mediaFailed: "圖片載入失敗，點擊重試",
   noFile: "此圖片沒有可用檔案",
   video: "影片",
+  playVideo: "播放影片",
+  videoFailed: "影片載入失敗，點擊重試",
+  videoUnsupported: "暫不支援此影片格式",
   fallback:
     "圖片瀏覽器無法確認此清單內容或所需的宿主功能，已改用 Stash 原預覽。",
 };
