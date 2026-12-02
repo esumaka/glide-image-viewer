@@ -36,6 +36,7 @@ const english = {
   showExtension: "Show extended toolbar",
   information: "Information",
   closeInformation: "Close panel",
+  dragInformation: "Drag handle to close information",
   date: "Date",
   resolution: "Resolution",
   fileSize: "File size",
@@ -95,6 +96,9 @@ const english = {
   mediaFailed: "Image loading failed. Click to retry.",
   noFile: "No file is available for this image",
   video: "Video",
+  playVideo: "Play video",
+  videoFailed: "Video loading failed. Click to retry.",
+  videoUnsupported: "This video format is not supported.",
   fallback:
     "The image viewer could not verify this list or the required host capabilities. Opening the Stash preview instead.",
 };
@@ -135,6 +139,7 @@ const simplified: typeof english = {
   showExtension: "显示扩展工具栏",
   information: "信息",
   closeInformation: "关闭面板",
+  dragInformation: "拖动手柄收起信息",
   date: "日期",
   resolution: "分辨率",
   fileSize: "文件大小",
@@ -193,6 +198,9 @@ const simplified: typeof english = {
   mediaFailed: "图片加载失败，点击重试",
   noFile: "此图片没有可用文件",
   video: "视频",
+  playVideo: "播放视频",
+  videoFailed: "视频加载失败，点击重试",
+  videoUnsupported: "暂不支持此视频格式",
   fallback:
     "图片浏览器无法确认此列表上下文或所需的宿主能力，已改用 Stash 原预览。",
 };
@@ -233,6 +241,7 @@ const traditional: typeof english = {
   showExtension: "顯示擴充工具列",
   information: "資訊",
   closeInformation: "關閉面板",
+  dragInformation: "拖動手柄收起資訊",
   date: "日期",
   resolution: "解析度",
   fileSize: "檔案大小",
@@ -291,6 +300,9 @@ const traditional: typeof english = {
   mediaFailed: "圖片載入失敗，點擊重試",
   noFile: "此圖片沒有可用檔案",
   video: "影片",
+  playVideo: "播放影片",
+  videoFailed: "影片載入失敗，點擊重試",
+  videoUnsupported: "暫不支援此影片格式",
   fallback:
     "圖片瀏覽器無法確認此清單內容或所需的宿主功能，已改用 Stash 原預覽。",
 };

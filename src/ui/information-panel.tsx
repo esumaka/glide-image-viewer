@@ -5,6 +5,10 @@ import IconChevronUp from "@tabler/icons-react/dist/esm/icons/IconChevronUp.mjs"
 import IconExternalLink from "@tabler/icons-react/dist/esm/icons/IconExternalLink.mjs";
 import IconX from "@tabler/icons-react/dist/esm/icons/IconX.mjs";
 import type { MouseEvent, ReactNode } from "react";
+import {
+  bindInformationHandle,
+  createBrowserInformationDisplay,
+} from "../host/information";
 import type { StashPluginApi } from "../host/types";
 import type {
   ViewerGallery,
@@ -172,6 +176,20 @@ export function createInformationPanel(api: StashPluginApi) {
     readonly locale: string;
   }) {
     const messages = messagesFor(locale);
+    const panel = React.useRef<HTMLElement>(null);
+    const handle = React.useRef<HTMLButtonElement>(null);
+    React.useLayoutEffect(() => {
+      const node = panel.current;
+      return node
+        ? session.attachInformationDisplay(
+            createBrowserInformationDisplay(node),
+          )
+        : undefined;
+    }, [session]);
+    React.useLayoutEffect(() => {
+      const node = handle.current;
+      return node ? bindInformationHandle(node, session) : undefined;
+    }, [session]);
     const history = api.libraries.ReactRouterDOM?.useHistory();
     const configuration = api.utils?.StashService.useConfiguration?.();
     const decimal =
@@ -231,14 +249,28 @@ export function createInformationPanel(api: StashPluginApi) {
     return (
       <aside
         className="glide-information-panel"
+        ref={panel}
+        data-glide-pointer-owner="information"
         aria-label={messages.information}
-        hidden={!snapshot.informationOpen}
+        hidden={!snapshot.information.visible}
         onWheel={(event) => event.stopPropagation()}
         onTouchMove={(event) => event.stopPropagation()}
       >
-        <div className="glide-drawer-handle" aria-hidden="true">
+        <button
+          type="button"
+          className="glide-drawer-handle"
+          ref={handle}
+          aria-label={messages.dragInformation}
+          onClick={(event) => {
+            if (event.detail === 0)
+              session.dispatch({
+                type: "toggle-information",
+                source: "button",
+              });
+          }}
+        >
           <span />
-        </div>
+        </button>
         <div className="glide-information-content">
           <header className="glide-information-header">
             <div className="glide-information-title-row">

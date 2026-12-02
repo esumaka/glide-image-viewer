@@ -8,6 +8,7 @@ export function createBrowserMainSwipeDisplay() {
   let logical = 0;
   let rendered = 0;
   let feedback: HTMLElement | null = null;
+  let overlay: HTMLElement | null = null;
   let active: {
     spring: Spring;
     effects: Map<HTMLElement, Animation>;
@@ -39,6 +40,7 @@ export function createBrowserMainSwipeDisplay() {
       for (const [coordinate, node] of nodes)
         node.style.transform = transform(coordinate, progress);
       if (feedback) feedback.style.transform = transform(logical, progress);
+      if (overlay) overlay.style.transform = transform(logical, progress);
     },
     animate(spring, finish) {
       const effects = new Map<HTMLElement, Animation>();
@@ -46,6 +48,7 @@ export function createBrowserMainSwipeDisplay() {
         for (const [coordinate, node] of nodes)
           effects.set(node, start(node, coordinate, spring));
         if (feedback) effects.set(feedback, start(feedback, logical, spring));
+        if (overlay) effects.set(overlay, start(overlay, logical, spring));
         // Feedback stays mounted while the finite page window moves.
         const clock =
           (feedback ? effects.get(feedback) : null) ??
@@ -100,6 +103,10 @@ export function createBrowserMainSwipeDisplay() {
     },
     feedback(node: HTMLElement | null) {
       feedback = node;
+      if (node) node.style.transform = transform(logical, rendered);
+    },
+    overlay(node: HTMLElement | null) {
+      overlay = node;
       if (node) node.style.transform = transform(logical, rendered);
     },
   };

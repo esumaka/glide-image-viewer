@@ -236,6 +236,7 @@ export function createFilmstrip(
     });
   };
   let sharedOrigin = 0;
+  let sharedDelta = 0;
   let sharedTotal = 0;
   let sharedStart: readonly FilmstripItem[] = [];
   let sharedLayout: ((selected: number) => readonly FilmstripItem[]) | null =
@@ -480,13 +481,14 @@ export function createFilmstrip(
         );
       cancel();
       shared = true;
+      sharedDelta = 0;
       sharedOrigin = origin;
       sharedTotal = total;
       sharedStart = rendered;
     },
     retargetShared(nextPosition: number, total: number, direction: number) {
       if (!sharedLayout) return;
-      if ((nextPosition - position) * direction < 0) {
+      if (snapshot.visible && (nextPosition - position) * direction < 0) {
         paint(sharedWindow(sharedLayout(nextPosition)));
       }
       position = nextPosition;
@@ -495,6 +497,8 @@ export function createFilmstrip(
     },
     presentShared(delta: number) {
       if (!shared) return;
+      sharedDelta = delta;
+      if (!snapshot.visible) return;
       const items = sharedItems(delta);
       paint(items);
       if (
@@ -552,7 +556,11 @@ export function createFilmstrip(
         readonly height: number;
       } | null = null,
     ) {
-      if (stopped || shared) return snapshot;
+      if (
+        stopped ||
+        (shared && snapshot.visible === (visible && total > 1 && width > 0))
+      )
+        return snapshot;
       totalItems = total;
       imageAt = imageAtPosition;
       if (touch) {
@@ -632,6 +640,7 @@ export function createFilmstrip(
           list.push(itemAt(at, chosen));
         return list;
       };
+      if (shared) sharedStart = sharedLayout(sharedOrigin);
       const geometryChanged =
         items.length !== committed.length ||
         items.some((item, index) => {
@@ -682,6 +691,14 @@ export function createFilmstrip(
         bottom: wide ? 15 : 12,
         items: committed,
       });
+      if (shared) {
+        paint(shown ? sharedItems(sharedDelta) : []);
+        snapshot = Object.freeze({
+          ...snapshot,
+          items: Object.freeze(rendered),
+        });
+        return snapshot;
+      }
       if (
         !animate ||
         touchImmediate ||

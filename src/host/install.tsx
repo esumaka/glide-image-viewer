@@ -3,6 +3,7 @@ import IconChevronDown from "@tabler/icons-react/dist/esm/icons/IconChevronDown.
 import IconChevronLeft from "@tabler/icons-react/dist/esm/icons/IconChevronLeft.mjs";
 import IconChevronRight from "@tabler/icons-react/dist/esm/icons/IconChevronRight.mjs";
 import IconInfoCircle from "@tabler/icons-react/dist/esm/icons/IconInfoCircle.mjs";
+import IconPlayerPlay from "@tabler/icons-react/dist/esm/icons/IconPlayerPlay.mjs";
 import IconX from "@tabler/icons-react/dist/esm/icons/IconX.mjs";
 import type { ReactNode } from "react";
 import placeholderSvg from "../assets/placeholder-main.svg?raw";
@@ -273,6 +274,11 @@ export function installImageViewer(
     const messages = messagesFor(locale);
     const viewer = React.useRef<HTMLDivElement>(null);
     const canvas = React.useRef<HTMLDivElement>(null);
+    const videoHost = React.useRef<HTMLDivElement>(null);
+    React.useLayoutEffect(() => {
+      if (videoHost.current)
+        return session.attachVideoDisplay(videoHost.current);
+    }, [session]);
     React.useLayoutEffect(() => {
       if (viewer.current)
         return session.attachFullscreenTarget(
@@ -436,6 +442,41 @@ export function installImageViewer(
               ))
             )}
             <div
+              className="glide-video-host"
+              ref={videoHost}
+              aria-busy={snapshot.media.video.status === "loading"}
+              style={{
+                bottom: snapshot.filmstrip.visible
+                  ? `calc(${snapshot.filmstrip.height + snapshot.filmstrip.lift + snapshot.filmstrip.bottom + 12}px + env(safe-area-inset-bottom, 0px))`
+                  : undefined,
+              }}
+            />
+            <div
+              className="glide-video-overlay"
+              ref={swipeDisplay.overlay}
+              style={{
+                visibility: snapshot.mainSwipe.committed ? "hidden" : undefined,
+              }}
+            >
+              {showMedia &&
+              snapshot.media.kind === "video" &&
+              snapshot.image?.paths.image &&
+              snapshot.media.video.status === "idle" ? (
+                <button
+                  className="glide-video-play glide-nav-icon"
+                  type="button"
+                  aria-label={messages.playVideo}
+                  title={messages.playVideo}
+                  disabled={snapshot.status !== "open"}
+                  onClick={() =>
+                    session.dispatch({ type: "play-video", source: "button" })
+                  }
+                >
+                  <IconPlayerPlay size={25} stroke={1.8} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+            <div
               className="glide-media-feedback"
               ref={swipeDisplay.feedback}
               style={{
@@ -517,11 +558,33 @@ export function installImageViewer(
                 </output>
               ) : null}
               {showMedia &&
-              !retries.length &&
               snapshot.media.kind === "video" &&
-              snapshot.media.status === "ready" ? (
+              snapshot.media.video.status === "failed" ? (
+                <button
+                  className="glide-media-message glide-retry-message"
+                  type="button"
+                  disabled={snapshot.status !== "open"}
+                  onClick={() =>
+                    session.dispatch({ type: "play-video", source: "button" })
+                  }
+                >
+                  {messages.videoFailed}
+                </button>
+              ) : null}
+              {snapshot.media.video.retrying ? (
+                <button
+                  className="glide-media-message glide-retry-message"
+                  type="button"
+                  disabled
+                >
+                  {messages.retrying}
+                </button>
+              ) : null}
+              {showMedia &&
+              snapshot.media.kind === "video" &&
+              snapshot.media.video.status === "unsupported" ? (
                 <output className="glide-media-message">
-                  {messages.video}
+                  {messages.videoUnsupported}
                 </output>
               ) : null}
             </div>

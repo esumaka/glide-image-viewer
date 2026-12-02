@@ -20,6 +20,7 @@ export function createMainSwipe(options: {
   begin(): void;
   changed(): void;
   end(): void;
+  observed?(position: number, windowChanged: boolean): void;
 }) {
   let logical = 0;
   let dragging = false;
@@ -50,6 +51,7 @@ export function createMainSwipe(options: {
     },
     (position) => {
       const page = Math.floor(position);
+      options.observed?.(position, page !== windowPage);
       if (page === windowPage) return;
       windowPage = page;
       options.display.render(position);

@@ -33,6 +33,14 @@ export function createImageInput(options: {
   readonly settle: () => void;
   readonly pose: () => ImagePose | null;
   readonly edges?: () => { previous: boolean; next: boolean; width: number };
+  readonly information?: {
+    eligible(): boolean;
+    height(): number;
+    begin(): void;
+    move(delta: number, velocity: number): void;
+    release(velocity: number): void;
+    interrupt(): void;
+  };
   readonly swipe?: {
     busy(): boolean;
     begin(): void;
@@ -60,10 +68,13 @@ export function createImageInput(options: {
     dragging: false | "x" | "y" | "free";
     edges: { previous: boolean; next: boolean; width: number } | null;
     swiping: boolean;
+    information: boolean;
+    verticalEligible: boolean;
     takeover: boolean;
     swipeDirection: number;
   };
   let pointer: Pointer | null = null;
+  let suppressActivation = false;
   let second: { id: number; latest: Point } | null = null;
   let pinch: { from: ImagePose; distance: number; anchor: Point } | null = null;
   const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -168,6 +179,7 @@ export function createImageInput(options: {
     pinch = null;
     samples = [];
     options.swipe?.interrupt();
+    options.information?.interrupt();
     options.settle();
     options.publish();
   };
@@ -178,11 +190,13 @@ export function createImageInput(options: {
       if (input.type === "consume") {
         clearTap();
         if (pointer) return "ignored";
+        suppressActivation = false;
         stopInertia();
         return "accepted";
       }
       if (input.type === "interrupt") {
         interrupt();
+        suppressActivation = true;
         return "accepted";
       }
       if (
@@ -195,6 +209,7 @@ export function createImageInput(options: {
         )
           return "ignored";
         interrupt();
+        suppressActivation = true;
         return "accepted";
       }
       if (![input.x, input.y].every(Number.isFinite)) return "invalid";
@@ -216,12 +231,14 @@ export function createImageInput(options: {
             pointer.id === input.pointerId ||
             second ||
             pointer.swiping ||
+            pointer.information ||
             pointer.takeover
           )
             return "ignored";
           flush();
           clearTap();
           pointer.dragging = "free";
+          suppressActivation = true;
           second = { id: input.pointerId, latest: { x: input.x, y: input.y } };
           pinch = pose
             ? {
@@ -240,6 +257,7 @@ export function createImageInput(options: {
           return "accepted";
         }
         stopInertia();
+        suppressActivation = false;
         options.settle();
         samples = [];
         sample(input);
@@ -253,6 +271,9 @@ export function createImageInput(options: {
           edges:
             input.pointerType === "touch" ? (options.edges?.() ?? null) : null,
           swiping: false,
+          information: false,
+          verticalEligible:
+            input.pointerType === "touch" && !!options.information?.eligible(),
           takeover: input.pointerType === "touch" && !!options.swipe?.busy(),
           swipeDirection: 0,
         };
@@ -290,6 +311,8 @@ export function createImageInput(options: {
             dragging: "free",
             edges: null,
             swiping: false,
+            information: false,
+            verticalEligible: false,
             takeover: false,
             swipeDirection: 0,
           };
@@ -306,6 +329,7 @@ export function createImageInput(options: {
       const dx = input.x - pointer.start.x;
       const dy = input.y - pointer.start.y;
       if (!pointer.dragging && Math.hypot(dx, dy) >= 8) {
+        suppressActivation = true;
         const x = Math.abs(dx);
         const y = Math.abs(dy);
         pointer.dragging =
@@ -330,6 +354,24 @@ export function createImageInput(options: {
           ? (lastSample.x - firstSample.x) /
             ((lastSample.time - firstSample.time) / 1000)
           : 0;
+      const velocityY =
+        firstSample &&
+        lastSample &&
+        lastSample.time - firstSample.time >= 8 &&
+        lastSample.time - firstSample.time <= 90
+          ? (lastSample.y - firstSample.y) /
+            ((lastSample.time - firstSample.time) / 1000)
+          : 0;
+      if (
+        pointer.dragging === "y" &&
+        !pointer.information &&
+        pointer.verticalEligible &&
+        dy < 0 &&
+        !pointer.takeover
+      ) {
+        pointer.information = true;
+        options.information?.begin();
+      }
       if (
         pointer.dragging === "x" &&
         !pointer.swiping &&
@@ -341,7 +383,10 @@ export function createImageInput(options: {
         pointer.swipeDirection = Math.sign(dx);
         options.swipe?.begin();
       }
-      if (pointer.swiping && pointer.edges) {
+      if (pointer.information) {
+        const height = options.information?.height() ?? 1;
+        options.information?.move(-dy / height, -velocityY / height);
+      } else if (pointer.swiping && pointer.edges) {
         const allowed = pointer.takeover || dx * pointer.swipeDirection >= 0;
         options.swipe?.move(
           allowed ? dx / pointer.edges.width : 0,
@@ -359,11 +404,20 @@ export function createImageInput(options: {
       const dragged = pointer.dragging;
       const touch = pointer.type === "touch";
       const swiping = pointer.swiping;
+      const information = pointer.information;
       const takeover = pointer.takeover;
       const width = pointer.edges?.width ?? 1;
       const releaseVelocity =
         !takeover && dx * pointer.swipeDirection < 0 ? 0 : velocity;
       pointer = null;
+      if (information) {
+        flush();
+        options.information?.release(
+          -velocityY / (options.information.height() || 1),
+        );
+        options.publish();
+        return "accepted";
+      }
       if (swiping) {
         flush();
         options.swipe?.release(releaseVelocity / width);
@@ -403,6 +457,7 @@ export function createImageInput(options: {
       clearTap();
       return true;
     },
+    allowActivation: () => !suppressActivation,
     dispose() {
       presentationGeneration++;
       unsubscribe?.();

@@ -628,6 +628,9 @@ it("keeps filmstrip selection and geometry through native fullscreen, downloads 
   const root = document.body.appendChild(document.createElement("div"));
   let element: Element | null = null;
   let width = 1024;
+  let time = 0;
+  let sequence = 0;
+  const frames = new Map<number, () => void>();
   let finishExit: (() => void) | null = null;
   Object.defineProperty(document, "fullscreenElement", {
     configurable: true,
@@ -662,9 +665,14 @@ it("keeps filmstrip selection and geometry through native fullscreen, downloads 
     download: (file) => downloads.push(file),
     viewport: () => ({ width, height: 800 }),
     motion: {
-      now: () => 0,
-      requestFrame: () => 0,
-      cancelFrame() {},
+      now: () => time,
+      requestFrame(callback) {
+        frames.set(++sequence, callback);
+        return sequence;
+      },
+      cancelFrame(id) {
+        frames.delete(id);
+      },
       reducedMotion: () => false,
     },
   });
@@ -722,6 +730,11 @@ it("keeps filmstrip selection and geometry through native fullscreen, downloads 
     items: [],
   });
   session.dispatch({ type: "toggle-information", source: "button" });
+  expect(session.getSnapshot().filmstrip.visible).toBe(false);
+  time = 2000;
+  const pending = [...frames.values()];
+  frames.clear();
+  for (const callback of pending) callback();
   const selected = session
     .getSnapshot()
     .filmstrip.items.find((item) => item.position === 2);

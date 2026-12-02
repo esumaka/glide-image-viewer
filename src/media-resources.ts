@@ -1,4 +1,9 @@
 import { readImageDimensions } from "./image-dimensions";
+import {
+  createNativeVideo,
+  type VideoBoundary,
+  type VideoSnapshot,
+} from "./native-video";
 import type { ViewerImage } from "./viewer-session";
 
 export interface DecodedThumbnail {
@@ -22,6 +27,7 @@ export interface MediaLoadSnapshot {
   readonly failure: "download" | "decode" | "timeout" | "budget" | null;
 }
 export interface MediaSnapshot {
+  readonly video: VideoSnapshot;
   readonly status: ResourceStatus;
   readonly url: string | null;
   readonly display: "placeholder" | "thumbnail" | "original";
@@ -46,6 +52,7 @@ export interface MediaSnapshot {
     readonly status: ResourceStatus;
   }[];
   readonly resources: {
+    readonly activeVideoPlayers: number;
     readonly thumbnailBytes: number;
     readonly thumbnailDecodedBytes: number;
     readonly originalBytes: number;
@@ -126,7 +133,10 @@ function dimensions(width?: number, height?: number) {
     : null;
 }
 
-export function createMediaResources(boundary?: ThumbnailBoundary) {
+export function createMediaResources(
+  boundary?: ThumbnailBoundary,
+  videoBoundary?: VideoBoundary,
+) {
   const listeners = new Set<() => void>();
   const resources = new Map<string, Resource>();
   const thumbnails = new Map<string, Resource>();
@@ -137,6 +147,7 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
   let stopped = false;
   let disposed = false;
   let originalsPaused = false;
+  const video = createNativeVideo(videoBoundary, publish);
   let snapshot = state();
   let pumping = false;
   let activeOriginalDecodes = 0;
@@ -162,6 +173,7 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
     const originalContent = originalsPaused ? null : original?.content;
     const content = originalContent ?? thumbnail?.content ?? null;
     return Object.freeze({
+      video: video.getSnapshot(),
       status: content
         ? "ready"
         : [thumbnail, original].some((r) => r?.state.status === "loading")
@@ -218,6 +230,7 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
           ),
       ),
       resources: Object.freeze({
+        activeVideoPlayers: video.getSnapshot().active ? 1 : 0,
         thumbnailBytes: total("thumbnail", "bytes"),
         thumbnailDecodedBytes: total("thumbnail", "decodedBytes"),
         originalBytes: total("original", "bytes"),
@@ -557,6 +570,23 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
     }
   }
   return {
+    attachVideoDisplay: video.attach,
+    stopVideo(): "accepted" | "ignored" {
+      if (!video.getSnapshot().active) return "ignored";
+      video.stop();
+      publish();
+      return "accepted";
+    },
+    playVideo(): "accepted" | "ignored" {
+      if (
+        stopped ||
+        disposed ||
+        snapshot.kind !== "video" ||
+        !image?.paths.image
+      )
+        return "ignored";
+      return video.start(image.paths.image);
+    },
     getSnapshot: () => snapshot,
     setVisibleMedia(imageIds: readonly string[]): "accepted" | "ignored" {
       if (disposed || stopped) return "ignored";
@@ -603,6 +633,12 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
     }) {
       if (disposed || stopped) return;
       const changed = image?.id !== demand.current?.id;
+      if (
+        changed ||
+        image?.paths.image !== demand.current?.paths.image ||
+        image?.visual_files?.[0]?.id !== demand.current?.visual_files?.[0]?.id
+      )
+        video.stop();
       image = demand.current;
       const previousDemand = new Set(
         [...resources.values()].filter((r) => r.demanded).map((r) => r.key),
@@ -704,6 +740,7 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
     },
     stop() {
       stopped = true;
+      video.stop();
       for (const current of resources.values()) {
         clearTimeout(current.timer);
         current.abort?.abort();
@@ -747,6 +784,7 @@ export function createMediaResources(boundary?: ThumbnailBoundary) {
     dispose() {
       if (disposed) return;
       disposed = true;
+      video.stop();
       for (const r of resources.values()) release(r);
       resources.clear();
       thumbnails.clear();
