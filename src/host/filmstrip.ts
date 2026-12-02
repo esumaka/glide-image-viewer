@@ -26,6 +26,7 @@ export function createBrowserFilmstripDisplay() {
     spring: Spring;
     effects: Map<number, Animation>;
     clock: Animation;
+    itemAt?: (position: number, offset: number) => FilmstripItem;
   } | null = null;
   const startProgress = (
     node: HTMLButtonElement,
@@ -34,6 +35,7 @@ export function createBrowserFilmstripDisplay() {
       NonNullable<FilmstripDisplayTarget["animateProgress"]>
     >[0],
     spring: Spring,
+    itemAt?: (position: number, offset: number) => FilmstripItem,
   ) => {
     if (
       !node.ownerDocument.defaultView?.CSS.supports(
@@ -45,7 +47,9 @@ export function createBrowserFilmstripDisplay() {
     const animation = node.animate(
       frames.map((frame) => ({
         ...properties(
-          frame.items.find((value) => value.position === item.position) ?? item,
+          itemAt?.(item.position, frame.offset) ??
+            frame.items.find((value) => value.position === item.position) ??
+            item,
         ),
         offset: frame.offset,
       })),
@@ -71,18 +75,21 @@ export function createBrowserFilmstripDisplay() {
     return animation;
   };
   const display: FilmstripDisplayTarget = {
-    animateProgress(frames, spring: Spring, finish) {
+    animateProgress(frames, spring: Spring, finish, itemAt) {
       const effects = new Map<number, Animation>();
       try {
         for (const [position, node] of nodes) {
           const item = rendered.get(position);
           if (item)
-            effects.set(position, startProgress(node, item, frames, spring));
+            effects.set(
+              position,
+              startProgress(node, item, frames, spring, itemAt),
+            );
         }
         const clock = effects.values().next().value;
         if (!clock)
           throw new Error("Shared filmstrip animations are unavailable.");
-        const running = { frames, spring, effects, clock };
+        const running = { frames, spring, effects, clock, itemAt };
         progress = running;
         clock.onfinish = finish;
         return {
@@ -168,6 +175,7 @@ export function createBrowserFilmstripDisplay() {
           item,
           progress.frames,
           progress.spring,
+          progress.itemAt,
         );
         effect.startTime = progress.clock.startTime;
         progress.effects.set(position, effect);

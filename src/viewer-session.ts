@@ -657,6 +657,17 @@ export function createViewerController(
         },
       });
       const filmstripInput = createFilmstripInput({
+        boundary: browser.motion,
+        stride: () => snapshot.filmstrip.height * 0.75 + snapshot.filmstrip.gap,
+        beginTouch: () =>
+          filmstrip.beginTouch((position) =>
+            collection.select({ type: "jump", position, source: "position" }),
+          ),
+        holdTouch: () => filmstrip.holdTouch(),
+        dragTouch: (coordinate) => filmstrip.dragTouch(coordinate),
+        endTouch: () => filmstrip.endTouch(),
+        releaseTouch: (velocity, done) =>
+          filmstrip.releaseTouch(velocity, done),
         width: () => snapshot.canvas?.width ?? 0,
         pauseOriginals: (paused) => media.setOriginalsPaused(paused),
         select: (direction) => {
@@ -684,6 +695,8 @@ export function createViewerController(
           return filmstripInput.handle(event);
         },
         handleInput: (event) => {
+          if (filmstripInput.active() && event.type !== "interrupt")
+            return "ignored";
           filmstripInput.discard();
           return snapshot.status === "open" ? input.handle(event) : "ignored";
         },
@@ -727,7 +740,7 @@ export function createViewerController(
           if (
             command.type !== "close" &&
             command.type !== "measure-canvas" &&
-            !input.allowCommand()
+            (!input.allowCommand() || filmstripInput.active())
           )
             return "ignored";
           filmstripInput.discard();
