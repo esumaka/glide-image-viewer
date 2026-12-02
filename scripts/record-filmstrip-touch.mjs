@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
+import { filmstripBounds } from "./filmstrip-bounds.mjs";
 
 assert.ok(
   process.stdin.isTTY,
@@ -78,7 +79,7 @@ try {
       const item={time:performance.now(),type,trusted:event.isTrusted,pointerType:event.pointerType,pointerId:event.pointerId,x:event.clientX,y:event.clientY,primary:event.isPrimary,filmstrip:!!event.target.closest?.('.glide-filmstrip'),before:s?.position,paused:s?.media.originalsPaused};state.events.push(item);
       requestAnimationFrame(()=>{item.after=${session}?.getSnapshot().position;item.consumed=event.defaultPrevented;});
     },{capture:true,passive:true,signal:state.controller.signal});
-    const frame=()=>{const s=${session}?.getSnapshot();const selected=document.querySelector('.glide-filmstrip-item[aria-current]');const canvas=document.querySelector('.glide-main-canvas');if(s&&selected&&canvas){const r=selected.getBoundingClientRect(),c=canvas.getBoundingClientRect();state.frames.push({time:performance.now(),position:s.position,paused:s.media.originalsPaused,x:r.x,y:r.y,width:r.width,height:r.height,error:r.x+r.width/2-c.x-c.width/2,animations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-filmstrip')).length});}state.frame=requestAnimationFrame(frame);};state.frame=requestAnimationFrame(frame);
+    const frame=()=>{const s=${session}?.getSnapshot();const selected=document.querySelector('.glide-filmstrip-item[aria-current]');const canvas=document.querySelector('.glide-main-canvas');if(s&&selected&&canvas){const r=(${filmstripBounds})(selected),c=canvas.getBoundingClientRect();state.frames.push({time:performance.now(),position:s.position,paused:s.media.originalsPaused,x:r.x,y:r.y,width:r.width,height:r.height,error:r.x+r.width/2-c.x-c.width/2,animations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-filmstrip')).length});}state.frame=requestAnimationFrame(frame);};state.frame=requestAnimationFrame(frame);
   })()`);
   await writeFile(
     `${output}/ready.json`,

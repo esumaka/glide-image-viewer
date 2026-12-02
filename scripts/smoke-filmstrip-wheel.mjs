@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
+import { filmstripBounds } from "./filmstrip-bounds.mjs";
 
 const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9990";
 const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9236";
@@ -73,7 +74,7 @@ async function screenshot(name) {
 const stateExpression = `(() => {
   const main=document.querySelector('.glide-main-media');
   const selected=document.querySelector('.glide-filmstrip-item[aria-current]');
-  const rect=node=>{const r=node?.getBoundingClientRect();return r?{x:r.x,y:r.y,width:r.width,height:r.height}:null;};
+  const rect=${filmstripBounds};
   return {position:Number(document.querySelector('.glide-counter-current')?.textContent),total:Number(document.querySelector('.glide-counter-total')?.textContent),selected:rect(selected),canvas:rect(document.querySelector('.glide-main-canvas')),nodes:document.querySelectorAll('.glide-filmstrip-item').length,mainAnimations:document.getAnimations().filter(a=>a.effect?.target===main).length,filmAnimations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-filmstrip')).length,mainWidth:main?.naturalWidth,zoom:document.querySelector('.glide-tool-scale')?.textContent,title:document.querySelector('.glide-info-title')?.textContent};
 })()`;
 async function state() {
@@ -140,7 +141,7 @@ try {
         const node=document.querySelector('.glide-filmstrip-item[aria-current]');
         const canvas=document.querySelector('.glide-main-canvas');
         if(node && canvas){
-          const r=node.getBoundingClientRect();
+          const r=(${filmstripBounds})(node);
           const c=canvas.getBoundingClientRect();
           const animation=document.getAnimations().find(item=>item.effect?.target===node);
           window.__glideWheelFrames.push({time:performance.now(),position:Number(document.querySelector('.glide-counter-current')?.textContent),x:r.x,width:r.width,error:r.x+r.width/2-c.x-c.width/2,clock:animation?.currentTime??null,pending:animation?.pending??null,startTime:animation?.startTime??null,timeline:document.timeline.currentTime});

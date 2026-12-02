@@ -44,7 +44,9 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
           })
         }
       >
-        <img src={url ?? placeholder} alt="" draggable={false} />
+        <span className="glide-filmstrip-window">
+          <img src={url ?? placeholder} alt="" draggable={false} />
+        </span>
       </button>
     );
   }
@@ -113,20 +115,22 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
           } as ReactRuntime.CSSProperties
         }
       >
-        {filmstrip.items.map((item) => (
-          <Thumbnail
-            key={item.position}
-            item={item}
-            selected={item.position === snapshot.position}
-            label={messages.selectImage.replace(
-              "{position}",
-              String(item.position),
-            )}
-            url={item.imageId ? (media.get(item.imageId) ?? null) : null}
-            register={browser.register}
-            session={session}
-          />
-        ))}
+        <div className="glide-filmstrip-track" ref={browser.track}>
+          {filmstrip.items.map((item) => (
+            <Thumbnail
+              key={item.position}
+              item={item}
+              selected={item.position === snapshot.position}
+              label={messages.selectImage.replace(
+                "{position}",
+                String(item.position),
+              )}
+              url={item.imageId ? (media.get(item.imageId) ?? null) : null}
+              register={browser.register}
+              session={session}
+            />
+          ))}
+        </div>
       </nav>
     );
   };

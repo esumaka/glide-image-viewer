@@ -9,6 +9,7 @@ export interface FilmstripItem {
   readonly x: number;
   readonly y: number;
   readonly width: number;
+  readonly fullWidth: number;
   readonly opacity: number;
 }
 
@@ -168,6 +169,7 @@ export function createFilmstrip(
       x: x + (start ? start.x - initialX : 0) * (1 - progress),
       y: (start?.y ?? 0) * (1 - progress),
       width: normal + ((start?.width ?? normal) - normal) * (1 - progress),
+      fullWidth: start?.fullWidth ?? normal,
       opacity: 0.65,
     };
   };
@@ -586,6 +588,12 @@ export function createFilmstrip(
         const chosenWidth =
           height * Math.max(0.75, Math.min(16 / 9, chosenAspect));
         const image = imageAt(at);
+        const dimensions =
+          at === chosen ? selectedSize : image?.visual_files?.[0];
+        const aspect =
+          dimensions && dimensions.width > 0 && dimensions.height > 0
+            ? dimensions.width / dimensions.height
+            : 0.75;
         const itemWidth = at === chosen ? chosenWidth : normal;
         const center =
           width / 2 +
@@ -602,6 +610,7 @@ export function createFilmstrip(
           x: center - itemWidth / 2,
           y: at === chosen ? -lift : 0,
           width: itemWidth,
+          fullWidth: height * Math.max(0.75, Math.min(16 / 9, aspect)),
           opacity: at === chosen ? 1 : 0.65,
         });
       };

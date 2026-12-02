@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
+import { filmstripBounds } from "./filmstrip-bounds.mjs";
 
 const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9990";
 const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9236";
@@ -97,7 +98,7 @@ async function pointer(type, x, id = 1) {
 }
 async function snapshot() {
   return evaluate(
-    `(() => { const s=${session}.getSnapshot(); const nav=document.querySelector('.glide-filmstrip'); const rect=nav.getBoundingClientRect(); return { position:s.position,total:s.totalCount,imageId:s.image?.id??null,paused:s.media.originalsPaused,resources:s.media.resources,visible:s.filmstrip.visible,center:s.filmstrip.center,height:s.filmstrip.height,lift:s.filmstrip.lift,nav:{x:rect.x,y:rect.y,width:rect.width,height:rect.height},items:[...nav.querySelectorAll('button')].map(node=>{const r=node.getBoundingClientRect();return {position:Number(node.getAttribute('aria-label').match(/\\d+/)?.[0]),selected:node.getAttribute('aria-current')==='true',x:r.x-rect.x,y:r.y-rect.y,width:r.width,height:r.height,opacity:Number(getComputedStyle(node).opacity),src:node.querySelector('img').src};}),animations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-filmstrip')).length}; })()`,
+    `(() => { const s=${session}.getSnapshot(); const nav=document.querySelector('.glide-filmstrip'); const rect=nav.getBoundingClientRect(); return { position:s.position,total:s.totalCount,imageId:s.image?.id??null,paused:s.media.originalsPaused,resources:s.media.resources,visible:s.filmstrip.visible,center:s.filmstrip.center,height:s.filmstrip.height,lift:s.filmstrip.lift,nav:{x:rect.x,y:rect.y,width:rect.width,height:rect.height},items:[...nav.querySelectorAll('button')].map(node=>{const r=(${filmstripBounds})(node);return {position:Number(node.getAttribute('aria-label').match(/\\d+/)?.[0]),selected:node.getAttribute('aria-current')==='true',x:r.x-rect.x,y:r.y-rect.y,width:r.width,height:r.height,opacity:Number(getComputedStyle(node).opacity),src:node.querySelector('img').src};}),animations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-filmstrip')).length}; })()`,
   );
 }
 async function screenshot(name) {

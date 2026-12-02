@@ -182,3 +182,97 @@ it("advances exactly one image per captured Chrome mouse notch without accumulat
     session.close("unmount");
   }
 });
+
+it("uses compositor-compatible effects for repeated and reversed wheel selection", async () => {
+  const originalAnimate = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "animate",
+  );
+  const animations: { frames: Keyframe[]; cancelled: boolean }[] = [];
+  Object.defineProperty(Element.prototype, "animate", {
+    configurable: true,
+    value(frames: Keyframe[]) {
+      const record = { frames, cancelled: false };
+      animations.push(record);
+      return {
+        currentTime: 65,
+        startTime: 0,
+        onfinish: null,
+        cancel() {
+          record.cancelled = true;
+        },
+      };
+    },
+  });
+  const Filmstrip = createFilmstripUI(React);
+  const session = createViewerController({
+    acquire: () => () => {},
+    motion: {
+      now: () => 65,
+      requestFrame: () => 1,
+      cancelFrame() {},
+      reducedMotion: () => false,
+    },
+  }).open(
+    {
+      listId: "compositor-wheel",
+      generation: 1,
+      kind: "images",
+      totalCount: 50,
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      images: Array.from({ length: 50 }, (_, index) => ({
+        id: String(index + 1),
+        paths: {},
+        visual_files: [{ width: 1600, height: 900 }],
+      })),
+    },
+    "20",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 800,
+    height: 600,
+    source: "layout",
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(<Filmstrip session={session} locale="en" />),
+    );
+    const nav = container.querySelector("nav");
+    if (!nav) throw new Error("Filmstrip did not mount");
+    for (const deltaY of [1, 1, 1, -1, -1]) {
+      await act(async () =>
+        nav.dispatchEvent(
+          new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            deltaY,
+            deltaMode: 1,
+          }),
+        ),
+      );
+      const running = animations.filter((animation) => !animation.cancelled);
+      expect(running.length).toBeGreaterThan(0);
+      for (const animation of running)
+        for (const frame of animation.frames)
+          expect(
+            Object.keys(frame).filter(
+              (key) => !["transform", "opacity", "offset"].includes(key),
+            ),
+          ).toEqual([]);
+    }
+    expect(session.getSnapshot().position).toBe(21);
+  } finally {
+    await act(async () => root.unmount());
+    session.close("unmount");
+    container.remove();
+    if (originalAnimate)
+      Object.defineProperty(Element.prototype, "animate", originalAnimate);
+    else Reflect.deleteProperty(Element.prototype, "animate");
+  }
+  expect(animations.filter((animation) => !animation.cancelled)).toEqual([]);
+});

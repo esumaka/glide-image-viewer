@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
+import { filmstripBounds } from "./filmstrip-bounds.mjs";
 
 const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9992";
 const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9237";
@@ -105,7 +106,7 @@ let phase = "startup";
 async function state() {
   return evaluate(`(() => {
     const s=${session}.getSnapshot();
-    const rect=node=>{if(!node)return null;const r=node.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};};
+    const rect=${filmstripBounds};
     const pages=[...document.querySelectorAll('.glide-main-page')];
     const film=[...document.querySelectorAll('.glide-filmstrip-item')];
     return {position:s.position,total:s.totalCount,imageId:s.image?.id,swipe:{...s.mainSwipe,items:s.mainSwipe.items.map(({coordinate,position,imageId,pose})=>({coordinate,position,imageId,pose:pose?{zoom:pose.zoom,rotation:pose.rotation,offset:pose.offset}:null}))},view:s.view,media:{status:s.media.status,original:s.media.original,resources:s.media.resources},canvas:rect(document.querySelector('.glide-main-canvas')),feedback:{rect:rect(document.querySelector('.glide-media-feedback')),visibility:getComputedStyle(document.querySelector('.glide-media-feedback')).visibility,text:document.querySelector('.glide-media-feedback').textContent},pages:pages.map(node=>({current:node.getAttribute('aria-hidden')==='false',rect:rect(node),transform:node.style.transform})),film:film.map(node=>({selected:node.getAttribute('aria-current')==='true',rect:rect(node),opacity:Number(getComputedStyle(node).opacity)})),animations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-image-viewer')).map(a=>({className:a.effect.target.className,time:a.currentTime,easing:a.effect.getTiming().easing}))};
@@ -163,7 +164,7 @@ function near(a, b, label, tolerance = 0.2) {
 }
 async function trajectory(name) {
   return evaluate(
-    `new Promise(resolve=>{const samples=[];const start=performance.now();const frame=()=>{const s=${session}.getSnapshot();const p=document.querySelector('.glide-main-page[aria-hidden="false"]');const f=document.querySelector('.glide-filmstrip-item[aria-current="true"]');const r=p?.getBoundingClientRect();const t=f?.getBoundingClientRect();samples.push({time:performance.now()-start,position:s.position,settling:s.mainSwipe.settling,page:r?{x:r.x,width:r.width}:null,film:t?{x:t.x,width:t.width,y:t.y}:null,animations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-main-page')).map(a=>a.effect.getTiming().easing)});if(performance.now()-start<700)requestAnimationFrame(frame);else resolve(samples);};requestAnimationFrame(frame);})`,
+    `new Promise(resolve=>{const samples=[];const start=performance.now();const frame=()=>{const s=${session}.getSnapshot();const p=document.querySelector('.glide-main-page[aria-hidden="false"]');const f=document.querySelector('.glide-filmstrip-item[aria-current="true"]');const r=p?.getBoundingClientRect();const t=(${filmstripBounds})(f);samples.push({time:performance.now()-start,position:s.position,settling:s.mainSwipe.settling,page:r?{x:r.x,width:r.width}:null,film:t?{x:t.x,width:t.width,y:t.y}:null,animations:document.getAnimations().filter(a=>a.effect?.target?.closest?.('.glide-main-page')).map(a=>a.effect.getTiming().easing)});if(performance.now()-start<700)requestAnimationFrame(frame);else resolve(samples);};requestAnimationFrame(frame);})`,
   ).then(async (samples) => {
     await writeFile(`${output}/${name}.json`, JSON.stringify(samples, null, 2));
     return samples;

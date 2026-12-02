@@ -1,192 +1,212 @@
 import type { FilmstripDisplayTarget, FilmstripItem } from "../filmstrip";
-import type { Spring } from "../spring";
 
-const transform = (item: FilmstripItem) =>
-  `translate3d(${item.x}px, ${item.y}px, 0)`;
-const properties = (item: FilmstripItem) => ({
-  transform: transform(item),
-  width: `${item.width}px`,
-  opacity: String(item.opacity),
-});
+type Frames = Parameters<
+  NonNullable<FilmstripDisplayTarget["animateProgress"]>
+>[0];
+type Tile = {
+  node: HTMLButtonElement;
+  window: HTMLElement;
+  image: HTMLImageElement;
+};
 
-/** React registers nodes; this adapter alone writes their animated properties. */
+const translate = (x: number, y = 0) =>
+  `translate3d(${x.toFixed(6)}px, ${y.toFixed(6)}px, 0)`;
+
+/** A stable track moves every tile; fixed rounded windows reveal its width. */
 export function createBrowserFilmstripDisplay() {
-  const nodes = new Map<number, HTMLButtonElement>();
+  const tiles = new Map<number, Tile>();
+  let track: HTMLDivElement | null = null;
   let rendered = new Map<number, FilmstripItem>();
+  let trackX = 0;
   let active: {
-    from: Map<number, FilmstripItem>;
-    to: Map<number, FilmstripItem>;
-    effects: Map<number, Animation>;
+    effects: Map<number, Animation[]>;
     clock: Animation;
+    start(position: number, tile: Tile): Animation[];
   } | null = null;
-  let progress: {
-    frames: Parameters<
-      NonNullable<FilmstripDisplayTarget["animateProgress"]>
-    >[0];
-    spring: Spring;
-    effects: Map<number, Animation>;
-    clock: Animation;
-    itemAt?: (position: number, offset: number) => FilmstripItem;
-  } | null = null;
-  const startProgress = (
-    node: HTMLButtonElement,
-    item: FilmstripItem,
-    frames: Parameters<
-      NonNullable<FilmstripDisplayTarget["animateProgress"]>
-    >[0],
-    spring: Spring,
+
+  const styles = (item: FilmstripItem, origin: number, fullWidth: number) => [
+    {
+      transform: translate(item.x - origin, item.y),
+      opacity: String(item.opacity),
+    },
+    { transform: translate(item.width - fullWidth) },
+    { transform: translate((fullWidth - item.width) / 2) },
+  ];
+  const size = (tile: Tile, fullWidth: number) => {
+    const width = `${fullWidth}px`;
+    if (tile.node.style.width !== width) tile.node.style.width = width;
+  };
+  const paint = (tile: Tile, item: FilmstripItem) => {
+    size(tile, item.fullWidth);
+    const values = styles(item, trackX, item.fullWidth);
+    for (const [index, node] of [tile.node, tile.window, tile.image].entries())
+      Object.assign(node.style, values[index]);
+  };
+  const animate = (
+    frames: Frames,
+    timing: KeyframeAnimationOptions,
+    finish: () => void,
     itemAt?: (position: number, offset: number) => FilmstripItem,
   ) => {
-    if (
-      !node.ownerDocument.defaultView?.CSS.supports(
-        "animation-timing-function",
-        spring.easing,
-      )
-    )
-      throw new Error("linear() is unavailable.");
-    const animation = node.animate(
-      frames.map((frame) => ({
-        ...properties(
-          itemAt?.(item.position, frame.offset) ??
-            frame.items.find((value) => value.position === item.position) ??
-            item,
-        ),
-        offset: frame.offset,
-      })),
-      { duration: spring.duration, easing: spring.easing, fill: "both" },
+    const reference = rendered.values().next().value;
+    if (!track || !reference)
+      throw new Error("Filmstrip track is unavailable.");
+    const samples = frames.map((frame) => ({
+      offset: frame.offset,
+      items: new Map(frame.items.map((item) => [item.position, item])),
+    }));
+    const sample = (position: number, index: number) => {
+      const frame = samples[index];
+      return (
+        frame &&
+        (itemAt?.(position, frame.offset) ??
+          frame.items.get(position) ??
+          rendered.get(position))
+      );
+    };
+    const origins = samples.map(
+      (_, index) => sample(reference.position, index)?.x ?? trackX,
     );
-    animation.startTime = node.ownerDocument.timeline.currentTime;
-    return animation;
-  };
-  const paint = (node: HTMLButtonElement, item: FilmstripItem) => {
-    Object.assign(node.style, properties(item));
-  };
-  const start = (
-    node: HTMLButtonElement,
-    from: FilmstripItem,
-    to: FilmstripItem,
-  ) => {
-    const animation = node.animate([properties(from), properties(to)], {
-      duration: 350,
-      easing: "cubic-bezier(0.25, 0.13, 0.26, 0.98)",
-      fill: "both",
-    });
-    animation.startTime = node.ownerDocument.timeline.currentTime;
-    return animation;
+    const effects = new Map<number, Animation[]>();
+    const clock = track.animate(
+      origins.map((x, index) => ({
+        transform: translate(x),
+        offset: samples[index]?.offset,
+      })),
+      timing,
+    );
+    clock.startTime = track.ownerDocument.timeline?.currentTime ?? null;
+    const start = (position: number, tile: Tile) => {
+      const values = samples.map((_, index) => sample(position, index));
+      const fullWidth = Math.max(...values.map((item) => item?.fullWidth ?? 0));
+      size(tile, fullWidth);
+      const animations: Animation[] = [];
+      effects.set(position, animations);
+      for (const [part, node] of [
+        tile.node,
+        tile.window,
+        tile.image,
+      ].entries()) {
+        const keyframes: Keyframe[] = values.map((item, index) => ({
+          ...(item
+            ? styles(item, origins[index] ?? trackX, fullWidth)[part]
+            : {}),
+          offset: samples[index]?.offset,
+        }));
+        const initial = values[0];
+        if (initial)
+          Object.assign(
+            node.style,
+            styles(initial, origins[0] ?? trackX, fullWidth)[part],
+          );
+        const first = keyframes[0];
+        if (
+          first &&
+          keyframes.every(
+            (frame) =>
+              frame.transform === first.transform &&
+              frame.opacity === first.opacity,
+          )
+        )
+          continue;
+        const animation = node.animate(keyframes, timing);
+        animation.startTime = clock.startTime;
+        animations.push(animation);
+      }
+      return animations;
+    };
+    try {
+      for (const [position, tile] of tiles) start(position, tile);
+      const running = { effects, clock, start };
+      active = running;
+      clock.onfinish = finish;
+      return {
+        currentTime: () =>
+          typeof clock.currentTime === "number" ? clock.currentTime : 0,
+        cancel() {
+          clock.onfinish = null;
+          clock.cancel();
+          for (const animations of effects.values())
+            for (const animation of animations) animation.cancel();
+          effects.clear();
+          if (active === running) {
+            active = null;
+            display.render([...rendered.values()]);
+          }
+        },
+      };
+    } catch (error) {
+      clock.cancel();
+      for (const animations of effects.values())
+        for (const animation of animations) animation.cancel();
+      throw error;
+    }
   };
   const display: FilmstripDisplayTarget = {
-    animateProgress(frames, spring: Spring, finish, itemAt) {
-      const effects = new Map<number, Animation>();
-      try {
-        for (const [position, node] of nodes) {
-          const item = rendered.get(position);
-          if (item)
-            effects.set(
-              position,
-              startProgress(node, item, frames, spring, itemAt),
-            );
-        }
-        const clock = effects.values().next().value;
-        if (!clock)
-          throw new Error("Shared filmstrip animations are unavailable.");
-        const running = { frames, spring, effects, clock, itemAt };
-        progress = running;
-        clock.onfinish = finish;
-        return {
-          currentTime: () =>
-            typeof clock.currentTime === "number" ? clock.currentTime : 0,
-          cancel() {
-            clock.onfinish = null;
-            clock.cancel();
-            for (const effect of effects.values()) effect.cancel();
-            effects.clear();
-            if (progress === running) progress = null;
-          },
-        };
-      } catch (error) {
-        for (const effect of effects.values()) effect.cancel();
-        throw error;
-      }
-    },
     render(items) {
       rendered = new Map(items.map((item) => [item.position, item]));
-      for (const [position, node] of nodes) {
+      // Native effects own presentation until takeover or completion.
+      if (active) return;
+      trackX = items[0]?.x ?? 0;
+      if (track) track.style.transform = translate(trackX);
+      for (const [position, tile] of tiles) {
         const item = rendered.get(position);
-        if (item) paint(node, item);
+        if (item) paint(tile, item);
       }
     },
     animate(from, to, finish) {
-      const effects = new Map<number, Animation>();
-      try {
-        const starts = new Map(from.map((item) => [item.position, item]));
-        for (const item of to) {
-          const node = nodes.get(item.position);
-          const initial = starts.get(item.position);
-          if (node && initial)
-            effects.set(item.position, start(node, initial, item));
-        }
-        const selected = to.find((item) => item.opacity === 1);
-        const clock =
-          (selected ? effects.get(selected.position) : null) ??
-          effects.values().next().value;
-        if (!clock) throw new Error("Filmstrip animations are unavailable.");
-        const running = {
-          from: starts,
-          to: new Map(to.map((item) => [item.position, item])),
-          effects,
-          clock,
-        };
-        active = running;
-        clock.onfinish = finish;
-        return {
-          currentTime: () =>
-            typeof clock.currentTime === "number" ? clock.currentTime : 0,
-          cancel() {
-            clock.onfinish = null;
-            for (const effect of effects.values()) effect.cancel();
-            effects.clear();
-            if (active === running) active = null;
-          },
-        };
-      } catch (error) {
-        for (const effect of effects.values()) effect.cancel();
-        throw error;
-      }
+      return animate(
+        [
+          { offset: 0, items: from },
+          { offset: 1, items: to },
+        ],
+        {
+          duration: 350,
+          easing: "cubic-bezier(0.25, 0.13, 0.26, 0.98)",
+          fill: "both",
+        },
+        finish,
+      );
+    },
+    animateProgress(frames, spring, finish, itemAt) {
+      if (
+        !track?.ownerDocument.defaultView?.CSS.supports(
+          "animation-timing-function",
+          spring.easing,
+        )
+      )
+        throw new Error("linear() is unavailable.");
+      return animate(
+        frames,
+        { duration: spring.duration, easing: spring.easing, fill: "both" },
+        finish,
+        itemAt,
+      );
     },
   };
   return {
     display,
+    track(node: HTMLDivElement | null) {
+      track = node;
+      if (node) node.style.transform = translate(trackX);
+    },
     register(position: number, node: HTMLButtonElement | null) {
+      for (const animation of active?.effects.get(position) ?? [])
+        animation.cancel();
+      active?.effects.delete(position);
       if (!node) {
-        nodes.delete(position);
-        active?.effects.get(position)?.cancel();
-        active?.effects.delete(position);
-        const effect = progress?.effects.get(position);
-        if (effect && effect !== progress?.clock) effect.cancel();
-        progress?.effects.delete(position);
+        tiles.delete(position);
         return;
       }
-      nodes.set(position, node);
+      const window = node.querySelector<HTMLElement>(".glide-filmstrip-window");
+      const image = node.querySelector("img");
+      if (!window || !image)
+        throw new Error("Filmstrip windows are unavailable.");
+      const tile = { node, window, image };
+      tiles.set(position, tile);
       const item = rendered.get(position);
-      if (item) paint(node, item);
-      if (progress && item && !progress.effects.has(position)) {
-        const effect = startProgress(
-          node,
-          item,
-          progress.frames,
-          progress.spring,
-          progress.itemAt,
-        );
-        effect.startTime = progress.clock.startTime;
-        progress.effects.set(position, effect);
-      }
-      const from = active?.from.get(position);
-      const to = active?.to.get(position);
-      if (active && from && to && !active.effects.has(position)) {
-        const effect = start(node, from, to);
-        effect.startTime = active.clock.startTime;
-        active.effects.set(position, effect);
-      }
+      if (item) paint(tile, item);
+      if (active) active.start(position, tile);
     },
   };
 }

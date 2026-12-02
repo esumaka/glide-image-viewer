@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { filmstripBounds } from "./filmstrip-bounds.mjs";
 
 const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9991";
 const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9235";
@@ -85,7 +86,7 @@ async function click(selector, index = 0) {
 }
 async function pointer(selector, index = 0, activate = true) {
   const point = await evaluate(
-    `(() => {const node=document.querySelectorAll(${JSON.stringify(selector)})[${index}];if(!node)throw new Error('Pointer target is missing');const r=node.getBoundingClientRect();const x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,visible:node.contains(document.elementFromPoint(x,y))};})()`,
+    `(() => {const node=document.querySelectorAll(${JSON.stringify(selector)})[${index}];if(!node)throw new Error('Pointer target is missing');const r=(${filmstripBounds})(node);const x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,visible:node.contains(document.elementFromPoint(x,y))};})()`,
   );
   assert.equal(
     point.visible,
@@ -133,7 +134,7 @@ async function screenshot(name) {
 }
 async function state() {
   return evaluate(`(() => {
-    const rect = node => { if(!node) return null; const r=node.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}; };
+    const rect = ${filmstripBounds};
     const nav=document.querySelector('.glide-filmstrip');
     const canvas=document.querySelector('.glide-main-canvas');
     const buttons=[...document.querySelectorAll('.glide-filmstrip-item')];
