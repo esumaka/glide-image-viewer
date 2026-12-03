@@ -429,8 +429,8 @@ export function createInformationPanel(api: StashPluginApi) {
                         rel="noopener noreferrer"
                         className="glide-external-link"
                       >
-                        <span>{url}</span>
                         <IconExternalLink size={12} />
+                        <span>{url}</span>
                       </a>
                     ))}
                 </div>

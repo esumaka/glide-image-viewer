@@ -375,6 +375,14 @@ try {
   near(value.selected.height, 56, "1024 height");
   await viewport(1023, 900);
   value = await state();
+  assert.equal(
+    value.hidden,
+    true,
+    "The open mobile drawer hides the filmstrip",
+  );
+  await pointer(".glide-information-close");
+  await delay(400);
+  value = await state();
   centered(value);
   near(value.selected.height, 46, "1023 height");
   near(
@@ -390,10 +398,12 @@ try {
   await click(".glide-information-toggle");
   await delay(200);
   value = await state();
-  centered(value);
+  assert.equal(value.hidden, true, "The mobile drawer hides the filmstrip");
   near(value.canvas.width, mobileWidth, "Mobile drawer canvas width");
   await screenshot("04-mobile");
   results.push({ phase, state: value });
+  await pointer(".glide-information-close");
+  await delay(400);
 
   phase = "fallback";
   await evaluate(
@@ -599,5 +609,6 @@ try {
   );
   throw error;
 } finally {
+  await send("Page.close").catch(() => {});
   socket.close();
 }

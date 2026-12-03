@@ -673,6 +673,9 @@ try {
   );
   socket.close();
   browserSocket.close();
-  if (embeddingServer)
-    await new Promise((resolve) => embeddingServer.close(resolve));
+  if (embeddingServer) {
+    const closed = new Promise((resolve) => embeddingServer.close(resolve));
+    embeddingServer.closeAllConnections();
+    await closed;
+  }
 }

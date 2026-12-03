@@ -89,12 +89,34 @@ const session =
 async function command(value) {
   return evaluate(`${session}.dispatch(${JSON.stringify(value)})`);
 }
+const pointerOrigins = new Map();
 async function pointer(type, x, id = 1) {
-  const result = await evaluate(
-    `${session}.handleFilmstripInput(${JSON.stringify({ type, pointerId: id, pointerType: "touch", x, y: 0 })})`,
+  if (type === "pointerdown") {
+    pointerOrigins.set(
+      id,
+      await evaluate(
+        "(() => {const r=document.querySelector('.glide-filmstrip').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()",
+      ),
+    );
+  }
+  const origin = pointerOrigins.get(id);
+  assert.ok(
+    origin,
+    "A pointer sequence must begin on the public filmstrip surface",
   );
-  assert.equal(result, "accepted", `${type} must reach the visible filmstrip`);
+  const result = await evaluate(
+    `(() => {const event=new PointerEvent(${JSON.stringify(type)},${JSON.stringify({ bubbles: true, cancelable: true, pointerId: id, pointerType: "touch", isPrimary: true, clientX: origin.x + x, clientY: origin.y, button: 0, buttons: type === "pointerup" || type === "pointercancel" ? 0 : 1 })});document.querySelector('.glide-filmstrip').dispatchEvent(event);return event.defaultPrevented})()`,
+  );
+  if (type !== "pointercancel")
+    assert.equal(result, true, `${type} must reach the visible filmstrip`);
+  if (type === "pointerup" || type === "pointercancel")
+    pointerOrigins.delete(id);
   return result;
+}
+async function flick(id) {
+  return evaluate(
+    `(async()=>{const node=document.querySelector('.glide-filmstrip'),r=node.getBoundingClientRect();const input=(type,x)=>node.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:${id},pointerType:'touch',isPrimary:true,clientX:r.x+r.width/2+x,clientY:r.y+r.height/2,buttons:type==='pointerup'?0:1}));input('pointerdown',0);const started=performance.now();await new Promise(resolve=>setTimeout(resolve,50));input('pointermove',-100);input('pointerup',-100);return {position:${session}.getSnapshot().position,elapsed:performance.now()-started};})()`,
+  );
 }
 async function snapshot() {
   return evaluate(
@@ -222,9 +244,7 @@ try {
   report.cases.push({ name: phase, initial, followed, docked });
 
   phase = "native-inertia-takeover";
-  const release = await evaluate(
-    `(async()=>{const session=${session}; const input=(type,x)=>session.handleFilmstripInput({type,pointerId:1,pointerType:'touch',x,y:0}); input('pointerdown',0);const started=performance.now();await new Promise(resolve=>setTimeout(resolve,50));input('pointermove',-100);input('pointerup',-100);return {position:session.getSnapshot().position,elapsed:performance.now()-started};})()`,
-  );
+  const release = await flick(1);
   await delay(90);
   const drifting = await snapshot();
   assert.ok(drifting.animations > 0);
@@ -237,9 +257,7 @@ try {
   await pointer("pointermove", 50, 3);
   await delay(30);
   assert.equal((await snapshot()).position, held.position - 1);
-  await evaluate(
-    `${session}.handleFilmstripInput({type:'pointercancel',pointerId:3})`,
-  );
+  await pointer("pointercancel", 50, 3);
   await settled();
   assert.equal((await snapshot()).position, held.position - 1);
   report.cases.push({ name: phase, release, drifting, held, frozen });
@@ -299,28 +317,29 @@ try {
   await evaluate(
     "window.__savedAnimate=Element.prototype.animate; Element.prototype.animate=function(...args){if(this.closest?.('.glide-filmstrip'))throw new Error('Forced external animation failure');return window.__savedAnimate.apply(this,args)}",
   );
-  await pointer("pointerdown", 0, 5);
-  await delay(50);
-  await pointer("pointermove", -100, 5);
-  await pointer("pointerup", -100, 5);
+  const fallbackRelease = await flick(5);
   await delay(80);
   const fallback = await snapshot();
   assert.equal(fallback.animations, 0);
-  assert.ok(fallback.position > 4);
+  assert.ok(fallback.position > fallbackRelease.position);
   await pointer("pointerdown", 0, 6);
   const stopped = (await snapshot()).position;
   await delay(150);
   assert.equal((await snapshot()).position, stopped);
-  await evaluate(
-    `${session}.handleFilmstripInput({type:'pointercancel',pointerId:6})`,
-  );
+  await pointer("pointercancel", 0, 6);
   await delay(380);
   await evaluate(
     "Element.prototype.animate=window.__savedAnimate;delete window.__savedAnimate",
   );
+  await evaluate(
+    "void(window.__reducedMotionChanged=new Promise(resolve=>matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',resolve,{once:true})))",
+  );
   await send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }],
   });
+  await evaluate(
+    "window.__reducedMotionChanged.then(()=>{delete window.__reducedMotionChanged;return true})",
+  );
   await pointer("pointerdown", 0, 7);
   await delay(20);
   await pointer("pointermove", -100, 7);
@@ -343,12 +362,11 @@ try {
   const hidden = await snapshot();
   assert.equal(hidden.visible, false);
   assert.equal(hidden.animations, 0);
-  assert.equal(
-    await evaluate(
-      `${session}.handleFilmstripInput({type:'pointerdown',pointerId:80,pointerType:'touch',x:0,y:0})`,
-    ),
-    "ignored",
+  const hiddenPosition = hidden.position;
+  await evaluate(
+    "document.querySelector('.glide-filmstrip').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerId:80,pointerType:'touch',clientX:0,clientY:0}))",
   );
+  assert.equal((await snapshot()).position, hiddenPosition);
   await command({ type: "toggle-information", source: "button" });
   await waitFor(
     `${session}.getSnapshot().filmstrip.visible`,
@@ -423,6 +441,7 @@ try {
     /* Cleanup remains recorded by the owner. */
   }
   await writeFile(`${output}/report.json`, JSON.stringify(report, null, 2));
+  await send("Page.close").catch(() => {});
   socket.close();
 }
 console.log(

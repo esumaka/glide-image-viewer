@@ -1,12 +1,12 @@
+import IconAdjustmentsHorizontal from "@tabler/icons-react/dist/esm/icons/IconAdjustmentsHorizontal.mjs";
 import IconArrowAutofitHeight from "@tabler/icons-react/dist/esm/icons/IconArrowAutofitHeight.mjs";
 import IconArrowAutofitWidth from "@tabler/icons-react/dist/esm/icons/IconArrowAutofitWidth.mjs";
 import IconAspectRatio from "@tabler/icons-react/dist/esm/icons/IconAspectRatio.mjs";
 import IconCheck from "@tabler/icons-react/dist/esm/icons/IconCheck.mjs";
 import IconChevronRight from "@tabler/icons-react/dist/esm/icons/IconChevronRight.mjs";
 import IconCircleOff from "@tabler/icons-react/dist/esm/icons/IconCircleOff.mjs";
-import IconDotsVertical from "@tabler/icons-react/dist/esm/icons/IconDotsVertical.mjs";
+import IconDots from "@tabler/icons-react/dist/esm/icons/IconDots.mjs";
 import IconDownload from "@tabler/icons-react/dist/esm/icons/IconDownload.mjs";
-import IconLayoutNavbar from "@tabler/icons-react/dist/esm/icons/IconLayoutNavbar.mjs";
 import IconLock from "@tabler/icons-react/dist/esm/icons/IconLock.mjs";
 import IconLockOpen from "@tabler/icons-react/dist/esm/icons/IconLockOpen.mjs";
 import IconMaximize from "@tabler/icons-react/dist/esm/icons/IconMaximize.mjs";
@@ -24,7 +24,11 @@ import IconToggleRight from "@tabler/icons-react/dist/esm/icons/IconToggleRight.
 import IconZoomIn from "@tabler/icons-react/dist/esm/icons/IconZoomIn.mjs";
 import IconZoomOut from "@tabler/icons-react/dist/esm/icons/IconZoomOut.mjs";
 import IconZoomReset from "@tabler/icons-react/dist/esm/icons/IconZoomReset.mjs";
-import type { ReactNode } from "react";
+import type {
+  KeyboardEvent,
+  ReactNode,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import type { StashPluginApi } from "../host/types";
 import type { ImageViewCommand, ImageViewSnapshot } from "../image-view";
 import type { ViewerSession, ViewerSnapshot } from "../viewer-session";
@@ -74,6 +78,16 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
     const [submenu, setSubmenu] = React.useState<string | null>(null);
     const menu = React.useRef<HTMLDivElement>(null);
     const toggle = React.useRef<HTMLButtonElement>(null);
+    const enterSubmenu = React.useRef(false);
+    React.useLayoutEffect(() => {
+      if (!submenu || !enterSubmenu.current) return;
+      enterSubmenu.current = false;
+      menu.current
+        ?.querySelector<HTMLButtonElement>(
+          ".submenu-active .glide-submenu button:not(:disabled)",
+        )
+        ?.focus();
+    }, [submenu]);
     React.useEffect(() => {
       if (!open) return;
       const dismiss = (event: PointerEvent) => {
@@ -87,6 +101,67 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
       document.addEventListener("pointerdown", dismiss);
       return () => document.removeEventListener("pointerdown", dismiss);
     }, [open]);
+    const hoverSubmenu = (event: ReactPointerEvent, key: string | null) => {
+      if (
+        event.pointerType === "mouse" &&
+        (menu.current?.getBoundingClientRect().width ?? 0) >= 399
+      )
+        setSubmenu(key);
+    };
+    const handleMenuKey = (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === "Tab") return;
+      event.stopPropagation();
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (target.closest("input, textarea, select, [contenteditable='true']"))
+        return;
+      const panel = event.currentTarget;
+      const nested = target.closest<HTMLElement>(".glide-submenu");
+      if (event.key === "Escape" || event.key === "ArrowLeft") {
+        event.preventDefault();
+        if (submenu) {
+          panel
+            .querySelector<HTMLButtonElement>(
+              ".submenu-active > .glide-submenu-toggle",
+            )
+            ?.focus();
+          setSubmenu(null);
+        } else if (event.key === "Escape") setOpen(false);
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        const group = target.closest<HTMLElement>(".glide-menu-group");
+        if (!nested && group?.dataset.submenu) {
+          event.preventDefault();
+          if (submenu === group.dataset.submenu) {
+            group
+              .querySelector<HTMLButtonElement>(
+                ".glide-submenu button:not(:disabled)",
+              )
+              ?.focus();
+          } else {
+            enterSubmenu.current = true;
+            setSubmenu(group.dataset.submenu);
+          }
+        }
+        return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const scope = nested ?? panel;
+      const buttons = Array.from(
+        scope.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+      ).filter((button) => button.closest(".glide-submenu") === nested);
+      const index = buttons.indexOf(target as HTMLButtonElement);
+      const next =
+        event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? buttons.length - 1
+            : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) %
+              buttons.length;
+      buttons[next]?.focus();
+    };
     const send = (command: ImageViewCommand) => session.dispatch(command);
     const modes = [
       { mode: "fit-window", label: messages.fitWindow, Icon: IconAspectRatio },
@@ -134,6 +209,7 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
       action: () => void,
       selected?: boolean,
       disabled = !enabled,
+      rootAction = false,
     ) => (
       <button
         key={label}
@@ -143,6 +219,9 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
         role={selected === undefined ? "menuitem" : "menuitemradio"}
         {...(selected === undefined ? {} : { "aria-checked": selected })}
         disabled={disabled}
+        onPointerEnter={
+          rootAction ? (event) => hoverSubmenu(event, null) : undefined
+        }
         onClick={action}
       >
         <span className="glide-menu-item-left">
@@ -167,17 +246,14 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
     ) => (
       <div
         className={`glide-menu-group${submenu === key ? " submenu-active" : ""}`}
-        onPointerEnter={(event) => {
-          if (
-            event.pointerType === "mouse" &&
-            (menu.current?.getBoundingClientRect().width ?? 0) >= 399
-          )
-            setSubmenu(key);
-        }}
+        data-submenu={key}
+        onPointerEnter={(event) => hoverSubmenu(event, key)}
       >
         <button
           className="glide-menu-item glide-submenu-toggle"
           type="button"
+          role="menuitem"
+          aria-haspopup="true"
           aria-label={label}
           aria-expanded={submenu === key}
           onClick={() => setSubmenu(submenu === key ? null : key)}
@@ -188,7 +264,7 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
           </span>
           <IconChevronRight
             className="glide-menu-arrow"
-            size={14}
+            size={13}
             stroke={1.8}
             aria-hidden="true"
           />
@@ -277,7 +353,7 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
             setSubmenu(null);
           }}
         >
-          <IconDotsVertical size={20} stroke={1.8} aria-hidden="true" />
+          <IconDots size={20} stroke={1.8} aria-hidden="true" />
         </button>
         {open ? (
           <div
@@ -289,13 +365,7 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
               className="glide-menu-panel"
               role="menu"
               aria-label={messages.menu}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setOpen(false);
-                }
-              }}
+              onKeyDown={handleMenuKey}
             >
               {group(
                 "slideshow",
@@ -307,7 +377,6 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
                   locale={locale}
                 />,
               )}
-              <div className="glide-menu-divider" />
               {group(
                 "view",
                 messages.viewMode,
@@ -370,19 +439,23 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
                   ),
                 ),
               )}
-              <div className="glide-menu-divider" />
               <button
                 className="glide-menu-item"
                 type="button"
                 role="menuitemcheckbox"
                 aria-label={messages.showExtension}
                 aria-checked={snapshot.extensionOpen}
+                onPointerEnter={(event) => hoverSubmenu(event, null)}
                 onClick={() =>
                   session.dispatch({ type: "toggle-extension", source: "menu" })
                 }
               >
                 <span className="glide-menu-item-left">
-                  <IconLayoutNavbar size={16} stroke={1.8} aria-hidden="true" />
+                  <IconAdjustmentsHorizontal
+                    size={16}
+                    stroke={1.8}
+                    aria-hidden="true"
+                  />
                   <span>{messages.showExtension}</span>
                 </span>
                 {snapshot.extensionOpen ? (
@@ -409,6 +482,7 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
                 snapshot.status !== "open" ||
                   !snapshot.image?.paths.image ||
                   !snapshot.image.visual_files?.[0],
+                true,
               )}
             </div>
           </div>
