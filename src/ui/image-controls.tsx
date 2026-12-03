@@ -12,10 +12,13 @@ import IconLockOpen from "@tabler/icons-react/dist/esm/icons/IconLockOpen.mjs";
 import IconMaximize from "@tabler/icons-react/dist/esm/icons/IconMaximize.mjs";
 import IconMinimize from "@tabler/icons-react/dist/esm/icons/IconMinimize.mjs";
 import IconMinus from "@tabler/icons-react/dist/esm/icons/IconMinus.mjs";
+import IconPlayerPauseFilled from "@tabler/icons-react/dist/esm/icons/IconPlayerPauseFilled.mjs";
+import IconPlayerPlayFilled from "@tabler/icons-react/dist/esm/icons/IconPlayerPlayFilled.mjs";
 import IconPlus from "@tabler/icons-react/dist/esm/icons/IconPlus.mjs";
 import IconRotate2 from "@tabler/icons-react/dist/esm/icons/IconRotate2.mjs";
 import IconRotate360 from "@tabler/icons-react/dist/esm/icons/IconRotate360.mjs";
 import IconRotateClockwise2 from "@tabler/icons-react/dist/esm/icons/IconRotateClockwise2.mjs";
+import IconSlideshow from "@tabler/icons-react/dist/esm/icons/IconSlideshow.mjs";
 import IconToggleLeft from "@tabler/icons-react/dist/esm/icons/IconToggleLeft.mjs";
 import IconToggleRight from "@tabler/icons-react/dist/esm/icons/IconToggleRight.mjs";
 import IconZoomIn from "@tabler/icons-react/dist/esm/icons/IconZoomIn.mjs";
@@ -26,6 +29,7 @@ import type { StashPluginApi } from "../host/types";
 import type { ImageViewCommand, ImageViewSnapshot } from "../image-view";
 import type { ViewerSession, ViewerSnapshot } from "../viewer-session";
 import { messagesFor } from "./messages";
+import { createSlideshowSettings } from "./slideshow-settings";
 
 export function imageViewFeedback(
   view: ImageViewSnapshot,
@@ -51,8 +55,9 @@ export function imageViewFeedback(
   }[action.mode];
 }
 
-export function createImageControls(api: StashPluginApi) {
+export function createImageControls(api: Pick<StashPluginApi, "React">) {
   const React = api.React;
+  const SlideshowSettings = createSlideshowSettings(React);
   return function ImageControls({
     session,
     snapshot,
@@ -293,6 +298,17 @@ export function createImageControls(api: StashPluginApi) {
               }}
             >
               {group(
+                "slideshow",
+                messages.slideshowSettings,
+                <IconSlideshow size={16} stroke={1.8} aria-hidden="true" />,
+                <SlideshowSettings
+                  session={session}
+                  snapshot={snapshot}
+                  locale={locale}
+                />,
+              )}
+              <div className="glide-menu-divider" />
+              {group(
                 "view",
                 messages.viewMode,
                 <IconAspectRatio size={16} stroke={1.8} aria-hidden="true" />,
@@ -397,6 +413,31 @@ export function createImageControls(api: StashPluginApi) {
             </div>
           </div>
         ) : null}
+        <button
+          className={`glide-tool-btn${snapshot.slideshow.playing ? " active" : ""}`}
+          type="button"
+          aria-label={
+            snapshot.slideshow.playing
+              ? messages.stopSlideshow
+              : messages.playSlideshow
+          }
+          title={
+            snapshot.slideshow.playing
+              ? messages.stopSlideshow
+              : messages.playSlideshow
+          }
+          aria-pressed={snapshot.slideshow.playing}
+          disabled={snapshot.status !== "open" || snapshot.totalCount < 2}
+          onClick={() =>
+            session.dispatch({ type: "toggle-slideshow", source: "button" })
+          }
+        >
+          {snapshot.slideshow.playing ? (
+            <IconPlayerPauseFilled size={20} aria-hidden="true" />
+          ) : (
+            <IconPlayerPlayFilled size={20} aria-hidden="true" />
+          )}
+        </button>
         <button
           className={`glide-tool-btn glide-fullscreen-btn${snapshot.browserActions.fullscreen ? " active" : ""}`}
           type="button"

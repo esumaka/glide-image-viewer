@@ -25,7 +25,10 @@ export interface ImageMotionBoundary {
   subscribeInterruption?(listener: () => void): () => void;
 }
 
-export function createImageMotion(boundary?: ImageMotionBoundary) {
+export function createImageMotion(
+  boundary?: ImageMotionBoundary,
+  changed: () => void = () => {},
+) {
   let target: ImageDisplayTarget | null = null;
   let committed: ImagePresentation | null = null;
   let rendered: ImagePresentation | null = null;
@@ -68,11 +71,14 @@ export function createImageMotion(boundary?: ImageMotionBoundary) {
     native = null;
   };
   const finish = () => {
+    const active = frame !== null || native !== null;
     cancel();
     paint(committed);
+    if (active) changed();
   };
   const unsubscribe = boundary?.subscribeInterruption?.(finish);
   return {
+    busy: () => frame !== null || native !== null,
     attach(display: ImageDisplayTarget) {
       finish();
       target = display;
@@ -96,6 +102,7 @@ export function createImageMotion(boundary?: ImageMotionBoundary) {
           interpolate(native.from, native.to, native.animation.currentTime()),
         );
       const from = rendered;
+      const wasActive = frame !== null || native !== null;
       cancel();
       committed = pose;
       if (
@@ -107,6 +114,7 @@ export function createImageMotion(boundary?: ImageMotionBoundary) {
         boundary.reducedMotion()
       ) {
         paint(pose);
+        if (wasActive) changed();
         return;
       }
       const start = boundary.now();
@@ -118,7 +126,10 @@ export function createImageMotion(boundary?: ImageMotionBoundary) {
             finish();
           });
           if (identity !== generation) animation.cancel();
-          else native = { from, to: pose, animation };
+          else {
+            native = { from, to: pose, animation };
+            changed();
+          }
           return;
         } catch {
           paint(from);
@@ -133,8 +144,10 @@ export function createImageMotion(boundary?: ImageMotionBoundary) {
         );
         paint(interpolate(from, pose, boundary.now() - start));
         if (progress < 1) frame = boundary.requestFrame(step);
+        else changed();
       };
       frame = boundary.requestFrame(step);
+      changed();
     },
     settle: finish,
     dispose() {

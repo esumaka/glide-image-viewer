@@ -197,6 +197,11 @@ export function createImageInput(options: {
   const unsubscribe = options.boundary?.subscribeInterruption?.(interrupt);
   return {
     interrupt,
+    busy: () =>
+      pointer !== null ||
+      inertiaFrame !== null ||
+      !!options.swipe?.busy() ||
+      !!options.pullDown?.busy(),
     handle(input: ImageInput): "accepted" | "ignored" | "invalid" {
       if (input.type === "consume") {
         clearTap();

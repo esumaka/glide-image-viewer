@@ -10,6 +10,13 @@ export function createBrowserLease(
   events: EventTarget,
 ): BrowserLease {
   return {
+    visibility: {
+      visible: () => !document.hidden,
+      subscribe(listener) {
+        document.addEventListener("visibilitychange", listener);
+        return () => document.removeEventListener("visibilitychange", listener);
+      },
+    },
     video: createBrowserVideoBoundary(document),
     download: createBrowserDownloadBoundary(document),
     viewport: () => ({
@@ -129,6 +136,11 @@ export function createBrowserLease(
         if (event.type === "keydown" && event.key.toLowerCase() === "i") {
           event.preventDefault();
           session.dispatch({ type: "toggle-information", source: "keyboard" });
+        }
+        if (event.type === "keydown" && event.key === " ") {
+          event.preventDefault();
+          if (!event.repeat)
+            session.dispatch({ type: "toggle-slideshow", source: "keyboard" });
         }
         if (
           event.type === "keydown" &&

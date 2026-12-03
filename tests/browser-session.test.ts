@@ -19,6 +19,50 @@ afterEach(() => {
   document.body.style.overflow = "";
 });
 
+it("toggles slideshow with Space while editing controls and buttons retain their own keyboard behavior", () => {
+  const session = createViewerController(
+    createBrowserLease(document, new EventTarget()),
+  ).open(
+    {
+      ...entry,
+      totalCount: 2,
+      images: [
+        { id: "a", paths: {} },
+        { id: "b", paths: {} },
+      ],
+    },
+    "a",
+  ).session;
+  if (!session) throw new Error("Viewer session did not open");
+  const press = (target: Element, repeat = false) =>
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: " ",
+        repeat,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  press(document.body);
+  expect(session.getSnapshot().slideshow.playing).toBe(true);
+  press(document.body, true);
+  expect(session.getSnapshot().slideshow.playing).toBe(true);
+  const input = document.body.appendChild(document.createElement("input"));
+  press(input);
+  expect(session.getSnapshot().slideshow.playing).toBe(true);
+  const viewer = document.body.appendChild(document.createElement("div"));
+  viewer.className = "glide-image-viewer";
+  press(viewer.appendChild(document.createElement("button")));
+  expect(session.getSnapshot().slideshow.playing).toBe(true);
+  const menu = viewer.appendChild(document.createElement("div"));
+  menu.setAttribute("data-glide-keyboard-owner", "");
+  press(menu);
+  expect(session.getSnapshot().slideshow.playing).toBe(true);
+  press(document.body);
+  expect(session.getSnapshot().slideshow.playing).toBe(false);
+  session.close("unmount");
+});
+
 it("repeatedly isolates host shortcuts and restores the exact scroll value without moving focus", async () => {
   const events = new EventTarget();
   const controller = createViewerController(

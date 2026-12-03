@@ -39,6 +39,7 @@ import {
 import type { VideoBoundary } from "./native-video";
 import type { ProgressDisplayTarget } from "./progress-motion";
 import { createPullDown } from "./pull-down";
+import { createSlideshow, type SlideshowSnapshot } from "./slideshow";
 
 export type JsonValue =
   | null
@@ -123,6 +124,7 @@ export type CloseReason =
   | "replaced";
 
 export interface ViewerSnapshot {
+  readonly slideshow: SlideshowSnapshot;
   readonly status: "open" | "closing" | "closed";
   readonly entry: EntrySnapshot;
   readonly image: ViewerImage | null;
@@ -199,6 +201,16 @@ export interface ViewerSession {
 }
 
 export type ViewerCommand =
+  | {
+      readonly type: "toggle-slideshow";
+      readonly source: "button" | "keyboard";
+    }
+  | {
+      readonly type: "set-slideshow-delay";
+      readonly value: string;
+      readonly source: "menu";
+    }
+  | { readonly type: "toggle-slideshow-loop"; readonly source: "menu" }
   | { readonly type: "play-video"; readonly source: "button" }
   | { readonly type: "stop-video"; readonly source: "slideshow" }
   | {
@@ -275,6 +287,10 @@ export interface ImageDataBoundary {
 }
 
 export interface BrowserLease {
+  readonly visibility?: {
+    visible(): boolean;
+    subscribe(listener: () => void): () => void;
+  };
   readonly video?: VideoBoundary;
   readonly download?: OriginalDownloadBoundary;
   readonly metadata?: MetadataWriteBoundary;
@@ -355,7 +371,14 @@ export function createViewerController(
       let swipeOrigin = 0;
       let filmstripNative = false;
       const outgoingPoses = new Map<number, ImagePresentation>();
-      const imageMotion = createImageMotion(browser.motion);
+      let interactionBusy = () => false;
+      const imageMotion = createImageMotion(browser.motion, () =>
+        publishSession(),
+      );
+      const slideshow = createSlideshow(
+        () => collection.select({ type: "next", source: "button" }),
+        () => publishSession(),
+      );
       const browserActions = createBrowserActions(() => {
         if (snapshot.status !== "open") return;
         snapshot = Object.freeze({
@@ -366,6 +389,7 @@ export function createViewerController(
       }, browser.download);
       let snapshot: ViewerSnapshot = Object.freeze({
         status: "open",
+        slideshow: slideshow.getSnapshot(),
         ...collection.getSnapshot(),
         media: media.getSnapshot(),
         filmstrip: filmstrip.getSnapshot(),
@@ -413,12 +437,31 @@ export function createViewerController(
       };
       const listeners = new Set<() => void>();
       let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
+      const syncSlideshow = () => {
+        if (
+          snapshot.media.thumbnail.status === "failed" &&
+          snapshot.media.original.status === "failed"
+        )
+          slideshow.stop();
+        const next = slideshow.update(
+          snapshot.position,
+          snapshot.totalCount,
+          snapshot.media.display !== "placeholder",
+          interactionBusy() ||
+            imageMotion.busy() ||
+            browser.visibility?.visible() === false,
+        );
+        if (next === snapshot.slideshow) return false;
+        snapshot = Object.freeze({ ...snapshot, slideshow: next });
+        return true;
+      };
       const publishSession = () => {
         if (snapshot.status !== "open") {
           for (const listener of listeners) listener();
           return;
         }
         const state = swipe?.getSnapshot() ?? snapshot.mainSwipe;
+        syncSlideshow();
         const coordinates = swipe?.coordinates() ?? [state.coordinate];
         const mainItems = coordinates.map((coordinate) => {
           const delta = coordinate - state.coordinate;
@@ -540,6 +583,7 @@ export function createViewerController(
         publishSession();
       });
       let release: (reason: CloseReason) => void | Promise<void> = () => {};
+      let releaseVisibility = () => {};
       const exitAbort = new AbortController();
       let finish: (() => void) | undefined;
       let resolveClosed: () => void = () => {};
@@ -589,6 +633,12 @@ export function createViewerController(
           filmstrip.beginShared(snapshot.position, snapshot.totalCount);
         },
         commit(direction) {
+          if (
+            direction > 0
+              ? snapshot.position === snapshot.totalCount
+              : snapshot.position === 1
+          )
+            slideshow.stop();
           const previous = snapshot.mainSwipe.items.find(
             (item) => item.coordinate === snapshot.mainSwipe.coordinate,
           );
@@ -752,10 +802,12 @@ export function createViewerController(
       const filmstripInput = createFilmstripInput({
         boundary: browser.motion,
         stride: () => snapshot.filmstrip.height * 0.75 + snapshot.filmstrip.gap,
-        beginTouch: () =>
-          filmstrip.beginTouch((position) =>
+        beginTouch: () => {
+          slideshow.stop();
+          return filmstrip.beginTouch((position) =>
             collection.select({ type: "jump", position, source: "position" }),
-          ),
+          );
+        },
         holdTouch: () => filmstrip.holdTouch(),
         dragTouch: (coordinate) => filmstrip.dragTouch(coordinate),
         endTouch: (immediate) => filmstrip.endTouch(immediate),
@@ -772,6 +824,8 @@ export function createViewerController(
           animateFilmstrip = true;
         },
       });
+      interactionBusy = () =>
+        input.busy() || information.handling() || filmstripInput.active();
       const unsubscribeWheel = browser.motion?.subscribeInterruption?.(() =>
         filmstripInput.discard(true),
       );
@@ -787,7 +841,10 @@ export function createViewerController(
             filmstripInput.discard();
             return "ignored";
           }
-          return filmstripInput.handle(event);
+          const result = filmstripInput.handle(event);
+          if (result === "accepted" && event.type === "wheel") slideshow.stop();
+          if (syncSlideshow()) publishSession();
+          return result;
         },
         handleInformationInput: (event) => {
           if (
@@ -800,7 +857,9 @@ export function createViewerController(
             (!input.allowCommand() || information.handling())
           )
             return "ignored";
-          return information.handle(event, informationHeight());
+          const result = information.handle(event, informationHeight());
+          if (syncSlideshow()) publishSession();
+          return result;
         },
         handleInput: (event) => {
           if (
@@ -816,7 +875,9 @@ export function createViewerController(
               event.type !== "interrupt")
           )
             return "ignored";
-          return input.handle(event);
+          const result = input.handle(event);
+          if (syncSlideshow()) publishSession();
+          return result;
         },
         getSnapshot: () => snapshot,
         attachInformationDisplay: (target) =>
@@ -875,7 +936,31 @@ export function createViewerController(
           )
             return "ignored";
           filmstripInput.discard();
-          if (command.type === "play-video") return media.playVideo();
+          if (command.type === "toggle-slideshow") {
+            if (!snapshot.slideshow.playing && snapshot.totalCount > 1)
+              media.stopVideo();
+            const result = slideshow.toggle();
+            publishSession();
+            return result;
+          }
+          if (command.type === "set-slideshow-delay") {
+            const result = slideshow.setDelay(command.value);
+            publishSession();
+            return result;
+          }
+          if (command.type === "toggle-slideshow-loop") {
+            slideshow.toggleLoop();
+            publishSession();
+            return "accepted";
+          }
+          if (command.type === "play-video") {
+            const result = media.playVideo();
+            if (result === "accepted") {
+              slideshow.stop();
+              publishSession();
+            }
+            return result;
+          }
           if (command.type === "stop-video") return media.stopVideo();
           if (command.type === "download-original") {
             const file = snapshot.image?.visual_files?.[0];
@@ -954,6 +1039,7 @@ export function createViewerController(
           if (isImageViewCommand(command)) {
             const result = view.dispatch(command, snapshot);
             if (result === "accepted") {
+              if (command.type !== "toggle-zoom-lock") slideshow.restart();
               snapshot = Object.freeze({
                 ...snapshot,
                 view: view.getSnapshot(),
@@ -1018,6 +1104,7 @@ export function createViewerController(
             return "accepted";
           }
           if (command.type === "select-filmstrip") {
+            slideshow.stop();
             return collection.select({
               type: "jump",
               position: command.position,
@@ -1025,9 +1112,18 @@ export function createViewerController(
             });
           }
           if (command.type !== "close") {
+            const stopSlideshow =
+              command.type === "jump" ||
+              (command.type === "next" &&
+                snapshot.position === snapshot.totalCount) ||
+              (command.type === "previous" && snapshot.position === 1);
             animateFilmstrip = command.type !== "jump";
             const result = collection.select(command);
             animateFilmstrip = true;
+            if (result === "accepted" && stopSlideshow) {
+              slideshow.stop();
+              publishSession();
+            }
             return result;
           }
           session.close(command.source === "button" ? "button" : "escape");
@@ -1053,11 +1149,13 @@ export function createViewerController(
             return;
           }
           settling = true;
+          slideshow.stop();
           settlingSession = session;
           unsubscribeMedia();
           unsubscribeCollection();
           unsubscribeWrites();
           unsubscribeWheel?.();
+          releaseVisibility();
           filmstripInput.dispose();
           input.dispose();
           information.dispose();
@@ -1086,6 +1184,7 @@ export function createViewerController(
             ...snapshot,
             ...collection.getSnapshot(),
             status: "closing",
+            slideshow: slideshow.getSnapshot(),
             mainSwipe: Object.freeze({
               ...snapshot.mainSwipe,
               active: false,
@@ -1152,6 +1251,8 @@ export function createViewerController(
         },
       };
       active = session;
+      releaseVisibility =
+        browser.visibility?.subscribe(() => publishSession()) ?? (() => {});
       try {
         release = browser.acquire(session);
       } catch {
