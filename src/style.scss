@@ -12,6 +12,7 @@
   -webkit-font-smoothing: antialiased;
 
   *, *::before, *::after { box-sizing: border-box; }
+  input::selection { background: #163b66; color: #fff; }
 
   display: flex;
   .glide-viewer-backdrop { position: absolute; inset: 0; z-index: -1; background: #090a0c; }
@@ -66,6 +67,7 @@
   .glide-o-count button:focus-visible { outline: 2px solid #64b5f6; outline-offset: 2px; }
   .glide-o-count-status, .glide-o-count-retry { display: block; margin-top: 5px; max-width: 145px; color: #8c93a0; font-size: 11px; line-height: 1.45; }
   .glide-o-count-retry { border: 0; padding: 0; background: transparent; color: #64b5f6; cursor: pointer; text-align: left; }
+  .glide-rating-status, .glide-o-count-status { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @media (hover: hover) { .glide-o-count-trigger:hover:not(:disabled), .glide-o-count-more:hover:not(:disabled), .glide-o-count-action:hover:not(:disabled) { background: rgba(255, 255, 255, .1); } }
   @media (prefers-reduced-motion: reduce) { .glide-o-count button, .glide-o-count-more svg, .glide-o-count-drawer { transition: none; } }
   .glide-information-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 14px 18px 24px; display: flex; flex-direction: column; gap: 9px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .1) transparent; }

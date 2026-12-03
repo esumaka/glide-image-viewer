@@ -12,6 +12,7 @@ export function createBrowserCloseDisplay(
       main: true,
     },
     { selector: ".glide-viewer-backdrop", x: 0, y: 0 },
+    { selector: ".glide-information-panel", fadeOnly: true },
     { selector: ".glide-top-toolbar-wrapper", x: 0, y: -10 },
     { selector: ".glide-nav-left", x: -10, y: 0 },
     { selector: ".glide-nav-right", x: 10, y: 0 },
@@ -22,7 +23,11 @@ export function createBrowserCloseDisplay(
     progress: number,
   ) => ({
     opacity: String(1 - progress),
-    transform: `translate3d(${target.x * progress}px, ${target.y * progress}px, 0)${target.main ? ` scale(${reducedMotion() ? 1 : 1 - 0.5 * progress})` : ""}`,
+    ...("fadeOnly" in target
+      ? {}
+      : {
+          transform: `translate3d(${target.x * progress}px, ${target.y * progress}px, 0)${target.main ? ` scale(${reducedMotion() ? 1 : 1 - 0.5 * progress})` : ""}`,
+        }),
   });
   return {
     render(progress) {
@@ -32,7 +37,8 @@ export function createBrowserCloseDisplay(
         if (!element) continue;
         const values = style(target, progress);
         element.style.opacity = progress === 0 ? "" : values.opacity;
-        element.style.transform = progress === 0 ? "" : values.transform;
+        if (values.transform !== undefined)
+          element.style.transform = progress === 0 ? "" : values.transform;
       }
     },
     animate(spring, finish) {

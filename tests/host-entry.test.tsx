@@ -117,6 +117,7 @@ it.each([
   );
   for (const selector of [
     ".glide-main-canvas",
+    ".glide-information-panel",
     ".glide-top-toolbar-wrapper",
     ".glide-nav-left",
     ".glide-nav-right",
@@ -174,16 +175,16 @@ it.each([
           y: window.innerHeight / 4,
         });
       });
-      expect(effects).toHaveLength(6);
+      expect(effects).toHaveLength(7);
       expect(effects.map((effect) => effect.startTime)).toEqual([
-        1234, 1234, 1234, 1234, 1234, 1234,
+        1234, 1234, 1234, 1234, 1234, 1234, 1234,
       ]);
       await act(async () => effects[0]?.onfinish?.());
       expect(style(".glide-main-canvas")?.transform).toBe("");
       expect(style(".glide-top-toolbar-wrapper")?.opacity).toBe("");
       await act(async () => session.close("button"));
       expect(session.getSnapshot().status).toBe("closing");
-      await act(async () => effects[6]?.oncancel?.());
+      await act(async () => effects[7]?.oncancel?.());
       expect(session.getSnapshot().status).toBe("closed");
     } finally {
       if (previousCss) Object.defineProperty(window, "CSS", previousCss);
@@ -1533,6 +1534,12 @@ it("edits ratings with preserved invalid input, cancellation and real star comma
   const controller = installImageViewer(host.api, {
     viewport: () => ({ width: 1440, height: 900 }),
     acquire: () => () => {},
+    motion: {
+      now: () => 0,
+      reducedMotion: () => false,
+      requestFrame: () => 1,
+      cancelFrame() {},
+    },
     metadata: {
       rate: async (id, rating100) => {
         saved.push(rating100);
@@ -1553,6 +1560,32 @@ it("edits ratings with preserved invalid input, cancellation and real star comma
   expect(document.querySelectorAll(".glide-rating-stars .rated")).toHaveLength(
     4,
   );
+  const previousMatchMedia = Object.getOwnPropertyDescriptor(
+    window,
+    "matchMedia",
+  );
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: () => ({ matches: true }),
+  });
+  const lastStar = document.querySelector(".glide-rating-star:last-child");
+  try {
+    await act(async () =>
+      lastStar?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+    );
+    expect(
+      [...document.querySelectorAll(".glide-rating-star svg")].map((icon) =>
+        icon.getAttribute("fill"),
+      ),
+    ).toEqual(["none", "none", "none", "none", "none"]);
+    await act(async () =>
+      lastStar?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })),
+    );
+  } finally {
+    if (previousMatchMedia)
+      Object.defineProperty(window, "matchMedia", previousMatchMedia);
+    else Reflect.deleteProperty(window, "matchMedia");
+  }
   await act(async () =>
     document
       .querySelector<HTMLButtonElement>("button.glide-rating-number")
@@ -1630,6 +1663,11 @@ it("edits ratings with preserved invalid input, cancellation and real star comma
   expect(document.querySelector(".glide-rating-number")?.textContent).toBe(
     "未评分",
   );
+  const star = document.querySelector(".glide-rating-star");
+  const number = document.querySelector(".glide-rating-number");
+  await act(async () => controller.getSession()?.close("button"));
+  expect(document.querySelector(".glide-rating-star")).toBe(star);
+  expect(document.querySelector(".glide-rating-number")).toBe(number);
   await act(async () => controller.getSession()?.close("unmount"));
 });
 

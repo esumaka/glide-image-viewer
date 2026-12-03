@@ -59,9 +59,15 @@ export function createRatingControl(api: StashPluginApi) {
         system,
         source: "rating",
       });
-    const stars = hover || Math.round((rating ?? 0) / 20);
+    const ratedStars = Math.round((rating ?? 0) / 20);
+    const preview = hover > 0 && hover !== ratedStars;
+    const stars = preview ? hover : ratedStars;
     const starIcon = (star: number) =>
-      star <= stars ? <IconStarFilled size={17} /> : <IconStar size={17} />;
+      !preview && star <= ratedStars ? (
+        <IconStarFilled size={17} />
+      ) : (
+        <IconStar size={17} />
+      );
     return (
       <div className="glide-rating-block" ref={container}>
         <fieldset
@@ -71,16 +77,17 @@ export function createRatingControl(api: StashPluginApi) {
           {!decimal ? (
             <span className="glide-rating-stars">
               {[1, 2, 3, 4, 5].map((star) =>
-                editable ? (
+                snapshot.ratingEditable ? (
                   <button
                     key={star}
                     type="button"
-                    className={`glide-rating-star${star <= stars ? " rated" : ""}${hover && star <= hover ? " preview-active" : ""}`}
+                    disabled={!editable}
+                    className={`glide-rating-star${!preview && star <= stars ? " rated" : ""}${preview && star <= hover ? " preview-active" : ""}`}
                     aria-label={messages.rateStar.replace(
                       "{stars}",
                       String(star),
                     )}
-                    aria-pressed={star <= Math.round((rating ?? 0) / 20)}
+                    aria-pressed={star <= ratedStars}
                     onMouseEnter={() => {
                       if (window.matchMedia?.("(hover: hover)").matches)
                         setHover(star);
@@ -127,7 +134,7 @@ export function createRatingControl(api: StashPluginApi) {
               )}
             </span>
           ) : null}
-          {draft !== null && editable ? (
+          {draft !== null && snapshot.ratingEditable ? (
             <form
               className={`glide-rating-edit${invalid ? " invalid" : ""}`}
               noValidate
@@ -141,6 +148,7 @@ export function createRatingControl(api: StashPluginApi) {
               <input
                 ref={input}
                 type="text"
+                disabled={!editable}
                 inputMode="decimal"
                 className="glide-rating-input"
                 aria-label={messages.editRating}
@@ -164,9 +172,10 @@ export function createRatingControl(api: StashPluginApi) {
                 }}
               />
             </form>
-          ) : editable ? (
+          ) : snapshot.ratingEditable ? (
             <button
               type="button"
+              disabled={!editable}
               className="glide-rating-number"
               title={messages.editRating}
               aria-label={messages.editRating}
