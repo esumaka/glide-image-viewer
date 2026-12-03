@@ -85,7 +85,6 @@ export function createFilmstripInput(options: {
           if (pointer) return "ignored";
           remainder = 0;
           clearTimeout(timer);
-          options.pauseOriginals(true);
           const coordinate = options.holdTouch();
           pointer = {
             id: event.pointerId,
@@ -128,6 +127,7 @@ export function createFilmstripInput(options: {
           Math.abs(delta) >= Math.abs(event.y - pointer.y) * 1.2
         ) {
           pointer.dragging = true;
+          options.pauseOriginals(true);
           if (!pointer.resumed) pointer.origin = options.beginTouch();
         }
         if (pointer.dragging)

@@ -70,6 +70,59 @@ it("uses original dimensions for the default and lower zoom instead of decoded t
   session.close("unmount");
 });
 
+it("restores the same image pose after originals are temporarily hidden and initializes the next selection independently", async () => {
+  const images = ["a", "b"].map((id) => ({
+    ...image(id, 800, 600),
+    paths: { image: `/original/${id}` },
+  }));
+  const session = await open(images, 400, 800);
+  try {
+    session.dispatch({
+      type: "actual-size",
+      source: "menu",
+      anchor: { x: 100, y: 0 },
+    });
+    session.dispatch({
+      type: "set-originals-paused",
+      source: "filmstrip",
+      paused: true,
+    });
+    expect(session.getSnapshot()).toMatchObject({
+      media: { display: "placeholder" },
+      view: { enabled: false, zoom: null },
+    });
+    session.dispatch({
+      type: "set-originals-paused",
+      source: "filmstrip",
+      paused: false,
+    });
+    expect(session.getSnapshot().view).toMatchObject({
+      zoom: 1,
+      offset: { x: -100, y: 0 },
+    });
+    session.dispatch({
+      type: "set-originals-paused",
+      source: "filmstrip",
+      paused: true,
+    });
+    session.dispatch({ type: "next", source: "button" });
+    session.dispatch({
+      type: "set-originals-paused",
+      source: "filmstrip",
+      paused: false,
+    });
+    await vi.waitFor(() =>
+      expect(session.getSnapshot().media.display).toBe("original"),
+    );
+    expect(session.getSnapshot().view).toMatchObject({
+      zoom: 0.5,
+      offset: { x: 0, y: 0 },
+    });
+  } finally {
+    session.close("unmount");
+  }
+});
+
 it("steps from the committed target, clamps every mode, and keeps explicit 100% separate from the view mode", async () => {
   const session = await open();
   expect(session.dispatch({ type: "zoom-out", source: "button" })).toBe(

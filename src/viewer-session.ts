@@ -4,7 +4,11 @@ import {
   type FullscreenTarget,
   type OriginalDownloadBoundary,
 } from "./browser-actions";
-import { createBrowsingSet } from "./browsing-set";
+import {
+  type BrowsingSetCommand,
+  type BrowsingSetSnapshot,
+  createBrowsingSet,
+} from "./browsing-set";
 import {
   createFilmstrip,
   type FilmstripDisplayTarget,
@@ -128,22 +132,9 @@ export type CloseReason =
   | "error"
   | "replaced";
 
-export interface ViewerSnapshot {
+export interface ViewerSnapshot extends BrowsingSetSnapshot {
   readonly slideshow: SlideshowSnapshot;
   readonly status: "open" | "closing" | "closed";
-  readonly entry: EntrySnapshot;
-  readonly image: ViewerImage | null;
-  readonly position: number;
-  readonly totalCount: number;
-  readonly dataStatus: "ready" | "loading" | "failed" | "unavailable" | "empty";
-  readonly dataRetrying: boolean;
-  readonly positionValid: boolean;
-  readonly notice:
-    | "list-changed"
-    | "invalid-position"
-    | "wrap-start"
-    | "wrap-end"
-    | null;
   readonly media: MediaSnapshot;
   readonly filmstrip: FilmstripSnapshot;
   readonly browserActions: BrowserActionsSnapshot;
@@ -171,18 +162,6 @@ export interface ViewerSnapshot {
   readonly extensionOpen: boolean;
   readonly canvas: { readonly width: number; readonly height: number } | null;
   readonly view: ImageViewSnapshot;
-  readonly metadataStatus:
-    | "ready"
-    | "loading"
-    | "failed"
-    | "unavailable"
-    | "empty";
-  readonly resources: {
-    readonly cachedRecords: number;
-    readonly dataRequests: number;
-    readonly queuedDataRequests: number;
-    readonly metadataVersions: number;
-  };
 }
 
 export interface ViewerSession {
@@ -206,6 +185,7 @@ export interface ViewerSession {
 }
 
 export type ViewerCommand =
+  | BrowsingSetCommand
   | {
       readonly type: "toggle-slideshow";
       readonly source: "button" | "keyboard";
@@ -262,22 +242,11 @@ export type ViewerCommand =
       readonly type: "toggle-information";
       readonly source: "button" | "keyboard";
     }
-  | { readonly type: "retry-metadata"; readonly source: "button" }
   | { readonly type: "close"; readonly source: "button" | "keyboard" }
-  | { readonly type: "retry-data"; readonly source: "button" }
   | {
       readonly type: "retry-media";
       readonly target: "thumbnail" | "original" | "failed";
       readonly source: "button";
-    }
-  | {
-      readonly type: "next" | "previous";
-      readonly source: "button" | "keyboard" | "wheel";
-    }
-  | {
-      readonly type: "jump";
-      readonly position: number;
-      readonly source: "position";
     };
 
 export interface ImageDataBoundary {
@@ -503,14 +472,16 @@ export function createViewerController(
             (item) => item.imageId === image?.id,
           );
           const declared = image?.visual_files?.[0];
+          const url = delta === 0 ? snapshot.media.url : (content?.url ?? null);
           const dimensions =
             delta === 0
               ? snapshot.media.dimensions
               : declared && declared.width > 0 && declared.height > 0
                 ? declared
                 : (content ?? null);
-          const pose =
-            delta === 0 && snapshot.view.zoom !== null
+          const pose = !url
+            ? null
+            : delta === 0 && snapshot.view.zoom !== null
               ? {
                   zoom: snapshot.view.zoom,
                   rotation: snapshot.view.rotation,
@@ -522,7 +493,11 @@ export function createViewerController(
                   media: {
                     ...snapshot.media,
                     dimensions,
-                    imageOperationsEnabled: dimensions !== null,
+                    imageOperationsEnabled:
+                      dimensions !== null &&
+                      declared !== undefined &&
+                      (declared.__typename !== "VideoFile" ||
+                        declared.video_codec === "gif"),
                   },
                 }));
           return {
@@ -530,7 +505,7 @@ export function createViewerController(
             position,
             imageId: image?.id ?? null,
             title: image?.title ?? null,
-            url: delta === 0 ? snapshot.media.url : (content?.url ?? null),
+            url,
             pose: pose && dimensions ? { ...pose, ...dimensions } : null,
           };
         });
@@ -739,18 +714,7 @@ export function createViewerController(
           interrupt: () => pullDown.interrupt(),
         },
         information: {
-          eligible() {
-            const height = snapshot.canvas?.height ?? 0;
-            const size = snapshot.media.dimensions;
-            const zoom = snapshot.view.zoom;
-            const sideways = Math.abs(snapshot.view.rotation) % 180 === 90;
-            return (
-              height > 0 &&
-              !!size &&
-              zoom !== null &&
-              (sideways ? size.width : size.height) * zoom <= height + 1e-6
-            );
-          },
+          eligible: () => view.gestureEligibility(snapshot).vertical,
           height: informationHeight,
           begin: () => information.begin(),
           move: (delta, velocity) => information.move(delta, velocity),
@@ -758,27 +722,11 @@ export function createViewerController(
           interrupt: () => information.interrupt(),
         },
         edges: () => {
-          const width = snapshot.canvas?.width ?? 0;
-          const size = snapshot.media.dimensions;
-          const zoom = snapshot.view.zoom;
-          const sideways = Math.abs(snapshot.view.rotation) % 180 === 90;
-          const limit =
-            size && zoom !== null
-              ? Math.max(
-                  0,
-                  ((sideways ? size.height : size.width) * zoom - width) / 2,
-                )
-              : 0;
+          const edges = view.gestureEligibility(snapshot);
           return {
-            width,
-            previous:
-              width > 0 &&
-              snapshot.totalCount > 1 &&
-              limit - snapshot.view.offset.x <= 10,
-            next:
-              width > 0 &&
-              snapshot.totalCount > 1 &&
-              limit + snapshot.view.offset.x <= 10,
+            width: edges.width,
+            previous: snapshot.totalCount > 1 && edges.previous,
+            next: snapshot.totalCount > 1 && edges.next,
           };
         },
         pose: () =>

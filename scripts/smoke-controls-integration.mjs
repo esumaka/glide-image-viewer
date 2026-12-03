@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
+import { connectSmokeCdp, delay } from "./smoke-cdp.mjs";
 
 const host = process.env.STASH_SMOKE_URL;
 const cdp = process.env.STASH_CDP_URL;
@@ -9,80 +10,8 @@ assert.ok(
   "Set the host, CDP URL, and evidence directory explicitly.",
 );
 await mkdir(output, { recursive: true });
-const browser = await (await fetch(`${cdp}/json/version`)).json();
-const target = await (
-  await fetch(`${cdp}/json/new?about:blank`, { method: "PUT" })
-).json();
-await writeFile(
-  `${output}/target.json`,
-  JSON.stringify({ id: target.id, browser: browser.Browser }, null, 2),
-);
-const socket = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => {
-  socket.onopen = resolve;
-  socket.onerror = reject;
-});
-let nextId = 0;
-const pending = new Map();
-const exceptions = [];
-const mutations = [];
-socket.onmessage = ({ data }) => {
-  const message = JSON.parse(data);
-  if (message.id) {
-    const callbacks = pending.get(message.id);
-    if (!callbacks) return;
-    pending.delete(message.id);
-    if (message.error)
-      callbacks.reject(new Error(JSON.stringify(message.error)));
-    else callbacks.resolve(message.result);
-  } else if (message.method === "Runtime.exceptionThrown") {
-    exceptions.push(
-      message.params.exceptionDetails.exception?.description ??
-        message.params.exceptionDetails.text,
-    );
-  } else if (message.method === "Network.requestWillBeSent") {
-    const body = message.params.request.postData;
-    if (!body) return;
-    try {
-      const operation = JSON.parse(body);
-      if (/^\s*mutation\b/.test(operation.query ?? ""))
-        mutations.push(operation);
-    } catch {
-      // Ignore non-GraphQL request bodies.
-    }
-  }
-};
-function send(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const id = ++nextId;
-    pending.set(id, { resolve, reject });
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-}
-async function evaluate(expression) {
-  const result = await send("Runtime.evaluate", {
-    expression,
-    returnByValue: true,
-    awaitPromise: true,
-    userGesture: true,
-  });
-  if (result.exceptionDetails)
-    throw new Error(
-      result.exceptionDetails.exception?.description ??
-        result.exceptionDetails.text,
-    );
-  return result.result.value;
-}
-const delay = (milliseconds) =>
-  new Promise((resolve) => setTimeout(resolve, milliseconds));
-async function waitFor(expression, label, timeout = 20000) {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    if (await evaluate(`Boolean(${expression})`)) return;
-    await delay(75);
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
+const { browser, socket, exceptions, mutations, send, evaluate, waitFor } =
+  await connectSmokeCdp(cdp, output);
 async function point(selector) {
   return evaluate(
     `(() => {const n=document.querySelector(${JSON.stringify(selector)});if(!n || n.disabled)throw new Error('Control unavailable: '+${JSON.stringify(selector)});const r=n.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!r.width||!r.height||!n.contains(document.elementFromPoint(x,y)))throw new Error('Control obscured: '+${JSON.stringify(selector)});return {x,y}})()`,

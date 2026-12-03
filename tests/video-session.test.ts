@@ -28,6 +28,72 @@ const entry = (images: readonly ViewerImage[] = [video]): EntrySnapshot => ({
   variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
 });
 
+it.each([
+  "idle",
+  "ended",
+])("allows information and pull-down gestures on a video preview after %s", async (state) => {
+  let report: ((event: VideoEvent) => void) | undefined;
+  const session = createViewerController({
+    acquire: () => () => {},
+    viewport: () => ({ width: 400, height: 800 }),
+    thumbnail: {
+      request: async () => new Response(new Uint8Array([1])),
+      decode: async () => ({
+        url: "data:thumb",
+        width: 64,
+        height: 36,
+        release() {},
+      }),
+    },
+    video: {
+      create(_url, next) {
+        report = next;
+        return { mount() {}, play: async () => {}, release() {} };
+      },
+    },
+  }).open(entry(), video.id).session;
+  if (!session) throw new Error("Viewer session did not open");
+  const pointer = (
+    type: "pointerdown" | "pointermove" | "pointerup",
+    y: number,
+  ) =>
+    session.handleInput({ type, pointerId: 1, pointerType: "touch", x: 0, y });
+  try {
+    session.dispatch({
+      type: "measure-canvas",
+      width: 400,
+      height: 800,
+      source: "layout",
+    });
+    await vi.waitFor(() =>
+      expect(session.getSnapshot().media.display).toBe("thumbnail"),
+    );
+    if (state === "ended") {
+      session.dispatch({ type: "play-video", source: "button" });
+      report?.({ type: "playing" });
+      expect(pointer("pointerdown", 0)).toBe("ignored");
+      report?.({ type: "ended" });
+    }
+    expect(session.dispatch({ type: "zoom-in", source: "button" })).toBe(
+      "ignored",
+    );
+    expect(
+      session.dispatch({ type: "set-rotation", rotation: 90, source: "menu" }),
+    ).toBe("ignored");
+    pointer("pointerdown", 0);
+    pointer("pointermove", -240);
+    pointer("pointerup", -240);
+    expect(session.getSnapshot().informationOpen).toBe(true);
+    session.dispatch({ type: "toggle-information", source: "button" });
+    pointer("pointerdown", 0);
+    pointer("pointermove", 240);
+    pointer("pointerup", 240);
+    expect(session.getSnapshot().status).toBe("closed");
+  } finally {
+    session.close("unmount");
+  }
+});
+
 it("loads only the selected main video original after an explicit play command", async () => {
   const create = vi.fn((_url: string) => ({
     mount() {},

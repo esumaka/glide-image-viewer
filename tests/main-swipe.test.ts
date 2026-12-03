@@ -143,6 +143,72 @@ it("commits one main-image swipe at release while the shared track continues set
   );
 });
 
+it("keeps unavailable neighboring media in the placeholder pose during a rotated and zoom-locked swipe", async () => {
+  const session = createViewerController({
+    acquire: () => () => {},
+    thumbnail: {
+      request: async (url) =>
+        url.endsWith("/b")
+          ? new Promise<Response>(() => {})
+          : new Response(new Uint8Array([1])),
+      decode: async () => ({
+        url: "data:image/test,ready",
+        width: 800,
+        height: 600,
+        release() {},
+      }),
+    },
+  }).open(
+    {
+      listId: "placeholder-swipe",
+      generation: 1,
+      kind: "images",
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      totalCount: 2,
+      images: ["a", "b"].map((id) => ({
+        id,
+        paths: { thumbnail: `/t/${id}`, image: `/o/${id}` },
+        visual_files: [{ width: 800, height: 600 }],
+      })),
+    },
+    "a",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  sessions.push(session);
+  session.dispatch({
+    type: "measure-canvas",
+    width: 400,
+    height: 800,
+    source: "layout",
+  });
+  await vi.waitFor(() =>
+    expect(session.getSnapshot().media.status).toBe("ready"),
+  );
+  session.dispatch({ type: "set-rotation", rotation: 90, source: "menu" });
+  session.dispatch({ type: "toggle-zoom-lock", source: "menu" });
+  session.handleInput({
+    type: "pointerdown",
+    pointerId: 1,
+    pointerType: "touch",
+    x: 200,
+    y: 400,
+  });
+  session.handleInput({
+    type: "pointermove",
+    pointerId: 1,
+    pointerType: "touch",
+    x: 100,
+    y: 400,
+  });
+  expect(
+    session.getSnapshot().mainSwipe.items.find((item) => item.position === 2),
+  ).toMatchObject({
+    imageId: "b",
+    url: null,
+    pose: null,
+  });
+});
+
 it("records edge-start eligibility at 8px but does not gain it after panning from 30px", async () => {
   const run = await open();
   run.session.dispatch({ type: "actual-size", source: "menu" });

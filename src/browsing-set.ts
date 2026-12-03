@@ -7,30 +7,47 @@ import type {
 import type {
   EntrySnapshot,
   ImageDataBoundary,
-  ViewerCommand,
   ViewerImage,
-  ViewerSnapshot,
 } from "./viewer-session";
 
-type CollectionSnapshot = Omit<
-  ViewerSnapshot,
-  | "mainSwipe"
-  | "controlsVisible"
-  | "status"
-  | "media"
-  | "informationOpen"
-  | "information"
-  | "canvas"
-  | "ratingEditable"
-  | "ratingWrite"
-  | "oCountEditable"
-  | "oCountWrite"
-  | "view"
-  | "extensionOpen"
-  | "filmstrip"
-  | "browserActions"
-  | "slideshow"
->;
+export interface BrowsingSetSnapshot {
+  readonly entry: EntrySnapshot;
+  readonly image: ViewerImage | null;
+  readonly position: number;
+  readonly totalCount: number;
+  readonly dataStatus: "ready" | "loading" | "failed" | "unavailable" | "empty";
+  readonly metadataStatus: BrowsingSetSnapshot["dataStatus"];
+  readonly dataRetrying: boolean;
+  readonly positionValid: boolean;
+  readonly notice:
+    | "list-changed"
+    | "invalid-position"
+    | "wrap-start"
+    | "wrap-end"
+    | null;
+  readonly resources: {
+    readonly cachedRecords: number;
+    readonly dataRequests: number;
+    readonly queuedDataRequests: number;
+    readonly metadataVersions: number;
+  };
+}
+
+export type BrowsingSetCommand =
+  | {
+      readonly type: "retry-metadata";
+      readonly source: "button";
+    }
+  | { readonly type: "retry-data"; readonly source: "button" }
+  | {
+      readonly type: "next" | "previous";
+      readonly source: "button" | "keyboard" | "wheel";
+    }
+  | {
+      readonly type: "jump";
+      readonly position: number;
+      readonly source: "position";
+    };
 interface CachedImage {
   readonly image: ViewerImage | null;
   readonly status: "ready" | "failed" | "unavailable" | "retrying";
@@ -123,7 +140,7 @@ export function createBrowsingSet(
   let selectionKind: "jump" | "step" = "step";
   let acceptedTotal = 0;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  let snapshot: CollectionSnapshot = Object.freeze({
+  let snapshot: BrowsingSetSnapshot = Object.freeze({
     entry: context,
     image: records.get(position)?.image ?? null,
     dataStatus: "ready",
@@ -159,7 +176,7 @@ export function createBrowsingSet(
       records.delete(victim);
     }
   }
-  function dataStatus(): CollectionSnapshot["dataStatus"] {
+  function dataStatus(): BrowsingSetSnapshot["dataStatus"] {
     if (snapshot.totalCount === 0) return "empty";
     const record = records.get(position);
     if (record?.status === "failed" || record?.status === "unavailable")
@@ -193,7 +210,7 @@ export function createBrowsingSet(
       "tags",
     ].every((key) => key in image);
   }
-  function metadataStatus(): CollectionSnapshot["metadataStatus"] {
+  function metadataStatus(): BrowsingSetSnapshot["metadataStatus"] {
     if (snapshot.totalCount === 0) return "empty";
     const record = records.get(position);
     if (record?.status === "unavailable") return "unavailable";
@@ -230,7 +247,7 @@ export function createBrowsingSet(
     });
     for (const listener of listeners) listener();
   }
-  function notify(notice: CollectionSnapshot["notice"]) {
+  function notify(notice: BrowsingSetSnapshot["notice"]) {
     clearTimeout(noticeTimer);
     snapshot = Object.freeze({ ...snapshot, notice });
     if (notice)
@@ -637,26 +654,7 @@ export function createBrowsingSet(
         listeners.delete(listener);
       };
     },
-    select(
-      command: Exclude<
-        ViewerCommand,
-        {
-          type:
-            | "close"
-            | "retry-media"
-            | "toggle-information"
-            | "measure-canvas"
-            | "set-originals-paused"
-            | "set-visible-media"
-            | "retry-o-count"
-            | "increment-o-count"
-            | "decrement-o-count"
-            | "reset-o-count"
-            | "set-rating"
-            | "select-filmstrip";
-        }
-      >,
-    ): "accepted" | "ignored" | "invalid" {
+    select(command: BrowsingSetCommand): "accepted" | "ignored" | "invalid" {
       if (stopped || disposed) return "ignored";
       if (command.type === "retry-metadata") {
         const failed = records.get(position);

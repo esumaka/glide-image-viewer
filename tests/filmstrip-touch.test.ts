@@ -20,6 +20,79 @@ const entry: EntrySnapshot = {
   })),
 };
 
+it("keeps an original-only main image and its pose when tapping the selected thumbnail", async () => {
+  const images = ["a", "b"].map((id) => ({
+    id,
+    paths: { thumbnail: `/thumbnail/${id}`, image: `/original/${id}` },
+    visual_files: [{ width: 800, height: 600 }],
+  }));
+  const session = createViewerController({
+    acquire: () => () => {},
+    thumbnail: {
+      request: async (url) => {
+        if (url.startsWith("/thumbnail/")) throw new Error("Thumbnail failed");
+        return new Response(new Uint8Array([1]));
+      },
+      decode: async () => ({
+        url: "data:image/test,original",
+        width: 800,
+        height: 600,
+        release() {},
+      }),
+    },
+  }).open({ ...entry, images, totalCount: 2 }, "a").session;
+  if (!session) throw new Error("Session did not open");
+  try {
+    session.dispatch({
+      type: "measure-canvas",
+      source: "layout",
+      width: 400,
+      height: 800,
+    });
+    await vi.waitFor(() =>
+      expect(session.getSnapshot().media.display).toBe("original"),
+    );
+    session.dispatch({
+      type: "actual-size",
+      source: "menu",
+      anchor: { x: 100, y: 0 },
+    });
+    const before = session.getSnapshot().view;
+    expect(before).toMatchObject({ zoom: 1, offset: { x: -100, y: 0 } });
+    vi.useFakeTimers();
+    session.handleFilmstripInput({
+      type: "pointerdown",
+      pointerId: 1,
+      pointerType: "touch",
+      x: 200,
+      y: 0,
+    });
+    expect(session.getSnapshot().media).toMatchObject({
+      display: "original",
+      originalsPaused: false,
+    });
+    session.handleFilmstripInput({
+      type: "pointerup",
+      pointerId: 1,
+      pointerType: "touch",
+      x: 200,
+      y: 0,
+    });
+    expect(
+      session.dispatch({
+        type: "select-filmstrip",
+        position: 1,
+        source: "filmstrip",
+      }),
+    ).toBe("ignored");
+    await vi.advanceTimersByTimeAsync(251);
+    expect(session.getSnapshot().view).toEqual(before);
+  } finally {
+    session.close("unmount");
+    vi.useRealTimers();
+  }
+});
+
 function open(reduced = false, data?: ImageDataBoundary) {
   let now = 0;
   let id = 0;
@@ -93,9 +166,10 @@ it("selects the nearest filmstrip center immediately, retains equal-distance sel
   const run = open();
   try {
     run.pointer("pointerdown", 0);
-    expect(run.session.getSnapshot().media.originalsPaused).toBe(true);
+    expect(run.session.getSnapshot().media.originalsPaused).toBe(false);
     run.advance(20);
     run.pointer("pointermove", -25);
+    expect(run.session.getSnapshot().media.originalsPaused).toBe(true);
     expect(run.session.getSnapshot().position).toBe(20);
     run.advance(20);
     run.pointer("pointermove", -26);

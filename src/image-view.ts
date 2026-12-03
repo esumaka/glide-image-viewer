@@ -72,6 +72,21 @@ export interface ImagePose {
   readonly offset: { readonly x: number; readonly y: number };
 }
 
+function imagePanBounds(
+  canvas: { readonly width: number; readonly height: number },
+  dimensions: { readonly width: number; readonly height: number },
+  pose: Pick<ImagePose, "zoom" | "rotation">,
+) {
+  const sideways = Math.abs(pose.rotation) % 180 === 90;
+  const width = (sideways ? dimensions.height : dimensions.width) * pose.zoom;
+  const height = (sideways ? dimensions.width : dimensions.height) * pose.zoom;
+  return {
+    height,
+    x: Math.max(0, (width - canvas.width) / 2),
+    y: Math.max(0, (height - canvas.height) / 2),
+  };
+}
+
 export function imageOffset({
   canvas,
   dimensions,
@@ -93,33 +108,21 @@ export function imageOffset({
   const ratio = to.zoom / from.zoom;
   const x = anchor.x - from.offset.x;
   const y = anchor.y - from.offset.y;
-  const sideways = Math.abs(to.rotation) % 180 === 90;
-  const limitX = Math.max(
-    0,
-    ((sideways ? dimensions.height : dimensions.width) * to.zoom -
-      canvas.width) /
-      2,
-  );
-  const limitY = Math.max(
-    0,
-    ((sideways ? dimensions.width : dimensions.height) * to.zoom -
-      canvas.height) /
-      2,
-  );
+  const limit = imagePanBounds(canvas, dimensions, to);
   return Object.freeze({
     x:
       Math.max(
-        -limitX,
+        -limit.x,
         Math.min(
-          limitX,
+          limit.x,
           anchor.x + translation.x - (x * cosine - y * sine) * ratio,
         ),
       ) || 0,
     y:
       Math.max(
-        -limitY,
+        -limit.y,
         Math.min(
-          limitY,
+          limit.y,
           anchor.y + translation.y - (x * sine + y * cosine) * ratio,
         ),
       ) || 0,
@@ -141,6 +144,7 @@ export function createImageView() {
     lockedZoom: null,
     feedback: null,
   });
+  let retained: ImageViewSnapshot | null = null;
   const clamp = (value: number, lower: number, upper: number) =>
     Math.min(upper, Math.max(lower, value));
   function geometry({ canvas, media }: ImageViewContext) {
@@ -168,6 +172,41 @@ export function createImageView() {
   }
   return {
     getSnapshot: () => snapshot,
+    gestureEligibility({ canvas, media }: ImageViewContext) {
+      let dimensions = media.dimensions;
+      let pose: ImagePose | null =
+        snapshot.zoom !== null ? { ...snapshot, zoom: snapshot.zoom } : null;
+      if (canvas?.width && canvas.height && media.kind === "video") {
+        dimensions = media.mainImages.find(
+          (item) => item.url === media.url,
+        ) ?? {
+          width: 3,
+          height: 4,
+        };
+        pose = {
+          zoom: Math.min(
+            1,
+            canvas.width / dimensions.width,
+            canvas.height / dimensions.height,
+          ),
+          rotation: 0,
+          offset: { x: 0, y: 0 },
+        };
+      }
+      const bounds =
+        canvas && dimensions && pose
+          ? imagePanBounds(canvas, dimensions, pose)
+          : null;
+      const width = canvas?.width ?? 0;
+      return {
+        width,
+        vertical:
+          !!canvas?.height && !!bounds && bounds.height <= canvas.height + 1e-6,
+        previous:
+          width > 0 && (!bounds || bounds.x - (pose?.offset.x ?? 0) <= 10),
+        next: width > 0 && (!bounds || bounds.x + (pose?.offset.x ?? 0) <= 10),
+      };
+    },
     selectionPose(context: ImageViewContext): ImagePose | null {
       const bounds = geometry(context);
       return bounds
@@ -191,11 +230,15 @@ export function createImageView() {
       reason: "media" | "geometry" | "selection" = "media",
       previous = snapshot,
     ) {
+      if (reason === "selection") retained = null;
+      else if (previous.enabled) retained = previous;
+      const prior = snapshot.enabled ? previous : (retained ?? previous);
       const bounds = geometry(context);
-      const initializing = !snapshot.enabled || reason === "selection";
+      const initializing =
+        (!snapshot.enabled && retained === null) || reason === "selection";
       const requested = initializing
         ? (snapshot.lockedZoom ?? bounds?.base ?? 1)
-        : (bounds?.base ?? 1) * snapshot.relativeZoom;
+        : (bounds?.base ?? 1) * prior.relativeZoom;
       const zoom = bounds ? clamp(requested, bounds.lower, bounds.upper) : null;
       snapshot = Object.freeze({
         ...snapshot,
@@ -208,14 +251,14 @@ export function createImageView() {
         offset:
           initializing ||
           zoom === null ||
-          !previous.zoom ||
+          !prior.zoom ||
           !context.canvas ||
           !context.media.dimensions
             ? Object.freeze({ x: 0, y: 0 })
             : imageOffset({
                 canvas: context.canvas,
                 dimensions: context.media.dimensions,
-                from: { ...previous, zoom: previous.zoom },
+                from: { ...prior, zoom: prior.zoom },
                 to: { zoom, rotation: snapshot.rotation },
               }),
         lockedZoom:
