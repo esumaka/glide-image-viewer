@@ -9,7 +9,19 @@ export function createBrowserLease(
   document: Document,
   events: EventTarget,
 ): BrowserLease {
+  const instance = new URL(
+    document.querySelector("base")?.getAttribute("href") ?? "/",
+    document.location.origin,
+  ).href;
+  const preferenceKey = `glide-image-viewer:preferences:${instance}`;
   return {
+    preferences: {
+      read: () =>
+        document.defaultView?.localStorage.getItem(preferenceKey) ?? null,
+      write(value) {
+        document.defaultView?.localStorage.setItem(preferenceKey, value);
+      },
+    },
     visibility: {
       visible: () => !document.hidden,
       subscribe(listener) {

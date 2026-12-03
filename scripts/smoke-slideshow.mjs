@@ -223,6 +223,7 @@ try {
     playing: false,
     delay: 5,
     loop: false,
+    random: false,
     paused: false,
   });
 

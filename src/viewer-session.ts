@@ -40,6 +40,11 @@ import type { VideoBoundary } from "./native-video";
 import type { ProgressDisplayTarget } from "./progress-motion";
 import { createPullDown } from "./pull-down";
 import { createSlideshow, type SlideshowSnapshot } from "./slideshow";
+import {
+  loadViewerPreferences,
+  type PreferenceStorage,
+  saveViewerPreferences,
+} from "./viewer-preferences";
 
 export type JsonValue =
   | null
@@ -211,6 +216,7 @@ export type ViewerCommand =
       readonly source: "menu";
     }
   | { readonly type: "toggle-slideshow-loop"; readonly source: "menu" }
+  | { readonly type: "toggle-slideshow-random"; readonly source: "menu" }
   | { readonly type: "play-video"; readonly source: "button" }
   | { readonly type: "stop-video"; readonly source: "slideshow" }
   | {
@@ -287,6 +293,8 @@ export interface ImageDataBoundary {
 }
 
 export interface BrowserLease {
+  readonly preferences?: PreferenceStorage;
+  readonly random?: () => number;
   readonly visibility?: {
     visible(): boolean;
     subscribe(listener: () => void): () => void;
@@ -363,6 +371,8 @@ export function createViewerController(
         return { status: "accepted" };
       }
       const media = createMediaResources(browser.thumbnail, browser.video);
+      const preferences = loadViewerPreferences(browser.preferences);
+      let extensionPreference = preferences.extensionOpen;
       const view = createImageView();
       const filmstrip = createFilmstrip(browser.motion, () => publishSession());
       let animateFilmstrip = true;
@@ -376,8 +386,15 @@ export function createViewerController(
         publishSession(),
       );
       const slideshow = createSlideshow(
-        () => collection.select({ type: "next", source: "button" }),
+        (position) =>
+          collection.select(
+            position === undefined
+              ? { type: "next", source: "button" }
+              : { type: "jump", position, source: "position" },
+          ),
         () => publishSession(),
+        browser.random,
+        preferences,
       );
       const browserActions = createBrowserActions(() => {
         if (snapshot.status !== "open") return;
@@ -415,7 +432,8 @@ export function createViewerController(
           "o_counter",
         ),
         ratingWrite: writes.getSnapshot(collection.getSnapshot().image?.id),
-        extensionOpen: (browser.viewport?.().width ?? 0) >= 1024,
+        extensionOpen:
+          extensionPreference ?? (browser.viewport?.().width ?? 0) >= 1024,
         canvas: null,
         view: view.getSnapshot(),
       });
@@ -436,6 +454,15 @@ export function createViewerController(
         );
       };
       const listeners = new Set<() => void>();
+      const savePreferences = () => {
+        const { delay, loop, random } = slideshow.getSnapshot();
+        saveViewerPreferences(browser.preferences, {
+          delay,
+          loop,
+          random,
+          extensionOpen: extensionPreference,
+        });
+      };
       let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
       const syncSlideshow = () => {
         if (
@@ -945,11 +972,19 @@ export function createViewerController(
           }
           if (command.type === "set-slideshow-delay") {
             const result = slideshow.setDelay(command.value);
+            if (result === "accepted") savePreferences();
             publishSession();
             return result;
           }
           if (command.type === "toggle-slideshow-loop") {
             slideshow.toggleLoop();
+            savePreferences();
+            publishSession();
+            return "accepted";
+          }
+          if (command.type === "toggle-slideshow-random") {
+            slideshow.toggleRandom();
+            savePreferences();
             publishSession();
             return "accepted";
           }
@@ -1062,10 +1097,12 @@ export function createViewerController(
             return result;
           }
           if (command.type === "toggle-extension") {
+            extensionPreference = !snapshot.extensionOpen;
             snapshot = Object.freeze({
               ...snapshot,
-              extensionOpen: !snapshot.extensionOpen,
+              extensionOpen: extensionPreference,
             });
+            savePreferences();
             publishSession();
             return "accepted";
           }
@@ -1078,14 +1115,18 @@ export function createViewerController(
               )
             )
               return "invalid";
+            const extensionOpen =
+              extensionPreference ?? (browser.viewport?.().width ?? 0) >= 1024;
             if (
               snapshot.canvas?.width === command.width &&
-              snapshot.canvas.height === command.height
+              snapshot.canvas.height === command.height &&
+              snapshot.extensionOpen === extensionOpen
             )
               return "ignored";
             input.interrupt();
             snapshot = Object.freeze({
               ...snapshot,
+              extensionOpen,
               canvas: Object.freeze({
                 width: command.width,
                 height: command.height,

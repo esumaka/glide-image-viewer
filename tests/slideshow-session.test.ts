@@ -49,6 +49,376 @@ it("applies a new delay immediately while loop changes only affect the next boun
   }
 });
 
+it("draws each browsing position once per random round including the starting and manually visited images", async () => {
+  const values = [0.5, 0, 0];
+  const session = await open("b", entry, { random: () => values.shift() ?? 0 });
+  expect(session.getSnapshot().slideshow.random).toBe(false);
+  session.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+  session.dispatch({ type: "toggle-slideshow", source: "button" });
+  const drawn: number[] = [];
+  await vi.advanceTimersByTimeAsync(5_000);
+  drawn.push(session.getSnapshot().position);
+  session.dispatch({ type: "next", source: "button" });
+  expect(session.getSnapshot().position).toBe(3);
+  expect(session.getSnapshot().slideshow.playing).toBe(true);
+  for (let index = 0; index < 2; index++) {
+    await vi.advanceTimersByTimeAsync(5_000);
+    drawn.push(session.getSnapshot().position);
+  }
+  expect(drawn).toEqual([2, 1, 3]);
+  expect(session.getSnapshot().slideshow.playing).toBe(true);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(session.getSnapshot().slideshow.playing).toBe(false);
+});
+
+it("reshuffles complete random rounds without repeating the position across their boundary", async () => {
+  const values = [0, 0, 0, 0.5, 0, 0];
+  const session = await open("a", entry, { random: () => values.shift() ?? 0 });
+  session.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+  session.dispatch({ type: "toggle-slideshow-loop", source: "menu" });
+  session.dispatch({ type: "toggle-slideshow", source: "button" });
+  const drawn: number[] = [];
+  for (let index = 0; index < 6; index++) {
+    await vi.advanceTimersByTimeAsync(5_000);
+    drawn.push(session.getSnapshot().position);
+  }
+  expect(drawn).toEqual([1, 3, 2, 3, 1, 2]);
+  session.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(session.getSnapshot().position).toBe(3);
+  session.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(session.getSnapshot().position).toBe(1);
+});
+
+it("reopens saved slideshow and toolbar preferences with a fresh image pose and stopped playback", async () => {
+  let saved: string | null = null;
+  const browser: BrowserLease = {
+    acquire: () => () => {},
+    viewport: () => ({ width: 1280, height: 800 }),
+    thumbnail: {
+      request: async () => new Response(new Uint8Array([1])),
+      decode: async () => ({
+        url: "data:ready",
+        width: 640,
+        height: 480,
+        release() {},
+      }),
+    },
+    preferences: {
+      read: () => saved,
+      write(value) {
+        saved = value;
+      },
+    },
+  };
+  const controller = createViewerController(browser);
+  const first = controller.open(entry, "a").session;
+  if (!first) throw new Error("Viewer session did not open");
+  sessions.push(first);
+  await vi.waitFor(() =>
+    expect(first.getSnapshot().media.status).toBe("ready"),
+  );
+  first.dispatch({
+    type: "measure-canvas",
+    width: 320,
+    height: 240,
+    source: "layout",
+  });
+  first.dispatch({ type: "set-slideshow-delay", value: "12", source: "menu" });
+  first.dispatch({ type: "toggle-slideshow-loop", source: "menu" });
+  first.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+  first.dispatch({ type: "toggle-extension", source: "menu" });
+  first.dispatch({ type: "toggle-slideshow", source: "button" });
+  first.dispatch({ type: "set-view-mode", mode: "fit-width", source: "menu" });
+  first.dispatch({ type: "set-rotation", rotation: 90, source: "menu" });
+  first.dispatch({ type: "zoom-in", source: "button" });
+  first.dispatch({ type: "toggle-zoom-lock", source: "button" });
+  expect(first.getSnapshot().view).toMatchObject({
+    mode: "fit-width",
+    rotation: 90,
+    locked: true,
+  });
+  first.handleInput({
+    type: "pointerdown",
+    pointerId: 1,
+    pointerType: "mouse",
+    x: 100,
+    y: 100,
+  });
+  first.handleInput({
+    type: "pointermove",
+    pointerId: 1,
+    pointerType: "mouse",
+    x: 110,
+    y: 120,
+  });
+  first.handleInput({
+    type: "pointerup",
+    pointerId: 1,
+    pointerType: "mouse",
+    x: 110,
+    y: 120,
+  });
+  expect(first.getSnapshot().view.offset).not.toEqual({ x: 0, y: 0 });
+  first.close("unmount");
+  const second = controller.open(entry, "b").session;
+  if (!second) throw new Error("Viewer session did not reopen");
+  sessions.push(second);
+  await vi.waitFor(() =>
+    expect(second.getSnapshot().media.status).toBe("ready"),
+  );
+  second.dispatch({
+    type: "measure-canvas",
+    width: 320,
+    height: 240,
+    source: "layout",
+  });
+  expect(second.getSnapshot().slideshow).toMatchObject({
+    playing: false,
+    delay: 12,
+    loop: true,
+    random: true,
+  });
+  expect(second.getSnapshot().extensionOpen).toBe(false);
+  expect(second.getSnapshot().view).toMatchObject({
+    mode: "fit-window",
+    rotation: 0,
+    locked: false,
+    zoom: 0.5,
+    relativeZoom: 1,
+    offset: { x: 0, y: 0 },
+  });
+});
+
+it("restarts the current interval when random playback is enabled and resumes sequentially when disabled", async () => {
+  const session = await open("b", entry, { random: () => 0 });
+  session.dispatch({ type: "toggle-slideshow", source: "button" });
+  await vi.advanceTimersByTimeAsync(4_000);
+  session.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(session.getSnapshot().position).toBe(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(session.getSnapshot().position).toBe(1);
+  await vi.advanceTimersByTimeAsync(4_000);
+  session.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(session.getSnapshot().position).toBe(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(session.getSnapshot().position).toBe(2);
+});
+
+it("uses valid random browsing positions after the result count shrinks", async () => {
+  let respond:
+    | ((value: { totalCount: number; images: readonly ViewerImage[] }) => void)
+    | undefined;
+  const session = await open(
+    "c",
+    { ...entry, totalCount: 4 },
+    {
+      random: () => 0.99,
+      data: {
+        page: () =>
+          new Promise((resolve) => {
+            respond = resolve;
+          }),
+        image: async () => null,
+      },
+    },
+  );
+  session.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+  session.dispatch({ type: "toggle-slideshow", source: "button" });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(session.getSnapshot().position).toBe(4);
+  respond?.({ totalCount: 2, images: entry.images.slice(0, 2) });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.getSnapshot()).toMatchObject({
+    totalCount: 2,
+    position: 2,
+    positionValid: true,
+  });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(session.getSnapshot().position).toBe(2);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(session.getSnapshot().position).toBe(1);
+  session.close("unmount");
+  expect(session.getSnapshot().slideshow.playing).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("loads a distant random position directly while retaining bounded image records", async () => {
+  const pages: { page: number; per_page: number }[] = [];
+  const session = await open(
+    "a",
+    { ...entry, totalCount: 10_000 },
+    {
+      random: () => 0.8,
+      data: {
+        page: async (variables) => {
+          const { page, per_page } = variables.filter;
+          pages.push({ page, per_page });
+          return {
+            totalCount: 10_000,
+            images: Array.from({ length: 50 }, (_, index) => {
+              const position = (page - 1) * 50 + index + 1;
+              return {
+                id: String(position),
+                paths: {
+                  thumbnail: `/${position}.thumb`,
+                  image: `/${position}.image`,
+                },
+                visual_files: [
+                  { __typename: "ImageFile" as const, width: 640, height: 480 },
+                ],
+              };
+            }),
+          };
+        },
+        image: async () => null,
+      },
+    },
+  );
+  session.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+  session.dispatch({ type: "toggle-slideshow", source: "button" });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(session.getSnapshot()).toMatchObject({
+    position: 8001,
+    image: { id: "8001" },
+  });
+  expect(pages).toContainEqual({ page: 161, per_page: 50 });
+  expect(pages.every((page) => page.per_page === 50)).toBe(true);
+  expect(pages.length).toBeLessThan(10);
+  expect(session.getSnapshot().resources.cachedRecords).toBeLessThanOrEqual(
+    1000,
+  );
+});
+
+it("follows the layout default until the toolbar visibility is explicitly chosen", async () => {
+  let width = 1280;
+  const session = await open("a", entry, {
+    viewport: () => ({ width, height: 800 }),
+  });
+  const measure = () =>
+    session.dispatch({
+      type: "measure-canvas",
+      source: "layout",
+      width: 600,
+      height: 400,
+    });
+  expect(session.getSnapshot().extensionOpen).toBe(true);
+  measure();
+  width = 390;
+  measure();
+  expect(session.getSnapshot().extensionOpen).toBe(false);
+  session.dispatch({ type: "toggle-extension", source: "menu" });
+  expect(session.getSnapshot().extensionOpen).toBe(true);
+  width = 1280;
+  measure();
+  width = 390;
+  measure();
+  expect(session.getSnapshot().extensionOpen).toBe(true);
+});
+
+it("keeps toolbar visibility responsive after reopening when only slideshow preferences were saved", () => {
+  let width = 1280;
+  let saved: string | null = null;
+  const controller = createViewerController({
+    acquire: () => () => {},
+    viewport: () => ({ width, height: 800 }),
+    preferences: {
+      read: () => saved,
+      write(value) {
+        saved = value;
+      },
+    },
+  });
+  const first = controller.open(entry, "a").session;
+  if (!first) throw new Error("Viewer session did not open");
+  sessions.push(first);
+  first.dispatch({ type: "set-slideshow-delay", value: "9", source: "menu" });
+  first.close("unmount");
+  width = 390;
+  const second = controller.open(entry, "a").session;
+  if (!second) throw new Error("Viewer session did not reopen");
+  sessions.push(second);
+  expect(second.getSnapshot().slideshow.delay).toBe(9);
+  expect(second.getSnapshot().extensionOpen).toBe(false);
+  width = 1280;
+  second.dispatch({
+    type: "measure-canvas",
+    width: 600,
+    height: 400,
+    source: "layout",
+  });
+  expect(second.getSnapshot().extensionOpen).toBe(true);
+});
+
+it.each([
+  ["delay", "12", { delay: 5, loop: true, random: true }, false],
+  ["loop", 1, { delay: 12, loop: false, random: true }, false],
+  ["random", "true", { delay: 12, loop: true, random: false }, false],
+  ["extensionOpen", 0, { delay: 12, loop: true, random: true }, true],
+] as const)("recovers only a damaged %s preference", async (field, value, expected, extensionOpen) => {
+  const session = await open("a", entry, {
+    viewport: () => ({ width: 1280, height: 800 }),
+    preferences: {
+      read: () =>
+        JSON.stringify({
+          delay: 12,
+          loop: true,
+          random: true,
+          extensionOpen: false,
+          [field]: value,
+        }),
+      write() {},
+    },
+  });
+  expect(session.getSnapshot().slideshow).toMatchObject(expected);
+  expect(session.getSnapshot().extensionOpen).toBe(extensionOpen);
+});
+
+it.each([
+  "{broken",
+  "null",
+  "[]",
+  '"text"',
+])("uses defaults for malformed saved preferences %s", async (saved) => {
+  const session = await open("a", entry, {
+    preferences: { read: () => saved, write() {} },
+  });
+  expect(session.getSnapshot().slideshow).toMatchObject({
+    delay: 5,
+    loop: false,
+    random: false,
+    playing: false,
+  });
+});
+
+it("continues browsing when preference storage refuses reads and writes", async () => {
+  const session = await open("a", entry, {
+    preferences: {
+      read() {
+        throw new Error("Storage unavailable");
+      },
+      write() {
+        throw new Error("Storage full");
+      },
+    },
+  });
+  session.dispatch({ type: "set-slideshow-delay", value: "1", source: "menu" });
+  session.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+  session.dispatch({ type: "toggle-extension", source: "menu" });
+  session.dispatch({ type: "next", source: "button" });
+  expect(session.getSnapshot().position).toBe(2);
+  expect(session.getSnapshot().slideshow).toMatchObject({
+    delay: 1,
+    random: true,
+  });
+  session.close("unmount");
+  expect(session.getSnapshot().status).toBe("closed");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 const entry: EntrySnapshot = {
   listId: "slideshow",
   generation: 1,
@@ -521,7 +891,10 @@ it("disables playback for a single image", async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("stops when the browsing set becomes empty", async () => {
+it.each([
+  false,
+  true,
+])("stops when the browsing set becomes empty with random=%s", async (random) => {
   let respond:
     | ((value: { totalCount: number; images: readonly ViewerImage[] }) => void)
     | undefined;
@@ -538,6 +911,8 @@ it("stops when the browsing set becomes empty", async () => {
       },
     },
   );
+  if (random)
+    session.dispatch({ type: "toggle-slideshow-random", source: "menu" });
   session.dispatch({ type: "toggle-slideshow", source: "button" });
   expect(session.getSnapshot().slideshow.playing).toBe(true);
   respond?.({ totalCount: 0, images: [] });

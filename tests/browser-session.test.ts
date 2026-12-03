@@ -3,6 +3,7 @@ import { createBrowserLease } from "../src/host/browser";
 import {
   createViewerController,
   type EntrySnapshot,
+  type ViewerSession,
 } from "../src/viewer-session";
 
 const entry: EntrySnapshot = {
@@ -17,6 +18,53 @@ const entry: EntrySnapshot = {
 afterEach(() => {
   document.body.replaceChildren();
   document.body.style.overflow = "";
+});
+
+it("retains preferences across browser-backed sessions and isolates Stash base paths", () => {
+  const base = document.head.appendChild(document.createElement("base"));
+  const sessions: ViewerSession[] = [];
+  const open = (path: string) => {
+    base.href = path;
+    const session = createViewerController(
+      createBrowserLease(document, new EventTarget()),
+    ).open(entry, "a").session;
+    if (!session) throw new Error("Viewer session did not open");
+    sessions.push(session);
+    return session;
+  };
+  try {
+    const first = open("/preference-test-a/");
+    first.dispatch({
+      type: "set-slideshow-delay",
+      value: "17",
+      source: "menu",
+    });
+    first.dispatch({ type: "toggle-slideshow-loop", source: "menu" });
+    first.dispatch({ type: "toggle-slideshow-random", source: "menu" });
+    first.dispatch({ type: "toggle-extension", source: "menu" });
+    const extensionOpen = first.getSnapshot().extensionOpen;
+    first.close("unmount");
+    const other = open("/preference-test-b/");
+    expect(other.getSnapshot().slideshow).toMatchObject({
+      delay: 5,
+      loop: false,
+      random: false,
+    });
+    other.close("unmount");
+    const reopened = open("/preference-test-a/");
+    expect(reopened.getSnapshot().slideshow).toMatchObject({
+      delay: 17,
+      loop: true,
+      random: true,
+      playing: false,
+    });
+    expect(reopened.getSnapshot().extensionOpen).toBe(extensionOpen);
+    reopened.close("unmount");
+  } finally {
+    for (const session of sessions) session.close("unmount");
+    base.remove();
+    localStorage.clear();
+  }
 });
 
 it("toggles slideshow with Space while editing controls and buttons retain their own keyboard behavior", () => {

@@ -14,6 +14,7 @@ it.each([
     "幻灯片设置",
     "播放间隔 (1–60秒)",
     "循环播放",
+    "随机播放",
   ],
   [
     "zh-TW",
@@ -21,6 +22,7 @@ it.each([
     "幻燈片設定",
     "播放間隔 (1–60秒)",
     "循環播放",
+    "隨機播放",
   ],
   [
     "fr",
@@ -28,8 +30,9 @@ it.each([
     "Slideshow settings",
     "Slide interval (1–60s)",
     "Loop playback",
+    "Shuffle",
   ],
-] as const)("offers working slideshow controls in %s", async (locale, play, settings, interval, loop) => {
+] as const)("offers working slideshow controls in %s", async (locale, play, settings, interval, loop, random) => {
   const Controls = createImageControls({ React });
   const opened = createViewerController({ acquire: () => () => {} }).open(
     {
@@ -71,6 +74,23 @@ it.each([
     await click(`button[aria-label="${settings}"]`);
     await click(`button[aria-label="${loop}"]`);
     expect(session.getSnapshot().slideshow.loop).toBe(true);
+    expect(
+      container
+        .querySelector(`button[aria-label="${loop}"]`)
+        ?.getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      container
+        .querySelector(`button[aria-label="${random}"]`)
+        ?.getAttribute("aria-checked"),
+    ).toBe("false");
+    await click(`button[aria-label="${random}"]`);
+    expect(session.getSnapshot().slideshow.random).toBe(true);
+    expect(
+      container
+        .querySelector(`button[aria-label="${random}"]`)
+        ?.getAttribute("aria-checked"),
+    ).toBe("true");
     await click(`button[aria-label="${interval}"]`);
     const input = container.querySelector<HTMLInputElement>(
       ".glide-stepper-input",

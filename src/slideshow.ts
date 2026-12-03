@@ -1,15 +1,24 @@
+import type { ViewerPreferences } from "./viewer-preferences";
+
 export interface SlideshowSnapshot {
   readonly playing: boolean;
   readonly delay: number;
   readonly loop: boolean;
+  readonly random: boolean;
   readonly paused: boolean;
 }
 
-export function createSlideshow(advance: () => void, changed: () => void) {
+export function createSlideshow(
+  advance: (position?: number) => void,
+  changed: () => void,
+  random: () => number = Math.random,
+  settings: ViewerPreferences = { delay: 5, loop: false, random: false },
+) {
   let snapshot: SlideshowSnapshot = Object.freeze({
     playing: false,
-    delay: 5,
-    loop: false,
+    delay: settings.delay,
+    loop: settings.loop,
+    random: settings.random,
     paused: false,
   });
   let position = 0;
@@ -18,6 +27,31 @@ export function createSlideshow(advance: () => void, changed: () => void) {
   let blocked = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
+  const remainingPositions = new Map<number, number>();
+  let remaining = 0;
+  let lastDraw: number | undefined;
+  let excludedFirst: number | undefined;
+  const startRound = (excluded?: number) => {
+    remainingPositions.clear();
+    remaining = total;
+    excludedFirst = excluded;
+  };
+  const draw = () => {
+    // The first draw of a new loop skips the prior round's final position.
+    let index = Math.floor(random() * (remaining - (excludedFirst ? 1 : 0)));
+    if (excludedFirst && index >= excludedFirst - 1) index++;
+    excludedFirst = undefined;
+    const selected = remainingPositions.get(index) ?? index + 1;
+    // Remove the draw from a virtual 1..total array without loading image data.
+    remaining--;
+    remainingPositions.set(
+      index,
+      remainingPositions.get(remaining) ?? remaining + 1,
+    );
+    remainingPositions.delete(remaining);
+    lastDraw = selected;
+    return selected;
+  };
   const cancel = () => {
     generation++;
     clearTimeout(timer);
@@ -25,6 +59,8 @@ export function createSlideshow(advance: () => void, changed: () => void) {
   };
   const stop = () => {
     cancel();
+    remainingPositions.clear();
+    remaining = 0;
     if (snapshot.playing || snapshot.paused)
       snapshot = Object.freeze({ ...snapshot, playing: false, paused: false });
   };
@@ -34,7 +70,11 @@ export function createSlideshow(advance: () => void, changed: () => void) {
     timer = setTimeout(() => {
       if (identity !== generation) return;
       timer = undefined;
-      if (position >= total && !snapshot.loop) stop();
+      if (snapshot.random) {
+        if (remaining === 0 && snapshot.loop) startRound(lastDraw);
+        if (remaining === 0) stop();
+        else advance(draw());
+      } else if (position >= total && !snapshot.loop) stop();
       else advance();
       changed();
     }, snapshot.delay * 1000);
@@ -54,7 +94,10 @@ export function createSlideshow(advance: () => void, changed: () => void) {
       )
         cancel();
       position = nextPosition;
-      total = nextTotal;
+      if (total !== nextTotal) {
+        total = nextTotal;
+        startRound();
+      }
       ready = displayable;
       blocked = busy;
       if (total < 2) stop();
@@ -68,6 +111,7 @@ export function createSlideshow(advance: () => void, changed: () => void) {
       if (total < 2) return "ignored" as const;
       if (snapshot.playing) stop();
       else {
+        startRound();
         snapshot = Object.freeze({
           ...snapshot,
           playing: true,
@@ -92,6 +136,12 @@ export function createSlideshow(advance: () => void, changed: () => void) {
     },
     toggleLoop() {
       snapshot = Object.freeze({ ...snapshot, loop: !snapshot.loop });
+    },
+    toggleRandom() {
+      cancel();
+      startRound();
+      snapshot = Object.freeze({ ...snapshot, random: !snapshot.random });
+      schedule();
     },
     restart() {
       cancel();

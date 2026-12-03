@@ -1,3 +1,4 @@
+import IconArrowsShuffle from "@tabler/icons-react/dist/esm/icons/IconArrowsShuffle.mjs";
 import IconMinus from "@tabler/icons-react/dist/esm/icons/IconMinus.mjs";
 import IconPlus from "@tabler/icons-react/dist/esm/icons/IconPlus.mjs";
 import IconRepeat from "@tabler/icons-react/dist/esm/icons/IconRepeat.mjs";
@@ -18,7 +19,7 @@ export function createSlideshowSettings(React: typeof ReactTypes) {
     readonly locale: string;
   }) {
     const messages = messagesFor(locale);
-    const { delay, loop } = snapshot.slideshow;
+    const { delay, loop, random } = snapshot.slideshow;
     const [editing, setEditing] = React.useState(false);
     const [draft, setDraft] = React.useState("");
     const input = React.useRef<HTMLInputElement>(null);
@@ -112,6 +113,34 @@ export function createSlideshowSettings(React: typeof ReactTypes) {
             <span>{messages.loopPlayback}</span>
           </span>
           {loop ? (
+            <IconToggleRight
+              className="glide-menu-selection"
+              size={18}
+              stroke={1.8}
+              aria-hidden="true"
+            />
+          ) : (
+            <IconToggleLeft size={18} stroke={1.8} aria-hidden="true" />
+          )}
+        </button>
+        <button
+          className="glide-menu-item"
+          type="button"
+          role="menuitemcheckbox"
+          aria-label={messages.randomPlayback}
+          aria-checked={random}
+          onClick={() =>
+            session.dispatch({
+              type: "toggle-slideshow-random",
+              source: "menu",
+            })
+          }
+        >
+          <span className="glide-menu-item-left">
+            <IconArrowsShuffle size={16} stroke={1.8} aria-hidden="true" />
+            <span>{messages.randomPlayback}</span>
+          </span>
+          {random ? (
             <IconToggleRight
               className="glide-menu-selection"
               size={18}
