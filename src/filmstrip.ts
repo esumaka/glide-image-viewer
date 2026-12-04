@@ -23,6 +23,13 @@ export interface FilmstripSnapshot {
   readonly items: readonly FilmstripItem[];
 }
 
+export interface FilmstripAnimation {
+  currentTime(): number;
+  cancel(): void;
+  /** The native display failed after returning; continue from this elapsed time. */
+  onFailure?(recover: (elapsed: number) => void): void;
+}
+
 /** The display borrows only geometry. Media references remain with the media owner. */
 export interface FilmstripDisplayTarget {
   render(items: readonly FilmstripItem[]): void;
@@ -34,12 +41,12 @@ export interface FilmstripDisplayTarget {
     spring: Spring,
     finish: () => void,
     itemAt?: (position: number, offset: number) => FilmstripItem,
-  ): { currentTime(): number; cancel(): void };
+  ): FilmstripAnimation;
   animate?(
     from: readonly FilmstripItem[],
     to: readonly FilmstripItem[],
     finish: () => void,
-  ): { currentTime(): number; cancel(): void };
+  ): FilmstripAnimation;
 }
 
 const duration = 350;
@@ -119,7 +126,7 @@ export function createFilmstrip(
       velocity: number;
       duration: number;
       target: number;
-      animation?: { currentTime(): number; cancel(): void };
+      animation?: FilmstripAnimation;
     };
   } | null = null;
   let touchDone: (() => void) | null = null;
@@ -472,6 +479,14 @@ export function createFilmstrip(
                 state,
               ),
           );
+          inertia.animation.onFailure?.((elapsed) => {
+            if (generation !== identity || touch !== state) return;
+            inertia.animation = undefined;
+            inertia.started = boundary.now() - elapsed;
+            state.coordinate = sample(elapsed).position;
+            presentTouch(inertia.started + elapsed);
+            queueTouch();
+          });
         } catch {
           presentTouch();
         }
@@ -762,12 +777,28 @@ export function createFilmstrip(
         .filter((at) => at <= total)
         .map((at) => itemAt(at));
       const old = new Map(previous.map((item) => [item.position, item]));
-      const delta = (nextPosition - previousPosition) * (normal + gap);
+      // Newly exposed neighbors join the same in-flight strip coordinate as the
+      // retained window. Starting each from its destination plus one stride leaves
+      // a different residual offset after every interruption and fragments motion.
+      const reference = previous[0];
+      const extraBefore = (at: number) =>
+        previous.reduce(
+          (sum, item) => sum + (item.position < at ? item.width - normal : 0),
+          0,
+        );
+      const origin = reference
+        ? reference.x -
+          reference.position * (normal + gap) -
+          extraBefore(reference.position)
+        : 0;
       const start = to.map(
         (item) =>
           old.get(item.position) ?? {
             ...item,
-            x: item.x + delta,
+            x:
+              origin +
+              item.position * (normal + gap) +
+              extraBefore(item.position),
             width: normal,
             y: 0,
             opacity: 0.65,
@@ -776,19 +807,7 @@ export function createFilmstrip(
       snapshot = Object.freeze({ ...snapshot, items: Object.freeze(to) });
       paint(start);
       const identity = generation;
-      if (target.animate) {
-        try {
-          const animation = target.animate(start, to, () => {
-            if (!stopped && identity === generation) finish();
-          });
-          if (identity !== generation) animation.cancel();
-          else native = { from: start, to, animation };
-          return snapshot;
-        } catch {
-          paint(start);
-        }
-      }
-      const started = boundary.now();
+      let started = boundary.now();
       const step = () => {
         if (stopped || identity !== generation) return;
         frame = null;
@@ -800,6 +819,27 @@ export function createFilmstrip(
         paint(interpolate(start, to, time));
         frame = boundary.requestFrame(step);
       };
+      if (target.animate) {
+        try {
+          const animation = target.animate(start, to, () => {
+            if (!stopped && identity === generation) finish();
+          });
+          if (identity !== generation) animation.cancel();
+          else {
+            native = { from: start, to, animation };
+            animation.onFailure?.((elapsed) => {
+              if (stopped || identity !== generation) return;
+              native = null;
+              started = boundary.now() - elapsed;
+              paint(interpolate(start, to, elapsed));
+              frame = boundary.requestFrame(step);
+            });
+          }
+          return snapshot;
+        } catch {
+          paint(start);
+        }
+      }
       frame = boundary.requestFrame(step);
       return snapshot;
     },

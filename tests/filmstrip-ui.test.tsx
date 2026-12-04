@@ -2,6 +2,7 @@ import * as React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { createBrowserFilmstripDisplay } from "../src/host/filmstrip";
 import { createFilmstripUI } from "../src/ui/filmstrip";
 import { createViewerController } from "../src/viewer-session";
 
@@ -183,7 +184,9 @@ it("advances exactly one image per captured Chrome mouse notch without accumulat
   }
 });
 
-it("uses compositor-compatible effects for repeated and reversed wheel selection", async () => {
+it.each([
+  800, 2400,
+])("groups ordinary wheel movement independently of the %ipx window while preserving local shapes", async (width) => {
   const originalAnimate = Object.getOwnPropertyDescriptor(
     Element.prototype,
     "animate",
@@ -246,20 +249,20 @@ it("uses compositor-compatible effects for repeated and reversed wheel selection
       listId: "compositor-wheel",
       generation: 1,
       kind: "images",
-      totalCount: 50,
-      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
-      images: Array.from({ length: 50 }, (_, index) => ({
+      totalCount: 200,
+      variables: { filter: { page: 1, per_page: 200 }, image_filter: {} },
+      images: Array.from({ length: 200 }, (_, index) => ({
         id: String(index + 1),
         paths: {},
         visual_files: [{ width: 1600, height: 900 }],
       })),
     },
-    "20",
+    "80",
   ).session;
   if (!session) throw new Error("Session did not open");
   session.dispatch({
     type: "measure-canvas",
-    width: 800,
+    width,
     height: 600,
     source: "layout",
   });
@@ -268,14 +271,18 @@ it("uses compositor-compatible effects for repeated and reversed wheel selection
   const root = createRoot(container);
   try {
     await act(async () =>
-      root.render(<Filmstrip session={session} locale="en" />),
+      root.render(
+        <React.StrictMode>
+          <Filmstrip session={session} locale="en" />
+        </React.StrictMode>,
+      ),
     );
     const nav = container.querySelector("nav");
     if (!nav) throw new Error("Filmstrip did not mount");
     let maximumNodes = 0;
     let warmCreated = 0;
     for (let index = 0; index < 80; index++) {
-      const deltaY = index % 2 === 0 ? 1 : -1;
+      const deltaY = index < 40 ? 1 : -1;
       if (index === 20) failUpdate = true;
       await act(async () =>
         nav.dispatchEvent(
@@ -297,7 +304,12 @@ it("uses compositor-compatible effects for repeated and reversed wheel selection
       expect(new Set(running.map((item) => item.node)).size).toBe(
         running.length,
       );
-      expect(running.length).toBeLessThanOrEqual(maximumNodes + 5);
+      const local = running.filter((item) =>
+        item.node?.matches(".glide-filmstrip-item"),
+      );
+      expect(local.length).toBeLessThanOrEqual(2);
+      // One track, at most three ordinary runs, and three effects per local shape.
+      expect(running.length).toBeLessThanOrEqual(1 + 3 + 2 * 3);
       expect(animations.length).toBeLessThanOrEqual(maximumNodes + 5);
       if (index === 30) warmCreated = animations.length;
       if (index > 30) expect(animations.length).toBe(warmCreated);
@@ -309,7 +321,7 @@ it("uses compositor-compatible effects for repeated and reversed wheel selection
             ),
           ).toEqual([]);
     }
-    expect(session.getSnapshot().position).toBe(20);
+    expect(session.getSnapshot().position).toBe(80);
     await act(async () => {
       session.close("unmount");
       session.close("unmount");
@@ -487,4 +499,157 @@ it.each([
   }
   expect(frames.size).toBe(0);
   expect(animations.filter((animation) => !animation.cancelled)).toEqual([]);
+});
+
+it("continues a failed late trajectory and restores host-owned DOM after ref reattachment", () => {
+  const original = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "animate",
+  );
+  const animations: { target: Element | null; cancelled: boolean }[] = [];
+  let failLate = false;
+  let now = 60;
+  let nextFrame = 0;
+  const frames = new Map<number, () => void>();
+  Object.defineProperty(Element.prototype, "animate", {
+    configurable: true,
+    value(this: HTMLElement) {
+      if (failLate && this.dataset.position === "16") {
+        failLate = false;
+        throw new Error("Late shape is unavailable");
+      }
+      const effect: {
+        target: Element | null;
+        setKeyframes(): void;
+        updateTiming(): void;
+      } = { target: this, setKeyframes() {}, updateTiming() {} };
+      const state = {
+        get target() {
+          return effect.target;
+        },
+        cancelled: false,
+      };
+      animations.push(state);
+      return {
+        effect,
+        currentTime: 60,
+        startTime: 0,
+        onfinish: null,
+        play() {
+          state.cancelled = false;
+        },
+        cancel() {
+          state.cancelled = true;
+        },
+      };
+    },
+  });
+  const session = createViewerController({
+    acquire: () => () => {},
+    viewport: () => ({ width: 1370, height: 637 }),
+    motion: {
+      now: () => now,
+      requestFrame(callback) {
+        frames.set(++nextFrame, callback);
+        return nextFrame;
+      },
+      cancelFrame(id) {
+        frames.delete(id);
+      },
+      reducedMotion: () => false,
+    },
+  }).open(
+    {
+      listId: "late-track",
+      generation: 1,
+      kind: "images",
+      totalCount: 30,
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      images: Array.from({ length: 30 }, (_, i) => ({
+        id: String(i + 1),
+        paths: {},
+        visual_files: [{ width: 1600, height: 900 }],
+      })),
+    },
+    "15",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  const browser = createBrowserFilmstripDisplay();
+  const track = document.createElement("div");
+  const select = (position: number) => {
+    session.dispatch({
+      type: "select-filmstrip",
+      position,
+      source: "filmstrip",
+    });
+  };
+  const update = (omit?: number) =>
+    browser.update(
+      session
+        .getSnapshot()
+        .filmstrip.items.filter((i) => i.position !== omit)
+        .map((i) => ({
+          position: i.position,
+          label: String(i.position),
+          title: "",
+          selected: i.position === session.getSnapshot().position,
+          url: "",
+        })),
+      select,
+    );
+  try {
+    session.dispatch({
+      type: "measure-canvas",
+      width: 1040,
+      height: 637,
+      source: "layout",
+    });
+    browser.track(track);
+    session.attachFilmstripDisplay(browser.display);
+    update(16);
+    select(16);
+    expect(animations.some((a) => !a.cancelled)).toBe(true);
+    failLate = true;
+    expect(() => update()).not.toThrow();
+    expect(failLate).toBe(false);
+    expect(animations.every((a) => a.cancelled && a.target === null)).toBe(
+      true,
+    );
+    expect(frames.size).toBeGreaterThan(0);
+    const button = track.querySelector<HTMLButtonElement>(
+      '[data-position="16"]',
+    );
+    const before = button?.style.transform;
+    now += 80;
+    const pending = [...frames.values()];
+    frames.clear();
+    for (const callback of pending) callback();
+    expect(button?.style.transform).not.toBe(before);
+    select(17);
+    update();
+    expect(animations.some((a) => !a.cancelled)).toBe(true);
+    browser.track(null);
+    browser.track(null);
+    expect(track.childElementCount).toBe(0);
+    expect(animations.every((a) => a.cancelled && a.target === null)).toBe(
+      true,
+    );
+    browser.track(track);
+    expect(track.querySelectorAll("button")).toHaveLength(
+      session.getSnapshot().filmstrip.items.length,
+    );
+    expect(
+      new Set(
+        [...track.querySelectorAll("button")].map((n) => n.dataset.position),
+      ).size,
+    ).toBe(track.querySelectorAll("button").length);
+    track.querySelector<HTMLButtonElement>('[data-position="18"]')?.click();
+    expect(session.getSnapshot().position).toBe(18);
+  } finally {
+    session.close("unmount");
+    browser.track(null);
+    if (original) Object.defineProperty(Element.prototype, "animate", original);
+    else Reflect.deleteProperty(Element.prototype, "animate");
+  }
+  expect(animations.every((a) => a.cancelled && a.target === null)).toBe(true);
 });

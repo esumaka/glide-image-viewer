@@ -599,3 +599,74 @@ it("widens the current thumbnail when the media owner discovers original dimensi
   );
   session.close("unmount");
 });
+
+it("keeps nearby jumps and wheel boundary wraps immediate while ordinary selection uses native motion", () => {
+  const session = createViewerController({
+    acquire: () => () => {},
+    viewport: () => ({ width: 1370, height: 693 }),
+    motion: {
+      now: () => 0,
+      requestFrame: () => 1,
+      cancelFrame() {},
+      reducedMotion: () => false,
+    },
+  }).open(
+    { ...entry, totalCount: 3, images: entry.images.slice(0, 3) },
+    "1",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 1040,
+    height: 693,
+    source: "layout",
+  });
+  const animate = vi.fn(() => ({ currentTime: () => 0, cancel() {} }));
+  session.attachFilmstripDisplay({ render() {}, animate });
+  try {
+    session.dispatch({ type: "jump", position: 2, source: "position" });
+    expect(animate).not.toHaveBeenCalled();
+    session.dispatch({
+      type: "select-filmstrip",
+      position: 3,
+      source: "filmstrip",
+    });
+    expect(animate).toHaveBeenCalledTimes(1);
+    animate.mockClear();
+    session.handleFilmstripInput({
+      type: "wheel",
+      deltaX: 0,
+      deltaY: 80,
+      deltaMode: 0,
+    });
+    expect(session.getSnapshot().position).toBe(1);
+    expect(animate).not.toHaveBeenCalled();
+    session.handleFilmstripInput({
+      type: "wheel",
+      deltaX: 0,
+      deltaY: -80,
+      deltaMode: 0,
+    });
+    expect(session.getSnapshot().position).toBe(3);
+    expect(animate).not.toHaveBeenCalled();
+    session.dispatch({ type: "next", source: "button" });
+    expect(session.getSnapshot().position).toBe(1);
+    expect(animate).not.toHaveBeenCalled();
+    // A later step in one wheel transaction must retain the wrap's immediate path.
+    for (const { deltaY, position } of [
+      { deltaY: -160, position: 2 },
+      { deltaY: 160, position: 1 },
+    ]) {
+      session.handleFilmstripInput({
+        type: "wheel",
+        deltaX: 0,
+        deltaY,
+        deltaMode: 0,
+      });
+      expect(session.getSnapshot().position).toBe(position);
+      expect(animate).not.toHaveBeenCalled();
+    }
+  } finally {
+    session.close("unmount");
+  }
+});

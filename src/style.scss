@@ -332,6 +332,7 @@
   .glide-filmstrip-hidden .glide-filmstrip-window { pointer-events: none; }
   @media (prefers-reduced-motion: reduce) { .glide-filmstrip { transition: none; } }
   .glide-filmstrip-track { position: absolute; inset: 0; pointer-events: none; will-change: transform; }
+  .glide-filmstrip-spacing { position: absolute; inset: 0; pointer-events: none; }
   .glide-filmstrip-item { position: absolute; left: 0; bottom: 0; height: var(--glide-filmstrip-height); padding: 0; margin: 0; border: 0; border-radius: 7px; overflow: hidden; background: transparent; cursor: pointer; pointer-events: none; touch-action: manipulation; }
   .glide-filmstrip-window { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: auto; }
   .glide-filmstrip-item img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; pointer-events: none; user-select: none; }

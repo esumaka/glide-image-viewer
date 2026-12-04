@@ -488,3 +488,60 @@ describe("viewer session", () => {
     expect(snapshot?.entry.images[999]?.id).toBe("1500");
   });
 });
+
+it("publishes one settled selection snapshot for synchronous media and visible-window updates", () => {
+  const session = createViewerController({ acquire: () => () => {} }).open(
+    {
+      listId: "selection-transaction",
+      generation: 1,
+      kind: "images",
+      totalCount: 30,
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      images: Array.from({ length: 30 }, (_, index) => ({
+        id: String(index + 1),
+        paths: {},
+        visual_files: [{ width: 1600, height: 900 }],
+      })),
+    },
+    "15",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 800,
+    height: 600,
+    source: "layout",
+  });
+  const changes: { position: number; imageId?: string; selectedX?: number }[] =
+    [];
+  const unsubscribe = session.subscribe(() => {
+    const state = session.getSnapshot();
+    changes.push({
+      position: state.position,
+      imageId: state.image?.id,
+      selectedX: state.filmstrip.items.find(
+        (item) => item.position === state.position,
+      )?.x,
+    });
+  });
+  try {
+    expect(
+      session.dispatch({
+        type: "select-filmstrip",
+        position: 16,
+        source: "filmstrip",
+      }),
+    ).toBe("accepted");
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ position: 16, imageId: "16" });
+    const state = session.getSnapshot();
+    const selected = state.filmstrip.items.find((item) => item.position === 16);
+    expect(selected).toBeDefined();
+    expect((selected?.x ?? 0) + (selected?.width ?? 0) / 2).toBe(
+      state.filmstrip.center,
+    );
+  } finally {
+    unsubscribe();
+    session.close("unmount");
+  }
+});

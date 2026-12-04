@@ -451,97 +451,123 @@ export function createViewerController(
         snapshot = Object.freeze({ ...snapshot, slideshow: next });
         return true;
       };
+      let transactionDepth = 0;
+      let publicationPending = false;
+      const transaction = <Result>(update: () => Result): Result => {
+        transactionDepth++;
+        try {
+          return update();
+        } finally {
+          transactionDepth--;
+          if (!transactionDepth && publicationPending) publishSession();
+        }
+      };
       const publishSession = () => {
+        if (transactionDepth) {
+          publicationPending = true;
+          return;
+        }
+        publicationPending = false;
         if (snapshot.status !== "open") {
           for (const listener of listeners) listener();
           return;
         }
-        const state = swipe?.getSnapshot() ?? snapshot.mainSwipe;
-        syncSlideshow();
-        const coordinates = swipe?.coordinates() ?? [state.coordinate];
-        const mainItems = coordinates.map((coordinate) => {
-          const delta = coordinate - state.coordinate;
-          const position = snapshot.totalCount
-            ? ((((snapshot.position - 1 + delta) % snapshot.totalCount) +
-                snapshot.totalCount) %
-                snapshot.totalCount) +
-              1
-            : 0;
-          const image = collection.imageAt(position);
-          const content = snapshot.media.mainImages.find(
-            (item) => item.imageId === image?.id,
-          );
-          const declared = image?.visual_files?.[0];
-          const url = delta === 0 ? snapshot.media.url : (content?.url ?? null);
-          const dimensions =
-            delta === 0
-              ? snapshot.media.dimensions
-              : declared && declared.width > 0 && declared.height > 0
-                ? declared
-                : (content ?? null);
-          const pose = !url
-            ? null
-            : delta === 0 && snapshot.view.zoom !== null
-              ? {
-                  zoom: snapshot.view.zoom,
-                  rotation: snapshot.view.rotation,
-                  offset: snapshot.view.offset,
-                }
-              : (outgoingPoses.get(coordinate) ??
-                view.selectionPose({
-                  canvas: snapshot.canvas,
-                  media: {
-                    ...snapshot.media,
-                    dimensions,
-                    imageOperationsEnabled:
-                      dimensions !== null &&
-                      declared !== undefined &&
-                      (declared.__typename !== "VideoFile" ||
-                        declared.video_codec === "gif"),
-                  },
-                }));
-          return {
-            coordinate,
-            position,
-            imageId: image?.id ?? null,
-            title: image?.title ?? null,
-            url,
-            pose: pose && dimensions ? { ...pose, ...dimensions } : null,
-          };
-        });
-        for (const coordinate of outgoingPoses.keys())
-          if (!state.active || !coordinates.includes(coordinate))
-            outgoingPoses.delete(coordinate);
-        snapshot = Object.freeze({
-          ...snapshot,
-          mainSwipe: Object.freeze({
-            ...state,
-            items: Object.freeze(mainItems),
-          }),
-          filmstrip: filmstrip.update(
-            snapshot.position,
-            snapshot.totalCount,
-            snapshot.canvas?.width ?? 0,
-            (browser.viewport?.().width ?? 0) >= 1024,
-            snapshot.controlsVisible &&
-              snapshot.status === "open" &&
-              ((browser.viewport?.().width ?? 0) >= 1024 ||
-                !snapshot.information.visible),
-            collection.imageAt,
-            animateFilmstrip,
-            snapshot.media.dimensions,
-          ),
-        });
-        collection.setVisiblePositions(
-          snapshot.filmstrip.items
-            .filter(
-              (item) =>
-                snapshot.filmstrip.visible &&
-                item.x < (snapshot.canvas?.width ?? 0) &&
-                item.x + item.width > 0,
-            )
-            .map((item) => item.position),
-        );
+        transactionDepth++;
+        try {
+          do {
+            publicationPending = false;
+            const state = swipe?.getSnapshot() ?? snapshot.mainSwipe;
+            syncSlideshow();
+            const coordinates = swipe?.coordinates() ?? [state.coordinate];
+            const mainItems = coordinates.map((coordinate) => {
+              const delta = coordinate - state.coordinate;
+              const position = snapshot.totalCount
+                ? ((((snapshot.position - 1 + delta) % snapshot.totalCount) +
+                    snapshot.totalCount) %
+                    snapshot.totalCount) +
+                  1
+                : 0;
+              const image = collection.imageAt(position);
+              const content = snapshot.media.mainImages.find(
+                (item) => item.imageId === image?.id,
+              );
+              const declared = image?.visual_files?.[0];
+              const url =
+                delta === 0 ? snapshot.media.url : (content?.url ?? null);
+              const dimensions =
+                delta === 0
+                  ? snapshot.media.dimensions
+                  : declared && declared.width > 0 && declared.height > 0
+                    ? declared
+                    : (content ?? null);
+              const pose = !url
+                ? null
+                : delta === 0 && snapshot.view.zoom !== null
+                  ? {
+                      zoom: snapshot.view.zoom,
+                      rotation: snapshot.view.rotation,
+                      offset: snapshot.view.offset,
+                    }
+                  : (outgoingPoses.get(coordinate) ??
+                    view.selectionPose({
+                      canvas: snapshot.canvas,
+                      media: {
+                        ...snapshot.media,
+                        dimensions,
+                        imageOperationsEnabled:
+                          dimensions !== null &&
+                          declared !== undefined &&
+                          (declared.__typename !== "VideoFile" ||
+                            declared.video_codec === "gif"),
+                      },
+                    }));
+              return {
+                coordinate,
+                position,
+                imageId: image?.id ?? null,
+                title: image?.title ?? null,
+                url,
+                pose: pose && dimensions ? { ...pose, ...dimensions } : null,
+              };
+            });
+            for (const coordinate of outgoingPoses.keys())
+              if (!state.active || !coordinates.includes(coordinate))
+                outgoingPoses.delete(coordinate);
+            snapshot = Object.freeze({
+              ...snapshot,
+              mainSwipe: Object.freeze({
+                ...state,
+                items: Object.freeze(mainItems),
+              }),
+              filmstrip: filmstrip.update(
+                snapshot.position,
+                snapshot.totalCount,
+                snapshot.canvas?.width ?? 0,
+                (browser.viewport?.().width ?? 0) >= 1024,
+                snapshot.controlsVisible &&
+                  snapshot.status === "open" &&
+                  ((browser.viewport?.().width ?? 0) >= 1024 ||
+                    !snapshot.information.visible),
+                collection.imageAt,
+                animateFilmstrip,
+                snapshot.media.dimensions,
+              ),
+            });
+            collection.setVisiblePositions(
+              snapshot.filmstrip.items
+                .filter(
+                  (item) =>
+                    snapshot.filmstrip.visible &&
+                    item.x < (snapshot.canvas?.width ?? 0) &&
+                    item.x + item.width > 0,
+                )
+                .map((item) => item.position),
+            );
+          } while (publicationPending && snapshot.status === "open");
+        } finally {
+          transactionDepth--;
+          animateFilmstrip = true;
+        }
         for (const listener of listeners) listener();
       };
       let selectionChanged = false;
@@ -557,19 +583,21 @@ export function createViewerController(
         publishSession();
       };
       const unsubscribeMedia = media.subscribe(onMedia);
-      const unsubscribeCollection = collection.subscribe(() => {
-        if (snapshot.status !== "open") return;
-        const next = collection.getSnapshot();
-        selectionChanged = next.image?.id !== snapshot.image?.id;
-        snapshot = Object.freeze({
-          ...snapshot,
-          ...next,
-          ratingWrite: writes.getSnapshot(next.image?.id),
-          oCountWrite: writes.getSnapshot(next.image?.id, "o_counter"),
-        });
-        media.setDemand(collection.getMediaDemand());
-        publishSession();
-      });
+      const unsubscribeCollection = collection.subscribe(() =>
+        transaction(() => {
+          if (snapshot.status !== "open") return;
+          const next = collection.getSnapshot();
+          selectionChanged = next.image?.id !== snapshot.image?.id;
+          snapshot = Object.freeze({
+            ...snapshot,
+            ...next,
+            ratingWrite: writes.getSnapshot(next.image?.id),
+            oCountWrite: writes.getSnapshot(next.image?.id, "o_counter"),
+          });
+          media.setDemand(collection.getMediaDemand());
+          publishSession();
+        }),
+      );
       const unsubscribeWrites = writes.subscribe((_id, fields) => {
         if (snapshot.status !== "open") return;
         if (fields) collection.acceptMetadata(fields);
@@ -612,6 +640,12 @@ export function createViewerController(
                 ? filmstrip.animateShared(filmSpring, () => {})
                 : null;
               filmstripNative = film !== null;
+              film?.onFailure?.(() => {
+                filmstripNative = false;
+                filmstrip.presentShared(
+                  spring.sample(main.currentTime()).position - swipeOrigin,
+                );
+              });
               return {
                 currentTime: main.currentTime,
                 cancel() {
@@ -662,7 +696,7 @@ export function createViewerController(
         },
         changed() {
           publishSession();
-          animateFilmstrip = true;
+          if (!publicationPending) animateFilmstrip = true;
         },
       });
       const information = createInformationMotion({
@@ -792,11 +826,12 @@ export function createViewerController(
         pauseOriginals: (paused) => media.setOriginalsPaused(paused),
         select: (direction) => {
           animateFilmstrip =
-            direction === "next"
+            animateFilmstrip &&
+            (direction === "next"
               ? snapshot.position < snapshot.totalCount
-              : snapshot.position > 1;
+              : snapshot.position > 1);
           collection.select({ type: direction, source: "wheel" });
-          animateFilmstrip = true;
+          if (!publicationPending) animateFilmstrip = true;
         },
       });
       interactionBusy = () =>
@@ -806,21 +841,23 @@ export function createViewerController(
       );
       const session: ViewerSession = {
         attachVideoDisplay: media.attachVideoDisplay,
-        handleFilmstripInput: (event) => {
-          if (
-            snapshot.status !== "open" ||
-            !snapshot.filmstrip.visible ||
-            !input.allowCommand() ||
-            information.handling()
-          ) {
-            filmstripInput.discard();
-            return "ignored";
-          }
-          const result = filmstripInput.handle(event);
-          if (result === "accepted" && event.type === "wheel") slideshow.stop();
-          if (syncSlideshow()) publishSession();
-          return result;
-        },
+        handleFilmstripInput: (event) =>
+          transaction<ReturnType<ViewerSession["handleFilmstripInput"]>>(() => {
+            if (
+              snapshot.status !== "open" ||
+              !snapshot.filmstrip.visible ||
+              !input.allowCommand() ||
+              information.handling()
+            ) {
+              filmstripInput.discard();
+              return "ignored";
+            }
+            const result = filmstripInput.handle(event);
+            if (result === "accepted" && event.type === "wheel")
+              slideshow.stop();
+            if (syncSlideshow()) publishSession();
+            return result;
+          }),
         handleInformationInput: (event) => {
           if (
             snapshot.status !== "open" ||
@@ -881,242 +918,247 @@ export function createViewerController(
           };
         },
         dispatch(command) {
-          if (snapshot.status !== "open") return "ignored";
-          if (
-            ["play-video", "retry-media", "retry-data"].includes(
-              command.type,
-            ) &&
-            !input.allowActivation()
-          )
-            return "ignored";
-          if (command.type === "set-visible-media")
-            return media.setVisibleMedia(command.imageIds);
-          if (command.type === "set-originals-paused")
-            return media.setOriginalsPaused(command.paused);
-          if (command.type === "select-filmstrip") {
+          return transaction<ReturnType<ViewerSession["dispatch"]>>(() => {
+            if (snapshot.status !== "open") return "ignored";
             if (
-              !Number.isSafeInteger(command.position) ||
-              command.position < 1 ||
-              command.position > snapshot.totalCount
+              ["play-video", "retry-media", "retry-data"].includes(
+                command.type,
+              ) &&
+              !input.allowActivation()
             )
-              return "invalid";
-            if (command.position === snapshot.position) return "ignored";
-          }
-          if (
-            command.type !== "close" &&
-            command.type !== "measure-canvas" &&
-            (!input.allowCommand() ||
-              filmstripInput.active() ||
-              information.handling())
-          )
-            return "ignored";
-          filmstripInput.discard();
-          if (command.type === "toggle-slideshow") {
-            if (!snapshot.slideshow.playing && snapshot.totalCount > 1)
-              media.stopVideo();
-            const result = slideshow.toggle();
-            publishSession();
-            return result;
-          }
-          if (command.type === "set-slideshow-delay") {
-            const result = slideshow.setDelay(command.value);
-            if (result === "accepted") savePreferences();
-            publishSession();
-            return result;
-          }
-          if (command.type === "toggle-slideshow-loop") {
-            slideshow.toggleLoop();
-            savePreferences();
-            publishSession();
-            return "accepted";
-          }
-          if (command.type === "toggle-slideshow-random") {
-            slideshow.toggleRandom();
-            savePreferences();
-            publishSession();
-            return "accepted";
-          }
-          if (command.type === "play-video") {
-            const result = media.playVideo();
-            if (result === "accepted") {
-              slideshow.stop();
-              publishSession();
+              return "ignored";
+            if (command.type === "set-visible-media")
+              return media.setVisibleMedia(command.imageIds);
+            if (command.type === "set-originals-paused")
+              return media.setOriginalsPaused(command.paused);
+            if (command.type === "select-filmstrip") {
+              if (
+                !Number.isSafeInteger(command.position) ||
+                command.position < 1 ||
+                command.position > snapshot.totalCount
+              )
+                return "invalid";
+              if (command.position === snapshot.position) return "ignored";
             }
-            return result;
-          }
-          if (command.type === "stop-video") return media.stopVideo();
-          if (command.type === "download-original") {
-            const file = snapshot.image?.visual_files?.[0];
-            const url = snapshot.image?.paths.image;
-            return browserActions.download(
-              file && url
-                ? {
-                    url,
-                    filename:
-                      file.basename || file.path?.split(/[\\/]/).pop() || "",
-                  }
-                : null,
-            );
-          }
-          if (command.type === "dismiss-browser-error") {
-            browserActions.dismissError();
-            return "accepted";
-          }
-          if (command.type === "toggle-fullscreen")
-            return browserActions.toggle();
-          if (command.type === "retry-o-count") {
-            return snapshot.image && writes.retryOCount(snapshot.image.id)
-              ? "accepted"
-              : "ignored";
-          }
-          if (
-            command.type === "increment-o-count" ||
-            command.type === "decrement-o-count" ||
-            command.type === "reset-o-count"
-          ) {
-            const image = snapshot.image;
             if (
-              !image ||
-              !writes.oCountEnabled ||
-              image.o_counter == null ||
-              !writes.canSubmitOCount(image.id)
+              command.type !== "close" &&
+              command.type !== "measure-canvas" &&
+              (!input.allowCommand() ||
+                filmstripInput.active() ||
+                information.handling())
             )
               return "ignored";
-            if (command.type !== "increment-o-count" && image.o_counter === 0)
-              return "ignored";
-            writes.submitOCount(
-              image,
-              command.type === "increment-o-count"
-                ? "increment"
-                : command.type === "decrement-o-count"
-                  ? "decrement"
-                  : "reset",
-            );
-            return "accepted";
-          }
-          if (command.type === "set-rating") {
-            const image = snapshot.image;
-            if (!image || !writes.enabled || image.rating100 === undefined)
-              return "ignored";
-            if (
-              command.value !== "" &&
-              (!/^\d+(?:\.\d{1,2})?$/.test(command.value) ||
-                Number(command.value) > (command.system === "stars" ? 5 : 10))
-            )
-              return "invalid";
-            const rating100 =
-              command.value === ""
-                ? null
-                : Math.round(
-                    Number(command.value) *
-                      (command.system === "stars" ? 20 : 10),
-                  );
-            if (
-              rating100 !== null &&
-              (!Number.isFinite(rating100) || rating100 < 1 || rating100 > 100)
-            )
-              return "invalid";
-            writes.submit(image, rating100);
-            return "accepted";
-          }
-          if (isImageViewCommand(command)) {
-            const result = view.dispatch(command, snapshot);
-            if (result === "accepted") {
-              if (command.type !== "toggle-zoom-lock") slideshow.restart();
-              snapshot = Object.freeze({
-                ...snapshot,
-                view: view.getSnapshot(),
-              });
-              presentImage(
-                command.type !== "toggle-zoom-lock",
-                command.type === "set-rotation",
+            filmstripInput.discard();
+            if (command.type === "toggle-slideshow") {
+              if (!snapshot.slideshow.playing && snapshot.totalCount > 1)
+                media.stopVideo();
+              const result = slideshow.toggle();
+              publishSession();
+              return result;
+            }
+            if (command.type === "set-slideshow-delay") {
+              const result = slideshow.setDelay(command.value);
+              if (result === "accepted") savePreferences();
+              publishSession();
+              return result;
+            }
+            if (command.type === "toggle-slideshow-loop") {
+              slideshow.toggleLoop();
+              savePreferences();
+              publishSession();
+              return "accepted";
+            }
+            if (command.type === "toggle-slideshow-random") {
+              slideshow.toggleRandom();
+              savePreferences();
+              publishSession();
+              return "accepted";
+            }
+            if (command.type === "play-video") {
+              const result = media.playVideo();
+              if (result === "accepted") {
+                slideshow.stop();
+                publishSession();
+              }
+              return result;
+            }
+            if (command.type === "stop-video") return media.stopVideo();
+            if (command.type === "download-original") {
+              const file = snapshot.image?.visual_files?.[0];
+              const url = snapshot.image?.paths.image;
+              return browserActions.download(
+                file && url
+                  ? {
+                      url,
+                      filename:
+                        file.basename || file.path?.split(/[\\/]/).pop() || "",
+                    }
+                  : null,
               );
-              clearTimeout(feedbackTimer);
-              feedbackTimer = setTimeout(() => {
-                if (snapshot.status !== "open") return;
+            }
+            if (command.type === "dismiss-browser-error") {
+              browserActions.dismissError();
+              return "accepted";
+            }
+            if (command.type === "toggle-fullscreen")
+              return browserActions.toggle();
+            if (command.type === "retry-o-count") {
+              return snapshot.image && writes.retryOCount(snapshot.image.id)
+                ? "accepted"
+                : "ignored";
+            }
+            if (
+              command.type === "increment-o-count" ||
+              command.type === "decrement-o-count" ||
+              command.type === "reset-o-count"
+            ) {
+              const image = snapshot.image;
+              if (
+                !image ||
+                !writes.oCountEnabled ||
+                image.o_counter == null ||
+                !writes.canSubmitOCount(image.id)
+              )
+                return "ignored";
+              if (command.type !== "increment-o-count" && image.o_counter === 0)
+                return "ignored";
+              writes.submitOCount(
+                image,
+                command.type === "increment-o-count"
+                  ? "increment"
+                  : command.type === "decrement-o-count"
+                    ? "decrement"
+                    : "reset",
+              );
+              return "accepted";
+            }
+            if (command.type === "set-rating") {
+              const image = snapshot.image;
+              if (!image || !writes.enabled || image.rating100 === undefined)
+                return "ignored";
+              if (
+                command.value !== "" &&
+                (!/^\d+(?:\.\d{1,2})?$/.test(command.value) ||
+                  Number(command.value) > (command.system === "stars" ? 5 : 10))
+              )
+                return "invalid";
+              const rating100 =
+                command.value === ""
+                  ? null
+                  : Math.round(
+                      Number(command.value) *
+                        (command.system === "stars" ? 20 : 10),
+                    );
+              if (
+                rating100 !== null &&
+                (!Number.isFinite(rating100) ||
+                  rating100 < 1 ||
+                  rating100 > 100)
+              )
+                return "invalid";
+              writes.submit(image, rating100);
+              return "accepted";
+            }
+            if (isImageViewCommand(command)) {
+              const result = view.dispatch(command, snapshot);
+              if (result === "accepted") {
+                if (command.type !== "toggle-zoom-lock") slideshow.restart();
                 snapshot = Object.freeze({
                   ...snapshot,
-                  view: view.clearFeedback(),
+                  view: view.getSnapshot(),
                 });
+                presentImage(
+                  command.type !== "toggle-zoom-lock",
+                  command.type === "set-rotation",
+                );
+                clearTimeout(feedbackTimer);
+                feedbackTimer = setTimeout(() => {
+                  if (snapshot.status !== "open") return;
+                  snapshot = Object.freeze({
+                    ...snapshot,
+                    view: view.clearFeedback(),
+                  });
+                  publishSession();
+                }, 1500);
                 publishSession();
-              }, 1500);
-              publishSession();
+              }
+              return result;
             }
-            return result;
-          }
-          if (command.type === "toggle-extension") {
-            extensionPreference = !snapshot.extensionOpen;
-            snapshot = Object.freeze({
-              ...snapshot,
-              extensionOpen: extensionPreference,
-            });
-            savePreferences();
-            publishSession();
-            return "accepted";
-          }
-          if (command.type === "retry-media")
-            return media.retry(command.target);
-          if (command.type === "measure-canvas") {
-            if (
-              ![command.width, command.height].every(
-                (value) => Number.isFinite(value) && value >= 0,
+            if (command.type === "toggle-extension") {
+              extensionPreference = !snapshot.extensionOpen;
+              snapshot = Object.freeze({
+                ...snapshot,
+                extensionOpen: extensionPreference,
+              });
+              savePreferences();
+              publishSession();
+              return "accepted";
+            }
+            if (command.type === "retry-media")
+              return media.retry(command.target);
+            if (command.type === "measure-canvas") {
+              if (
+                ![command.width, command.height].every(
+                  (value) => Number.isFinite(value) && value >= 0,
+                )
               )
-            )
-              return "invalid";
-            const extensionOpen =
-              extensionPreference ?? (browser.viewport?.().width ?? 0) >= 1024;
-            if (
-              snapshot.canvas?.width === command.width &&
-              snapshot.canvas.height === command.height &&
-              snapshot.extensionOpen === extensionOpen
-            )
-              return "ignored";
-            input.interrupt();
-            snapshot = Object.freeze({
-              ...snapshot,
-              extensionOpen,
-              canvas: Object.freeze({
-                width: command.width,
-                height: command.height,
-              }),
-            });
-            snapshot = Object.freeze({
-              ...snapshot,
-              view: view.update(snapshot, "geometry"),
-            });
-            presentImage();
-            publishSession();
-            return "accepted";
-          }
-          if (command.type === "toggle-information") {
-            information.set(!snapshot.informationOpen);
-            return "accepted";
-          }
-          if (command.type === "select-filmstrip") {
-            slideshow.stop();
-            return collection.select({
-              type: "jump",
-              position: command.position,
-              source: "position",
-            });
-          }
-          if (command.type !== "close") {
-            const stopSlideshow =
-              command.type === "jump" ||
-              (command.type === "next" &&
-                snapshot.position === snapshot.totalCount) ||
-              (command.type === "previous" && snapshot.position === 1);
-            animateFilmstrip = command.type !== "jump";
-            const result = collection.select(command);
-            animateFilmstrip = true;
-            if (result === "accepted" && stopSlideshow) {
-              slideshow.stop();
+                return "invalid";
+              const extensionOpen =
+                extensionPreference ??
+                (browser.viewport?.().width ?? 0) >= 1024;
+              if (
+                snapshot.canvas?.width === command.width &&
+                snapshot.canvas.height === command.height &&
+                snapshot.extensionOpen === extensionOpen
+              )
+                return "ignored";
+              input.interrupt();
+              snapshot = Object.freeze({
+                ...snapshot,
+                extensionOpen,
+                canvas: Object.freeze({
+                  width: command.width,
+                  height: command.height,
+                }),
+              });
+              snapshot = Object.freeze({
+                ...snapshot,
+                view: view.update(snapshot, "geometry"),
+              });
+              presentImage();
               publishSession();
+              return "accepted";
             }
-            return result;
-          }
-          session.close(command.source === "button" ? "button" : "escape");
-          return "accepted";
+            if (command.type === "toggle-information") {
+              information.set(!snapshot.informationOpen);
+              return "accepted";
+            }
+            if (command.type === "select-filmstrip") {
+              slideshow.stop();
+              return collection.select({
+                type: "jump",
+                position: command.position,
+                source: "position",
+              });
+            }
+            if (command.type !== "close") {
+              const stopSlideshow =
+                command.type === "jump" ||
+                (command.type === "next" &&
+                  snapshot.position === snapshot.totalCount) ||
+                (command.type === "previous" && snapshot.position === 1);
+              animateFilmstrip = animateFilmstrip && !stopSlideshow;
+              const result = collection.select(command);
+              if (!publicationPending) animateFilmstrip = true;
+              if (result === "accepted" && stopSlideshow) {
+                slideshow.stop();
+                publishSession();
+              }
+              return result;
+            }
+            session.close(command.source === "button" ? "button" : "escape");
+            return "accepted";
+          });
         },
         close(reason) {
           const immediate = [

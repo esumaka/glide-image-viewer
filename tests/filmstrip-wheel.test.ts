@@ -341,8 +341,9 @@ it("retargets wheel selections from the displayed shape without starting a main-
     position: 7,
     image: { id: "7" },
   });
-  expect(starts).toHaveLength(4);
-  expect(cancellations).toBe(3);
+  // One transaction paints the final position of a multi-step wheel event.
+  expect(starts).toHaveLength(2);
+  expect(cancellations).toBe(1);
   expect(starts[1]?.find((item) => item.position === 3)?.x).toBeLessThan(
     start ?? 0,
   );
@@ -350,9 +351,9 @@ it("retargets wheel selections from the displayed shape without starting a main-
     300,
   );
   wheel(20);
-  expect(cancellations).toBe(3);
+  expect(cancellations).toBe(1);
   session.close("unmount");
-  expect(cancellations).toBe(4);
+  expect(cancellations).toBe(2);
 });
 
 it("ignores zero, invalid and single-image input without pausing originals", () => {
