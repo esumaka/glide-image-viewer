@@ -264,6 +264,7 @@ it("recovers a failed rating from the server before continuing the queue and rep
     expect(session?.getSnapshot().ratingWrite).toEqual({
       status: "recovering",
       pending: 2,
+      targetRating100: 40,
     }),
   );
   expect(attempts).toBe(1);
@@ -309,6 +310,7 @@ it("keeps same-image submissions in order while another image and a later sessio
   expect(first?.getSnapshot().ratingWrite).toEqual({
     status: "saving",
     pending: 2,
+    targetRating100: 96,
   });
   expect(first?.getSnapshot().resources.metadataVersions).toBe(1);
   expect(requests.map(({ rating100 }) => rating100)).toEqual([20]);

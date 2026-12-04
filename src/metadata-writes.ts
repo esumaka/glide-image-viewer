@@ -43,6 +43,7 @@ export interface MetadataWriteBoundary {
 export interface RatingWriteSnapshot {
   readonly status: "idle" | "saving" | "recovering" | "failed" | "blocked";
   readonly pending: number;
+  readonly targetRating100?: number | null;
 }
 
 interface MetadataOperation {
@@ -50,6 +51,7 @@ interface MetadataOperation {
   readonly field: MetadataField;
   readonly execute: (signal: AbortSignal) => Promise<MetadataFields>;
   readonly recover: (signal: AbortSignal) => Promise<MetadataFields>;
+  readonly targetRating100?: number | null;
 }
 interface ImageWrites {
   readonly queue: MetadataOperation[];
@@ -179,6 +181,7 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
     field: MetadataField,
     execute: MetadataOperation["execute"],
     recover: MetadataOperation["recover"],
+    targetRating100?: number | null,
   ) {
     let state = images.get(image.id);
     if (!state) {
@@ -196,6 +199,7 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
       field,
       execute,
       recover,
+      targetRating100,
     });
     if (!state.blocked && state.status !== "recovering")
       state.status = "saving";
@@ -306,15 +310,20 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
       field: MetadataField = "rating100",
     ): RatingWriteSnapshot {
       const state = id ? images.get(id) : undefined;
-      const pending =
-        state?.queue.filter((operation) => operation.field === field).length ??
-        0;
+      const operations = state?.queue.filter(
+        (operation) => operation.field === field,
+      );
+      const pending = operations?.length ?? 0;
       let status: RatingWriteSnapshot["status"] = "idle";
       if (field === "o_counter" && state?.blocked)
         status = state.status === "recovering" ? "recovering" : "blocked";
       else if (pending) status = state?.status ?? "idle";
       else if (state?.failedField === field) status = "failed";
-      return Object.freeze({ status, pending });
+      return Object.freeze({
+        status,
+        pending,
+        targetRating100: operations?.at(-1)?.targetRating100,
+      });
     },
     subscribe(listener: (id: string, fields?: MetadataFields) => void) {
       listeners.add(listener);
@@ -333,6 +342,7 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
         "rating100",
         (signal) => boundary.rate(id, rating100, signal),
         (signal) => boundary.rating(id, signal),
+        rating100,
       );
     },
     submitOCount(

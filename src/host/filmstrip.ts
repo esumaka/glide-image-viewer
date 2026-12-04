@@ -147,7 +147,7 @@ export function createBrowserFilmstripDisplay() {
       rendered = new Map(items.map((item) => [item.position, item]));
       // Native effects own presentation until takeover or completion.
       if (active) return;
-      trackX = items[0]?.x ?? 0;
+      trackX = items[0]?.x ?? trackX;
       if (track) track.style.transform = translate(trackX);
       for (const [position, tile] of tiles) {
         const item = rendered.get(position);

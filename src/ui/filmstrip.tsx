@@ -101,12 +101,31 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
     const media = new Map(
       snapshot.media.thumbnails.map((item) => [item.imageId, item.url]),
     );
+    // Keep the last bounded window painted while its visibility transition exits.
+    const previous = React.useRef({
+      filmstrip,
+      media,
+      visible: filmstrip.visible,
+    });
+    if (filmstrip.visible)
+      previous.current = { filmstrip, media, visible: true };
+    else if (snapshot.status === "open") previous.current.visible = false;
+    const presentation = filmstrip.visible
+      ? { filmstrip, media }
+      : previous.current;
+    const visible =
+      filmstrip.visible ||
+      (snapshot.status === "closing" && previous.current.visible);
+    React.useLayoutEffect(() => {
+      if (surface.current) surface.current.inert = !visible;
+    }, [visible]);
     return (
       <nav
         ref={surface}
-        className="glide-filmstrip"
+        className={`glide-filmstrip${visible ? "" : " glide-filmstrip-hidden"}`}
         aria-label={messages.filmstrip}
-        hidden={!filmstrip.visible}
+        aria-hidden={!visible}
+        hidden={!visible}
         style={
           {
             height: filmstrip.height + filmstrip.lift,
@@ -116,7 +135,7 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
         }
       >
         <div className="glide-filmstrip-track" ref={browser.track}>
-          {filmstrip.items.map((item) => (
+          {presentation.filmstrip.items.map((item) => (
             <Thumbnail
               key={item.position}
               item={item}
@@ -125,7 +144,11 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
                 "{position}",
                 String(item.position),
               )}
-              url={item.imageId ? (media.get(item.imageId) ?? null) : null}
+              url={
+                item.imageId
+                  ? (presentation.media.get(item.imageId) ?? null)
+                  : null
+              }
               register={browser.register}
               session={session}
             />

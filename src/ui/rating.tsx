@@ -18,7 +18,10 @@ export function createRatingControl(api: StashPluginApi) {
     readonly locale: string;
   }) {
     const messages = messagesFor(locale);
-    const rating = snapshot.image?.rating100;
+    const rating =
+      snapshot.ratingWrite.targetRating100 !== undefined
+        ? snapshot.ratingWrite.targetRating100
+        : snapshot.image?.rating100;
     const value = rating ? String(rating / (decimal ? 10 : 20)) : "";
     const [draft, setDraft] = React.useState<string | null>(null);
     const [invalid, setInvalid] = React.useState(false);
@@ -35,6 +38,13 @@ export function createRatingControl(api: StashPluginApi) {
       setDraft(null);
       setInvalid(false);
     }, [decimal]);
+    React.useEffect(() => {
+      if (!feedback.stars) return;
+      const timer = window.setTimeout(() => {
+        setFeedback((previous) => ({ ...previous, stars: 0 }));
+      }, 450);
+      return () => window.clearTimeout(timer);
+    }, [feedback]);
     React.useEffect(() => {
       if (draft === null) return;
       input.current?.focus();
@@ -73,6 +83,7 @@ export function createRatingControl(api: StashPluginApi) {
         <fieldset
           className="glide-rating"
           aria-label={`${messages.rating}: ${value || messages.unrated}`}
+          onMouseLeave={() => setHover(0)}
         >
           {!decimal ? (
             <span className="glide-rating-stars">
@@ -89,22 +100,29 @@ export function createRatingControl(api: StashPluginApi) {
                     )}
                     aria-pressed={star <= ratedStars}
                     onMouseEnter={() => {
-                      if (window.matchMedia?.("(hover: hover)").matches)
+                      if (
+                        window.matchMedia?.(
+                          "(min-width: 1024px) and (hover: hover)",
+                        ).matches
+                      )
                         setHover(star);
                     }}
-                    onMouseLeave={() => setHover(0)}
                     onClick={() => {
                       cancel();
                       setHover(0);
-                      if (submit(String(star), "stars") === "accepted")
+                      const clear = rating === star * 20;
+                      if (
+                        submit(clear ? "" : String(star), "stars") ===
+                        "accepted"
+                      )
                         setFeedback((previous) => ({
                           generation: previous.generation + 1,
-                          stars: star,
+                          stars: clear ? 0 : star,
                         }));
                     }}
                   >
                     <span
-                      key={`${star}:${feedback.generation}`}
+                      key={star <= feedback.stars ? feedback.generation : star}
                       className={
                         star <= feedback.stars
                           ? "glide-star-feedback"
@@ -184,7 +202,7 @@ export function createRatingControl(api: StashPluginApi) {
                 setInvalid(false);
               }}
             >
-              {value || messages.unrated}
+              {hover > 0 && !decimal ? hover : value || messages.unrated}
             </button>
           ) : (
             <span className="glide-rating-number">

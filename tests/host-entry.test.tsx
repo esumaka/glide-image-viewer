@@ -1671,6 +1671,115 @@ it("edits ratings with preserved invalid input, cancellation and real star comma
   await act(async () => controller.getSession()?.close("unmount"));
 });
 
+it("shows the latest queued star rating immediately and clears an already selected rating", async () => {
+  const host = createHost("en");
+  const finish: (() => void)[] = [];
+  const controller = installImageViewer(host.api, {
+    viewport: () => ({ width: 1440, height: 900 }),
+    acquire: () => () => {},
+    metadata: {
+      rate: (id, rating100) =>
+        new Promise((resolve) => {
+          finish.push(() => resolve({ id, rating100 }));
+        }),
+      rating: async (id) => ({ id, rating100: 100 }),
+      synchronize: () => {},
+      failure: () => {},
+    },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root?.render(
+      hostPage(host, "rated", undefined, { rating100: 100 }).element,
+    ),
+  );
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  const select = async (star: number) =>
+    act(async () => {
+      document
+        .querySelector<HTMLButtonElement>(
+          `.glide-rating-star:nth-child(${star})`,
+        )
+        ?.click();
+    });
+  const fills = () =>
+    [...document.querySelectorAll(".glide-rating-star svg")].map((icon) =>
+      icon.getAttribute("fill"),
+    );
+  await select(2);
+  expect(fills()).toEqual([
+    "currentColor",
+    "currentColor",
+    "none",
+    "none",
+    "none",
+  ]);
+  expect(controller.getSession()?.getSnapshot().image?.rating100).toBe(100);
+  await select(3);
+  expect(fills()).toEqual([
+    "currentColor",
+    "currentColor",
+    "currentColor",
+    "none",
+    "none",
+  ]);
+  await act(async () => finish.shift()?.());
+  expect(fills()).toEqual([
+    "currentColor",
+    "currentColor",
+    "currentColor",
+    "none",
+    "none",
+  ]);
+  await act(async () => finish.shift()?.());
+  await select(3);
+  expect(fills()).toEqual(["none", "none", "none", "none", "none"]);
+  await act(async () => finish.shift()?.());
+  expect(controller.getSession()?.getSnapshot().image?.rating100).toBeNull();
+  await act(async () => controller.getSession()?.close("unmount"));
+});
+
+it("restores the server rating when a pending star write fails", async () => {
+  const host = createHost("en");
+  let rejectWrite: (() => void) | undefined;
+  const controller = installImageViewer(host.api, {
+    viewport: () => ({ width: 1440, height: 900 }),
+    acquire: () => () => {},
+    metadata: {
+      rate: () =>
+        new Promise((_resolve, reject) => {
+          rejectWrite = () => reject(new Error("Offline"));
+        }),
+      rating: async (id) => ({ id, rating100: 100 }),
+      synchronize: () => {},
+      failure: () => {},
+    },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root?.render(
+      hostPage(host, "rated", undefined, { rating100: 100 }).element,
+    ),
+  );
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(".glide-rating-star:nth-child(2)")
+      ?.click(),
+  );
+  expect(document.querySelectorAll(".glide-rating-star.rated")).toHaveLength(2);
+  await act(async () => rejectWrite?.());
+  expect(document.querySelectorAll(".glide-rating-star.rated")).toHaveLength(5);
+  expect(controller.getSession()?.getSnapshot().ratingWrite.status).toBe(
+    "failed",
+  );
+  await act(async () => controller.getSession()?.close("unmount"));
+});
+
 it("keeps rating, canvas input and history ownership while a host refresh replaces its image list", async () => {
   const host = createHost();
   const originalState = { key: "rating-refresh", state: { page: 2 } };
