@@ -15,6 +15,59 @@ const translate = (x: number, y = 0) =>
 /** A stable track moves every tile; fixed rounded windows reveal its width. */
 export function createBrowserFilmstripDisplay() {
   const tiles = new Map<number, Tile>();
+  const written = new WeakMap<HTMLElement, Map<string, string>>();
+  const writeStyle = (
+    node: HTMLElement,
+    values: Readonly<Record<string, string | undefined>>,
+  ) => {
+    let previous = written.get(node);
+    if (!previous) {
+      previous = new Map();
+      written.set(node, previous);
+    }
+    // Compare generated values: CSSOM normalizes transform numbers and units.
+    for (const [property, value] of Object.entries(values)) {
+      if (value === undefined || previous.get(property) === value) continue;
+      node.style.setProperty(property, value);
+      previous.set(property, value);
+    }
+  };
+  // Reuse a bounded high-water pool across interruptions and window changes.
+  // Idle effects have no target, so they cannot retain retired thumbnail DOM.
+  const available = new Set<Animation>();
+  const release = (animation: Animation) => {
+    if (available.has(animation)) return;
+    animation.onfinish = null;
+    animation.cancel();
+    const effect = animation.effect as KeyframeEffect | null;
+    if (effect) effect.target = null;
+    available.add(animation);
+  };
+  const startEffect = (
+    node: HTMLElement,
+    frames: Keyframe[],
+    timing: OptionalEffectTiming,
+    startTime: number | CSSNumericValue | null,
+  ) => {
+    let animation = available.values().next().value;
+    if (animation) {
+      available.delete(animation);
+    }
+    try {
+      if (animation) {
+        const effect = animation.effect as KeyframeEffect;
+        effect.target = node;
+        effect.setKeyframes(frames);
+        effect.updateTiming(timing);
+        animation.play();
+      } else animation = node.animate(frames, timing);
+      animation.startTime = startTime;
+      return animation;
+    } catch (error) {
+      if (animation) release(animation);
+      throw error;
+    }
+  };
   let track: HTMLDivElement | null = null;
   let rendered = new Map<number, FilmstripItem>();
   let trackX = 0;
@@ -40,11 +93,11 @@ export function createBrowserFilmstripDisplay() {
     size(tile, item.fullWidth);
     const values = styles(item, trackX, item.fullWidth);
     for (const [index, node] of [tile.node, tile.window, tile.image].entries())
-      Object.assign(node.style, values[index]);
+      writeStyle(node, values[index] ?? {});
   };
   const animate = (
     frames: Frames,
-    timing: KeyframeAnimationOptions,
+    timing: OptionalEffectTiming,
     finish: () => void,
     itemAt?: (position: number, offset: number) => FilmstripItem,
   ) => {
@@ -68,14 +121,15 @@ export function createBrowserFilmstripDisplay() {
       (_, index) => sample(reference.position, index)?.x ?? trackX,
     );
     const effects = new Map<number, Animation[]>();
-    const clock = track.animate(
+    const clock = startEffect(
+      track,
       origins.map((x, index) => ({
         transform: translate(x),
         offset: samples[index]?.offset,
       })),
       timing,
+      track.ownerDocument.timeline?.currentTime ?? null,
     );
-    clock.startTime = track.ownerDocument.timeline?.currentTime ?? null;
     const start = (position: number, tile: Tile) => {
       const values = samples.map((_, index) => sample(position, index));
       const fullWidth = Math.max(...values.map((item) => item?.fullWidth ?? 0));
@@ -95,9 +149,9 @@ export function createBrowserFilmstripDisplay() {
         }));
         const initial = values[0];
         if (initial)
-          Object.assign(
-            node.style,
-            styles(initial, origins[0] ?? trackX, fullWidth)[part],
+          writeStyle(
+            node,
+            styles(initial, origins[0] ?? trackX, fullWidth)[part] ?? {},
           );
         const first = keyframes[0];
         if (
@@ -109,8 +163,7 @@ export function createBrowserFilmstripDisplay() {
           )
         )
           continue;
-        const animation = node.animate(keyframes, timing);
-        animation.startTime = clock.startTime;
+        const animation = startEffect(node, keyframes, timing, clock.startTime);
         animations.push(animation);
       }
       return animations;
@@ -118,16 +171,20 @@ export function createBrowserFilmstripDisplay() {
     try {
       for (const [position, tile] of tiles) start(position, tile);
       const running = { effects, clock, start };
+      let cancelled = false;
       active = running;
-      clock.onfinish = finish;
+      clock.onfinish = () => {
+        if (clock.playState === "finished") finish();
+      };
       return {
         currentTime: () =>
           typeof clock.currentTime === "number" ? clock.currentTime : 0,
         cancel() {
-          clock.onfinish = null;
-          clock.cancel();
+          if (cancelled) return;
+          cancelled = true;
+          release(clock);
           for (const animations of effects.values())
-            for (const animation of animations) animation.cancel();
+            for (const animation of animations) release(animation);
           effects.clear();
           if (active === running) {
             active = null;
@@ -136,9 +193,9 @@ export function createBrowserFilmstripDisplay() {
         },
       };
     } catch (error) {
-      clock.cancel();
+      release(clock);
       for (const animations of effects.values())
-        for (const animation of animations) animation.cancel();
+        for (const animation of animations) release(animation);
       throw error;
     }
   };
@@ -148,7 +205,7 @@ export function createBrowserFilmstripDisplay() {
       // Native effects own presentation until takeover or completion.
       if (active) return;
       trackX = items[0]?.x ?? trackX;
-      if (track) track.style.transform = translate(trackX);
+      if (track) writeStyle(track, { transform: translate(trackX) });
       for (const [position, tile] of tiles) {
         const item = rendered.get(position);
         if (item) paint(tile, item);
@@ -188,11 +245,12 @@ export function createBrowserFilmstripDisplay() {
     display,
     track(node: HTMLDivElement | null) {
       track = node;
-      if (node) node.style.transform = translate(trackX);
+      if (node) writeStyle(node, { transform: translate(trackX) });
+      else available.clear();
     },
     register(position: number, node: HTMLButtonElement | null) {
       for (const animation of active?.effects.get(position) ?? [])
-        animation.cancel();
+        release(animation);
       active?.effects.delete(position);
       if (!node) {
         tiles.delete(position);

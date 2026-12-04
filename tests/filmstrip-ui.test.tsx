@@ -188,13 +188,41 @@ it("uses compositor-compatible effects for repeated and reversed wheel selection
     Element.prototype,
     "animate",
   );
-  const animations: { frames: Keyframe[]; cancelled: boolean }[] = [];
+  let failUpdate = false;
+  const animations: {
+    frames: Keyframe[];
+    cancelled: boolean;
+    node: Element | null;
+  }[] = [];
   Object.defineProperty(Element.prototype, "animate", {
     configurable: true,
-    value(frames: Keyframe[]) {
-      const record = { frames, cancelled: false };
+    value(this: HTMLElement, frames: Keyframe[]) {
+      const record: (typeof animations)[number] = {
+        frames,
+        cancelled: false,
+        node: this,
+      };
       animations.push(record);
       return {
+        effect: {
+          get target() {
+            return record.node;
+          },
+          set target(node: Element | null) {
+            record.node = node;
+          },
+          setKeyframes(frames: Keyframe[]) {
+            if (failUpdate) {
+              failUpdate = false;
+              throw new Error("Forced retarget failure");
+            }
+            record.frames = frames;
+          },
+          updateTiming() {},
+        },
+        play() {
+          record.cancelled = false;
+        },
         currentTime: 65,
         startTime: 0,
         onfinish: null,
@@ -244,7 +272,11 @@ it("uses compositor-compatible effects for repeated and reversed wheel selection
     );
     const nav = container.querySelector("nav");
     if (!nav) throw new Error("Filmstrip did not mount");
-    for (const deltaY of [1, 1, 1, -1, -1]) {
+    let maximumNodes = 0;
+    let warmCreated = 0;
+    for (let index = 0; index < 80; index++) {
+      const deltaY = index % 2 === 0 ? 1 : -1;
+      if (index === 20) failUpdate = true;
       await act(async () =>
         nav.dispatchEvent(
           new WheelEvent("wheel", {
@@ -256,7 +288,19 @@ it("uses compositor-compatible effects for repeated and reversed wheel selection
         ),
       );
       const running = animations.filter((animation) => !animation.cancelled);
-      expect(running.length).toBeGreaterThan(0);
+      maximumNodes = Math.max(
+        maximumNodes,
+        container.querySelectorAll("button").length,
+      );
+      if (index === 20) expect(running).toHaveLength(0);
+      else expect(running.length).toBeGreaterThan(0);
+      expect(new Set(running.map((item) => item.node)).size).toBe(
+        running.length,
+      );
+      expect(running.length).toBeLessThanOrEqual(maximumNodes + 5);
+      expect(animations.length).toBeLessThanOrEqual(maximumNodes + 5);
+      if (index === 30) warmCreated = animations.length;
+      if (index > 30) expect(animations.length).toBe(warmCreated);
       for (const animation of running)
         for (const frame of animation.frames)
           expect(
@@ -265,7 +309,11 @@ it("uses compositor-compatible effects for repeated and reversed wheel selection
             ),
           ).toEqual([]);
     }
-    expect(session.getSnapshot().position).toBe(21);
+    expect(session.getSnapshot().position).toBe(20);
+    await act(async () => {
+      session.close("unmount");
+      session.close("unmount");
+    });
   } finally {
     await act(async () => root.unmount());
     session.close("unmount");
@@ -275,6 +323,7 @@ it("uses compositor-compatible effects for repeated and reversed wheel selection
     else Reflect.deleteProperty(Element.prototype, "animate");
   }
   expect(animations.filter((animation) => !animation.cancelled)).toEqual([]);
+  expect(animations.every((animation) => animation.node === null)).toBe(true);
 });
 
 it.each([
@@ -297,10 +346,23 @@ it.each([
     configurable: true,
     value(this: HTMLElement, keyframes: Keyframe[]) {
       if (mode === "raf") throw new Error("Native animation unavailable");
-      const started = now;
+      let started = now;
       const record = { node: this, frames: keyframes, cancelled: false };
       animations.push(record);
       return {
+        effect: {
+          set target(node: Element | null) {
+            if (node instanceof HTMLElement) record.node = node;
+          },
+          setKeyframes(frames: Keyframe[]) {
+            record.frames = frames;
+          },
+          updateTiming() {},
+        },
+        play() {
+          record.cancelled = false;
+          started = now;
+        },
         get currentTime() {
           return now - started;
         },

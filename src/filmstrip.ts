@@ -725,7 +725,31 @@ export function createFilmstrip(
         completeTouch();
         return snapshot;
       }
-      const retained = from.filter(
+      // Match the prototype: only the entering tile and the strongest outgoing
+      // shape survive takeover. Older shapes return to rest immediately.
+      const outgoing = from
+        .filter((item) => item.position !== nextPosition && item.y < -0.00001)
+        .sort((a, b) => a.y - b.y)[0]?.position;
+      const retired = from.filter(
+        (item) => item.position !== nextPosition && item.position !== outgoing,
+      );
+      const removedWidth = retired.reduce(
+        (sum, item) => sum + item.width - normal,
+        0,
+      );
+      let precedingWidth = 0;
+      const previous = from.map((item) => {
+        const keep =
+          item.position === nextPosition || item.position === outgoing;
+        const start = {
+          ...item,
+          x: item.x + removedWidth / 2 - precedingWidth,
+          ...(keep ? {} : { width: normal, y: 0, opacity: 0.65 }),
+        };
+        if (!keep) precedingWidth += item.width - normal;
+        return start;
+      });
+      const retained = previous.filter(
         (item) =>
           item.x < width + 5 * (normal + gap) &&
           item.x + item.width > -5 * (normal + gap),
@@ -737,7 +761,7 @@ export function createFilmstrip(
         .sort((a, b) => a - b)
         .filter((at) => at <= total)
         .map((at) => itemAt(at));
-      const old = new Map(from.map((item) => [item.position, item]));
+      const old = new Map(previous.map((item) => [item.position, item]));
       const delta = (nextPosition - previousPosition) * (normal + gap);
       const start = to.map(
         (item) =>

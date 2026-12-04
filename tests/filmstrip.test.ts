@@ -17,6 +17,72 @@ const entry: EntrySnapshot = {
   })),
 };
 
+it("retires older interrupted shapes while the entering and exiting thumbnails keep moving", () => {
+  let now = 0;
+  let nextFrame = 0;
+  const frames = new Map<number, () => void>();
+  let painted: readonly import("../src/filmstrip").FilmstripItem[] = [];
+  const session = createViewerController({
+    acquire: () => () => {},
+    viewport: () => ({ width: 1370, height: 693 }),
+    motion: {
+      now: () => now,
+      requestFrame(callback) {
+        frames.set(++nextFrame, callback);
+        return nextFrame;
+      },
+      cancelFrame: (id) => {
+        frames.delete(id);
+      },
+      reducedMotion: () => false,
+    },
+  }).open(entry, "50").session;
+  if (!session) throw new Error("Session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 1370,
+    height: 693,
+    source: "layout",
+  });
+  session.attachFilmstripDisplay({
+    render: (items) => {
+      painted = items;
+    },
+  });
+  try {
+    for (const direction of [1, 1, 1, 1, 1, -1, -1]) {
+      session.handleFilmstripInput({
+        type: "wheel",
+        deltaX: 0,
+        deltaY: direction * 80,
+        deltaMode: 0,
+      });
+      expect(
+        painted.filter((item) => item.y < -0.00001).length,
+      ).toBeLessThanOrEqual(2);
+      const before = new Map(painted.map((item) => [item.position, item.x]));
+      now += 40;
+      const callbacks = [...frames.values()];
+      frames.clear();
+      for (const callback of callbacks) callback();
+      expect(
+        painted.every(
+          (item) =>
+            !before.has(item.position) ||
+            Math.abs(item.x - (before.get(item.position) ?? item.x)) > 0.00001,
+        ),
+      ).toBe(true);
+    }
+    now += 350;
+    const callbacks = [...frames.values()];
+    frames.clear();
+    for (const callback of callbacks) callback();
+    expect(painted.filter((item) => item.y < -0.00001)).toHaveLength(1);
+  } finally {
+    session.close("unmount");
+  }
+});
+
 it("centers the selected filmstrip item on the measured main canvas with exact responsive dimensions", () => {
   let width = 1024;
   const session = createViewerController({
@@ -158,13 +224,14 @@ it("continues a 350ms filmstrip selection from the last painted shape without br
     5,
   );
   expect(broadcasts).toBe(0);
-  const outgoing = painted.find((item) => item.position === 50);
+  const outgoing = painted.find((item) => item.position === 51);
   session.dispatch({
     type: "select-filmstrip",
     position: 49,
     source: "filmstrip",
   });
-  expect(painted.find((item) => item.position === 50)).toEqual(outgoing);
+  expect(painted.find((item) => item.position === 50)?.y).toBe(0);
+  expect(painted.find((item) => item.position === 51)?.y).toBe(outgoing?.y);
   now = 525;
   const final = [...frames.values()];
   frames.clear();
@@ -353,8 +420,9 @@ it("samples native filmstrip time on takeover and rejects late completion after 
     source: "filmstrip",
   });
   expect(
-    transitions[1]?.from.find((item) => item.position === 50)?.y,
-  ).toBeCloseTo(-1.640527888, 5);
+    transitions[1]?.from.find((item) => item.position === 51)?.y,
+  ).toBeCloseTo(-6.359472112, 5);
+  expect(transitions[1]?.from.find((item) => item.position === 50)?.y).toBe(0);
   transitions[0]?.finish();
   expect(session.getSnapshot().position).toBe(49);
   expect(cancelled).toBe(1);

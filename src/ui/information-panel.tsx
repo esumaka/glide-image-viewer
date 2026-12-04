@@ -45,6 +45,7 @@ export function createInformationPanel(api: StashPluginApi) {
     React.useLayoutEffect(() => {
       const element = probe.current;
       if (!element) return;
+      let measuredWidth = 0;
       const characters =
         typeof Intl.Segmenter === "function"
           ? Array.from(
@@ -55,17 +56,22 @@ export function createInformationPanel(api: StashPluginApi) {
             )
           : Array.from(text);
       const measure = () => {
-        if (!element.clientWidth) {
+        const width = element.clientWidth;
+        measuredWidth = width;
+        if (!width) {
           setVisible(text);
           return;
         }
         const compact = window.innerWidth < 1024;
+        const maximumHeight = compact
+          ? 0
+          : Number.parseFloat(getComputedStyle(element).lineHeight) * 3 + 1;
         const fits = (candidate: string) => {
-          element.textContent = candidate;
+          if (element.textContent !== candidate)
+            element.textContent = candidate;
           return compact
-            ? element.scrollWidth <= element.clientWidth
-            : element.offsetHeight <=
-                Number.parseFloat(getComputedStyle(element).lineHeight) * 3 + 1;
+            ? element.scrollWidth <= width
+            : element.offsetHeight <= maximumHeight;
         };
         if (fits(text)) {
           setVisible(text);
@@ -89,7 +95,17 @@ export function createInformationPanel(api: StashPluginApi) {
       measure();
       const observer =
         typeof ResizeObserver === "function"
-          ? new ResizeObserver(measure)
+          ? new ResizeObserver((entries) => {
+              // Height changes follow title updates; only width changes can
+              // invalidate the wrapping result already measured in this effect.
+              if (
+                entries.some(
+                  (entry) =>
+                    Math.round(entry.contentRect.width) !== measuredWidth,
+                )
+              )
+                measure();
+            })
           : undefined;
       observer?.observe(element.parentElement ?? element);
       window.addEventListener("resize", measure);
