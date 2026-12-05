@@ -14,15 +14,27 @@ export function createBrowserVideoBoundary(document: Document): VideoBoundary {
       let diagnosis: Promise<boolean> | undefined;
       const unsupported = () => {
         // Chromium also reports HTTP failures as MEDIA_ERR_SRC_NOT_SUPPORTED.
-        // A header-only check separates transport failures from codec rejection.
+        // Check source availability without consuming the video body.
         const request =
           document.defaultView?.fetch?.bind(document.defaultView) ??
           globalThis.fetch;
         diagnosis ??= request(url, {
           method: "HEAD",
           signal: diagnosisAbort.signal,
+          cache: "no-store",
         })
-          .then((response) => response.ok)
+          .then(async (response) => {
+            // Stash versions with GET-only media routes reject HEAD.
+            if (response.status !== 405 && response.status !== 501)
+              return response.ok;
+            const ranged = await request(url, {
+              headers: { Range: "bytes=0-0" },
+              signal: diagnosisAbort.signal,
+              cache: "no-store",
+            });
+            await ranged.body?.cancel();
+            return ranged.ok;
+          })
           .catch(() => false);
         return diagnosis;
       };

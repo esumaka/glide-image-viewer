@@ -59,9 +59,14 @@ it("uses one native controls element with the original source and clears its sou
 });
 
 it.each([
-  "event",
-  "play-rejection",
-] as const)("keeps HTTP failures retryable when native playback reports an unsupported source through %s", async (source) => {
+  { source: "event", headRejected: false },
+  { source: "play-rejection", headRejected: false },
+  { source: "event", headRejected: true },
+  { source: "play-rejection", headRejected: true },
+])("keeps transport failures retryable and recognizes unsupported codecs ($source, HEAD rejected: $headRejected)", async ({
+  source,
+  headRejected,
+}) => {
   vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() =>
     source === "play-rejection"
       ? Promise.reject(
@@ -71,10 +76,22 @@ it.each([
   );
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
-  const request = vi
-    .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValueOnce(new Response(null, { status: 200 }));
+  const cancel = vi.fn();
+  const readableSource = new Response(new ReadableStream({ cancel }), {
+    status: headRejected ? 206 : 200,
+  });
+  const request = vi.spyOn(globalThis, "fetch");
+  if (headRejected) {
+    request
+      .mockResolvedValueOnce(new Response(null, { status: 405 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 405 }))
+      .mockResolvedValueOnce(readableSource);
+  } else {
+    request
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(readableSource);
+  }
   const session = createViewerController({
     acquire: () => () => {},
     video: createBrowserVideoBoundary(document),
@@ -125,6 +142,13 @@ it.each([
       expect(session.getSnapshot().media.video.status).toBe("unsupported"),
     );
     expect(target.querySelector("video")).toBeNull();
+    if (headRejected) {
+      expect(request).toHaveBeenCalledTimes(4);
+      expect(request.mock.calls[1]?.[1]).toMatchObject({
+        headers: { Range: "bytes=0-0" },
+      });
+      expect(cancel).toHaveBeenCalledTimes(1);
+    }
   } finally {
     session.close("unmount");
   }
