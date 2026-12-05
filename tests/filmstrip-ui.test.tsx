@@ -184,6 +184,63 @@ it("advances exactly one image per captured Chrome mouse notch without accumulat
   }
 });
 
+it("accumulates Firefox CSS pixels without treating its derived legacy delta as mouse notches", async () => {
+  const userAgent = vi
+    .spyOn(window.navigator, "userAgent", "get")
+    .mockReturnValue("Mozilla/5.0 Gecko/20100101 Firefox/161.0");
+  const Filmstrip = createFilmstripUI(React);
+  const session = createViewerController({ acquire: () => () => {} }).open(
+    {
+      listId: "firefox-wheel",
+      generation: 1,
+      kind: "images",
+      totalCount: 10,
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      images: Array.from({ length: 10 }, (_, index) => ({
+        id: String(index + 1),
+        paths: {},
+      })),
+    },
+    "1",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 800,
+    height: 600,
+    source: "layout",
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(<Filmstrip session={session} locale="en" />),
+  );
+  try {
+    for (const [deltaY, wheelDeltaY, position] of [
+      [80, -240, 2],
+      [40, -120, 2],
+      [40, -120, 3],
+      [-80, 240, 2],
+    ]) {
+      const event = new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        deltaMode: 0,
+        deltaY,
+      });
+      Object.defineProperty(event, "wheelDeltaY", { value: wheelDeltaY });
+      await act(async () => {
+        container.querySelector("button[aria-current]")?.dispatchEvent(event);
+      });
+      expect(session.getSnapshot().position).toBe(position);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    session.close("unmount");
+    userAgent.mockRestore();
+  }
+});
+
 it.each([
   800, 2400,
 ])("groups ordinary wheel movement independently of the %ipx window while preserving local shapes", async (width) => {

@@ -3,6 +3,10 @@ import type { ViewerSession } from "../viewer-session";
 /** Thumbnail buttons belong to this wheel surface, unlike unrelated controls. */
 export function bindFilmstripInput(node: HTMLElement, session: ViewerSession) {
   const window = node.ownerDocument.defaultView;
+  // Gecko derives legacy wheel deltas from pixels; they do not identify notches.
+  const useLegacyWheelDelta = !/Firefox\//.test(
+    window?.navigator.userAgent ?? "",
+  );
   let active: { id: number; x: number; y: number } | null = null;
   let suppressClick = false;
   const down = (event: PointerEvent) => {
@@ -70,8 +74,8 @@ export function bindFilmstripInput(node: HTMLElement, session: ViewerSession) {
       deltaX: event.deltaX,
       deltaY: event.deltaY,
       deltaMode: event.deltaMode as 0 | 1 | 2,
-      wheelDeltaX: event.wheelDeltaX,
-      wheelDeltaY: event.wheelDeltaY,
+      wheelDeltaX: useLegacyWheelDelta ? event.wheelDeltaX : undefined,
+      wheelDeltaY: useLegacyWheelDelta ? event.wheelDeltaY : undefined,
       ctrlKey: event.ctrlKey,
       metaKey: event.metaKey,
     });
