@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { createBrowserImageMotionBoundary } from "../src/host/image-motion";
 import type {
   ImageMotionBoundary,
   ImagePresentation,
@@ -352,6 +353,57 @@ it("continues native presentation from its displayed time and settles immediatel
   expect(animations).toHaveLength(2);
   session.close("unmount");
   expect(cancelled).toEqual([0, 1]);
+});
+
+it("continues the active zoom animation when a viewport resize changes its target geometry", async () => {
+  const cancelled: number[] = [];
+  const animations: Array<{
+    from: ImagePresentation;
+    to: ImagePresentation;
+    time: number;
+    finish(): void;
+  }> = [];
+  const session = await open(
+    undefined,
+    320,
+    240,
+    createBrowserImageMotionBoundary(document),
+  );
+  session.attachImageDisplay({
+    render() {},
+    animate(from, to, finish) {
+      const animation = { from, to, time: 0, finish };
+      animations.push(animation);
+      return {
+        currentTime: () => animation.time,
+        cancel() {
+          cancelled.push(animations.length - 1);
+        },
+      };
+    },
+  });
+
+  session.dispatch({ type: "zoom-in", source: "button" });
+  const first = animations[0];
+  expect(first?.to.zoom).toBe(0.6);
+  if (!first) throw new Error("Zoom animation did not start");
+  first.time = 90;
+  window.dispatchEvent(new Event("resize"));
+  expect(cancelled).toEqual([]);
+
+  session.dispatch({
+    type: "measure-canvas",
+    source: "layout",
+    width: 480,
+    height: 360,
+  });
+
+  expect(session.getSnapshot().view.zoom).toBeCloseTo(0.9);
+  expect(animations).toHaveLength(2);
+  expect(animations[1]?.from.zoom).toBeCloseTo(0.5875);
+  expect(animations[1]?.to.zoom).toBeCloseTo(0.9);
+  expect(cancelled).toEqual([0]);
+  session.close("unmount");
 });
 
 it.each([

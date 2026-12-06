@@ -1112,7 +1112,8 @@ export function createViewerController(
                 snapshot.extensionOpen === extensionOpen
               )
                 return "ignored";
-              input.interrupt();
+              const continueImageMotion = imageMotion.busy();
+              input.interrupt({ settleImageMotion: !continueImageMotion });
               snapshot = Object.freeze({
                 ...snapshot,
                 extensionOpen,
@@ -1125,7 +1126,7 @@ export function createViewerController(
                 ...snapshot,
                 view: view.update(snapshot, "geometry"),
               });
-              presentImage();
+              presentImage(continueImageMotion);
               publishSession();
               return "accepted";
             }

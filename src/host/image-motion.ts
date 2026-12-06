@@ -20,12 +20,10 @@ export function createBrowserImageMotionBoundary(
         if (document.hidden) listener();
       };
       window.addEventListener("blur", listener);
-      window.addEventListener("resize", listener);
       document.addEventListener("visibilitychange", visibility);
       preference?.addEventListener("change", listener);
       return () => {
         window.removeEventListener("blur", listener);
-        window.removeEventListener("resize", listener);
         document.removeEventListener("visibilitychange", visibility);
         preference?.removeEventListener("change", listener);
       };

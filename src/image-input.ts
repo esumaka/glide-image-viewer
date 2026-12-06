@@ -180,7 +180,7 @@ export function createImageInput(options: {
     };
     if (Math.hypot(vx, vy) >= 2) inertiaFrame = boundary.requestFrame(step);
   };
-  const interrupt = () => {
+  const interrupt = (interruptOptions: { settleImageMotion?: boolean } = {}) => {
     flush();
     stopInertia();
     clearTap();
@@ -191,7 +191,7 @@ export function createImageInput(options: {
     options.swipe?.interrupt();
     options.information?.interrupt();
     options.pullDown?.interrupt();
-    options.settle();
+    if (interruptOptions.settleImageMotion !== false) options.settle();
     options.publish();
   };
   const unsubscribe = options.boundary?.subscribeInterruption?.(interrupt);
