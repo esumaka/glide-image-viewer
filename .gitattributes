@@ -7,3 +7,6 @@
 .scratch/image-viewer-implementation/evidence/25/20261205/raw/resource-cleanup.json -text whitespace=cr-at-eol
 .scratch/image-viewer-implementation/evidence/26/20261205/baseline/* -text whitespace=cr-at-eol
 .scratch/image-viewer-implementation/evidence/26/20261205/raw/* -text whitespace=cr-at-eol
+.scratch/image-viewer-implementation/evidence/26/20261205/*.md text eol=lf
+.scratch/image-viewer-implementation/evidence/26/20261205/manual/*.md text eol=lf
+.scratch/image-viewer-implementation/evidence/26/20261205/scripts/* text eol=lf
