@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vitest";
-import { createBrowserImageMotionBoundary } from "../src/host/image-motion";
+import {
+  createBrowserImageDisplayTarget,
+  createBrowserImageMotionBoundary,
+} from "../src/host/image-motion";
 import type {
   ImageMotionBoundary,
   ImagePresentation,
@@ -353,6 +356,80 @@ it("continues native presentation from its displayed time and settles immediatel
   expect(animations).toHaveLength(2);
   session.close("unmount");
   expect(cancelled).toEqual([0, 1]);
+});
+
+it("plays each double zoom for its full duration when the document timeline resumes after idle", async () => {
+  const session = await open(
+    undefined,
+    undefined,
+    undefined,
+    createBrowserImageMotionBoundary(document),
+  );
+  const node = document.createElement("img");
+  const previousTimeline = Object.getOwnPropertyDescriptor(document, "timeline");
+  const timeline = { currentTime: 100 };
+  const effects: Array<{
+    startTime: number | null;
+    readonly currentTime: number;
+    onfinish: (() => void) | null;
+    cancel(): void;
+  }> = [];
+  Object.defineProperty(document, "timeline", {
+    configurable: true,
+    value: timeline,
+  });
+  Object.defineProperty(node, "animate", {
+    value() {
+      const animation: {
+        startTime: number | null;
+        readonly currentTime: number;
+        onfinish: (() => void) | null;
+        cancel: ReturnType<typeof vi.fn>;
+      } = {
+        startTime: null,
+        get currentTime() {
+          return this.startTime === null
+            ? 0
+            : timeline.currentTime - this.startTime;
+        },
+        onfinish: null,
+        cancel: vi.fn(),
+      };
+      effects.push(animation);
+      return animation;
+    },
+  });
+  try {
+    session.attachImageDisplay(createBrowserImageDisplayTarget(node));
+    for (const idle of [0, 100, 800]) {
+      session.dispatch({
+        type: "double-zoom",
+        source: "pointer",
+        anchor: { x: 0, y: 0 },
+      });
+      const animation = effects.at(-1);
+      if (!animation) throw new Error("Double zoom did not start");
+      // Firefox can retain the previous refresh time until playback resumes.
+      timeline.currentTime += idle;
+      animation.startTime ??= timeline.currentTime;
+      expect(animation.currentTime).toBe(0);
+      timeline.currentTime += 90;
+      expect(animation.currentTime).toBe(90);
+      timeline.currentTime += 90;
+      expect(animation.currentTime).toBe(180);
+      animation.onfinish?.();
+      expect(animation.cancel).toHaveBeenCalledOnce();
+      expect(node.style.transform).toContain(
+        `scale(${session.getSnapshot().view.zoom})`,
+      );
+    }
+    expect(effects).toHaveLength(3);
+  } finally {
+    session.close("unmount");
+    if (previousTimeline)
+      Object.defineProperty(document, "timeline", previousTimeline);
+    else Reflect.deleteProperty(document, "timeline");
+  }
 });
 
 it("continues the active zoom animation when a viewport resize changes its target geometry", async () => {

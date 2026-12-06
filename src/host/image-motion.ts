@@ -49,9 +49,7 @@ export function createBrowserImageDisplayTarget(
                 fill: "both",
               },
             );
-            // Start on the current frame, including repeated input within rAF.
-            animation.startTime =
-              node.ownerDocument.timeline?.currentTime ?? null;
+            // Let playback resolve the start time after an idle timeline resumes.
             animation.onfinish = finish;
             return {
               currentTime: () =>
