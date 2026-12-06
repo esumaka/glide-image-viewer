@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { connectSmokeCdp, delay } from "./smoke-cdp.mjs";
+import { connectSmokeCdp, createSmokeInput, delay } from "./smoke-cdp.mjs";
 
 const host = process.env.STASH_SMOKE_URL;
 const cdp = process.env.STASH_CDP_URL;
@@ -20,36 +20,7 @@ const {
   evaluate,
   waitFor,
 } = await connectSmokeCdp(cdp, output);
-async function point(selector) {
-  return evaluate(
-    `(() => {const n=document.querySelector(${JSON.stringify(selector)});if(!n || n.disabled)throw new Error('Control unavailable: '+${JSON.stringify(selector)});const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
-  );
-}
-async function click(selector) {
-  const p = await point(selector);
-  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...p });
-  await send("Input.dispatchMouseEvent", {
-    type: "mousePressed",
-    button: "left",
-    clickCount: 1,
-    ...p,
-  });
-  await send("Input.dispatchMouseEvent", {
-    type: "mouseReleased",
-    button: "left",
-    clickCount: 1,
-    ...p,
-  });
-}
-async function key(key, code = key, extra = {}) {
-  await send("Input.dispatchKeyEvent", {
-    type: "keyDown",
-    key,
-    code,
-    ...extra,
-  });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, ...extra });
-}
+const { point, click, key } = createSmokeInput(send, evaluate);
 async function screenshot(name) {
   const result = await send("Page.captureScreenshot", {
     format: "png",

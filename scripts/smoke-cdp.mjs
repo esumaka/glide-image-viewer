@@ -3,6 +3,70 @@ import { writeFile } from "node:fs/promises";
 export const delay = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
 
+export function createSmokeInput(send, evaluate, { checkObscured = false, includeVirtualKeyCodes = false } = {}) {
+  async function point(selector) {
+    return evaluate(
+      `(() => {const n=document.querySelector(${JSON.stringify(selector)});if(!n || n.disabled)throw new Error('Control unavailable: '+${JSON.stringify(selector)});const r=n.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;${checkObscured ? `if(!r.width||!r.height||!n.contains(document.elementFromPoint(x,y)))throw new Error('Control obscured: '+${JSON.stringify(selector)});` : ""}return {x,y}})()`,
+    );
+  }
+
+  async function click(selector) {
+    const position = await point(selector);
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      ...position,
+    });
+    await send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      button: "left",
+      clickCount: 1,
+      ...position,
+    });
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      button: "left",
+      clickCount: 1,
+      ...position,
+    });
+  }
+
+  async function key(key, code = key, extra = {}) {
+    const virtualKey = includeVirtualKeyCodes
+      ? {
+          Tab: 9,
+          Enter: 13,
+          Escape: 27,
+          Space: 32,
+          ArrowLeft: 37,
+          ArrowUp: 38,
+          ArrowRight: 39,
+          ArrowDown: 40,
+          KeyA: 65,
+        }[code]
+      : undefined;
+    const identity = {
+      key,
+      code,
+      ...(includeVirtualKeyCodes
+        ? {
+            windowsVirtualKeyCode: virtualKey,
+            nativeVirtualKeyCode: virtualKey,
+          }
+        : {}),
+      ...extra,
+    };
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      ...identity,
+      ...(includeVirtualKeyCodes && key === "Enter" ? { text: "\r" } : {}),
+      ...(includeVirtualKeyCodes && key === " " ? { text: " " } : {}),
+    });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...identity });
+  }
+
+  return { point, click, key };
+}
+
 export async function connectSmokeCdp(cdp, output) {
   const browser = await (await fetch(`${cdp}/json/version`)).json();
   const target = await (

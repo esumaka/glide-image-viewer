@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { connectSmokeCdp, delay } from "./smoke-cdp.mjs";
+import { connectSmokeCdp, createSmokeInput, delay } from "./smoke-cdp.mjs";
 
 const host = process.env.STASH_SMOKE_URL;
 const cdp = process.env.STASH_CDP_URL;
@@ -12,27 +12,10 @@ assert.ok(
 await mkdir(output, { recursive: true });
 const { browser, socket, exceptions, mutations, send, evaluate, waitFor } =
   await connectSmokeCdp(cdp, output);
-async function point(selector) {
-  return evaluate(
-    `(() => {const n=document.querySelector(${JSON.stringify(selector)});if(!n || n.disabled)throw new Error('Control unavailable: '+${JSON.stringify(selector)});const r=n.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!r.width||!r.height||!n.contains(document.elementFromPoint(x,y)))throw new Error('Control obscured: '+${JSON.stringify(selector)});return {x,y}})()`,
-  );
-}
-async function click(selector) {
-  const p = await point(selector);
-  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...p });
-  await send("Input.dispatchMouseEvent", {
-    type: "mousePressed",
-    button: "left",
-    clickCount: 1,
-    ...p,
-  });
-  await send("Input.dispatchMouseEvent", {
-    type: "mouseReleased",
-    button: "left",
-    clickCount: 1,
-    ...p,
-  });
-}
+const { point, click, key } = createSmokeInput(send, evaluate, {
+  checkObscured: true,
+  includeVirtualKeyCodes: true,
+});
 async function tap(selector) {
   const p = await point(selector);
   await send("Input.dispatchTouchEvent", {
@@ -40,32 +23,6 @@ async function tap(selector) {
     touchPoints: [{ ...p, id: 1 }],
   });
   await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-}
-async function key(key, code = key, extra = {}) {
-  const virtualKey = {
-    Tab: 9,
-    Enter: 13,
-    Escape: 27,
-    Space: 32,
-    ArrowLeft: 37,
-    ArrowUp: 38,
-    ArrowRight: 39,
-    ArrowDown: 40,
-    KeyA: 65,
-  }[code];
-  const identity = {
-    key,
-    code,
-    windowsVirtualKeyCode: virtualKey,
-    nativeVirtualKeyCode: virtualKey,
-    ...extra,
-  };
-  await send("Input.dispatchKeyEvent", {
-    type: "keyDown",
-    ...identity,
-    ...(key === "Enter" ? { text: "\r" } : key === " " ? { text: " " } : {}),
-  });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", ...identity });
 }
 async function screenshot(name) {
   const result = await send("Page.captureScreenshot", {
