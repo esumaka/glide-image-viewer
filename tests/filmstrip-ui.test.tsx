@@ -558,6 +558,125 @@ it.each([
   expect(animations.filter((animation) => !animation.cancelled)).toEqual([]);
 });
 
+it("keeps shared thumbnail movement in spacing bands through animation handoff", () => {
+  const originalAnimate = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "animate",
+  );
+  const animations: { node: Element; frames: Keyframe[] }[] = [];
+  Object.defineProperty(Element.prototype, "animate", {
+    configurable: true,
+    value(this: HTMLElement, frames: Keyframe[]) {
+      const record = { node: this, frames };
+      animations.push(record);
+      return {
+        effect: {
+          target: this,
+          setKeyframes(next: Keyframe[]) {
+            record.frames = next;
+          },
+          updateTiming() {},
+        },
+        play() {},
+        currentTime: 0,
+        startTime: 0,
+        onfinish: null,
+        cancel() {},
+      };
+    },
+  });
+  const track = document.createElement("div");
+  Object.defineProperty(track.ownerDocument.defaultView, "CSS", {
+    configurable: true,
+    value: { supports: () => true },
+  });
+  const browser = createBrowserFilmstripDisplay();
+  const from: import("../src/filmstrip").FilmstripItem[] = Array.from(
+    { length: 12 },
+    (_, index) => ({
+      position: index + 1,
+      imageId: String(index + 1),
+      title: null,
+      x: index * 50,
+      y: 0,
+      width: 44.5,
+      fullWidth: 44.5,
+      opacity: 0.65,
+    }),
+  );
+  const to = from.map((item) => ({ ...item, x: item.x + 50 }));
+  try {
+    browser.track(track);
+    browser.update(
+      from.map((item) => ({
+        position: item.position,
+        label: String(item.position),
+        title: "",
+        selected: false,
+        url: "",
+      })),
+      () => {},
+    );
+    browser.display.render(from);
+    const animateProgress = browser.display.animateProgress;
+    if (!animateProgress)
+      throw new Error("Progress filmstrip animations are unavailable");
+    const animation = animateProgress(
+      [
+        { offset: 0, items: from },
+        { offset: 1, items: to },
+      ],
+      {
+        duration: 350,
+        low: 0,
+        high: 1,
+        easing: "linear(0, 1)",
+        sample: (time) => ({ position: time, velocity: 1 }),
+      },
+      () => {},
+    );
+    if (!animation) throw new Error("Shared filmstrip animation is missing");
+    const trackEffect = animations.find((entry) => entry.node === track);
+    expect(trackEffect?.frames.map((frame) => frame.transform)).toEqual([
+      "translate3d(0.000000px, 0.000000px, 0)",
+      "translate3d(0.000000px, 0.000000px, 0)",
+    ]);
+    expect(
+      animations.some(
+        (entry) =>
+          entry.node instanceof HTMLElement &&
+          entry.node.className === "glide-filmstrip-spacing" &&
+          entry.frames.some(
+            (frame) =>
+              Number(
+                String(frame.transform).match(/^translate3d\(([-\d.]+)/)?.[1],
+              ) === 50,
+          ),
+      ),
+    ).toBe(true);
+
+    browser.display.render(to);
+    animation.cancel();
+    const globalX = (position: number) => {
+      const button = track.querySelector<HTMLElement>(
+        `[data-position="${position}"]`,
+      );
+      if (!button) throw new Error(`Thumbnail ${position} is missing`);
+      const band = button.parentElement;
+      const value = (transform: string) =>
+        Number(transform.match(/^translate3d\(([-\d.]+)px/)?.[1] ?? 0);
+      return value(band?.style.transform ?? "") + value(button.style.transform);
+    };
+    for (const item of to)
+      expect(globalX(item.position)).toBeCloseTo(item.x, 5);
+  } finally {
+    browser.track(null);
+    if (originalAnimate)
+      Object.defineProperty(Element.prototype, "animate", originalAnimate);
+    else Reflect.deleteProperty(Element.prototype, "animate");
+  }
+});
+
 it("continues a failed late trajectory and restores host-owned DOM after ref reattachment", () => {
   const original = Object.getOwnPropertyDescriptor(
     Element.prototype,

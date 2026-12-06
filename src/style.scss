@@ -169,6 +169,9 @@
   @container glide-menu-space (width < 399px) {
     .glide-menu-panel { overflow-y: auto; }
     .glide-menu-panel > .glide-menu-item { flex-wrap: wrap; gap: 0; }
+    .glide-menu-panel > .glide-menu-item-extension { flex-wrap: nowrap; gap: 6px; }
+    .glide-menu-item-extension > .glide-menu-item-left { flex: 1 1 auto; min-width: 0; }
+    .glide-menu-item-extension > .glide-menu-item-left > span { min-width: 0; overflow-wrap: anywhere; }
     .glide-menu-group.submenu-active { padding-bottom: 6px; }
     .glide-submenu { position: static; width: 100%; border: 0; box-shadow: none; border-radius: 8px; animation: none; background: #252b36; margin-top: 5px; padding: 2px 0; max-height: none; overflow: visible; }
     .glide-menu-panel .submenu-active > .glide-submenu-toggle { padding-bottom: 0; background: transparent; }

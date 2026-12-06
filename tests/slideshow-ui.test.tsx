@@ -71,6 +71,11 @@ it.each([
     await click(`button[aria-label="${play}"]`);
     expect(session.getSnapshot().slideshow.playing).toBe(true);
     await click(".glide-menu-toggle");
+    expect(
+      container
+        .querySelector(".glide-menu-item-extension")
+        ?.getAttribute("role"),
+    ).toBe("menuitemcheckbox");
     await click(`button[aria-label="${settings}"]`);
     await click(`button[aria-label="${loop}"]`);
     expect(session.getSnapshot().slideshow.loop).toBe(true);

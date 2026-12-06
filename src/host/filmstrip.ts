@@ -157,8 +157,7 @@ export function createBrowserFilmstripDisplay() {
     finish: () => void,
     itemAt?: (position: number, offset: number) => FilmstripItem,
   ) => {
-    const reference = rendered.values().next().value;
-    if (!track || !reference)
+    if (!track || !rendered.size)
       throw new Error("Filmstrip track is unavailable.");
     const samples = frames.map((frame) => ({
       offset: frame.offset,
@@ -173,12 +172,10 @@ export function createBrowserFilmstripDisplay() {
           rendered.get(position))
       );
     };
-    const origins = samples.map(
-      (_, index) =>
-        trackX +
-        (sample(reference.position, index)?.x ?? reference.x) -
-        reference.x,
-    );
+    // Keep the track's transform fixed throughout the transition. Ordinary
+    // thumbnails receive their shared movement through spacing bands, so the
+    // end-of-animation handoff does not drop an ancestor translation first.
+    const origins = samples.map(() => trackX);
     const effects = new Map<number, Animation[]>();
     const spacing: {
       movement: number[];

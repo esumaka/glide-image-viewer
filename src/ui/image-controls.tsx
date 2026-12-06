@@ -440,7 +440,7 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
                 ),
               )}
               <button
-                className="glide-menu-item"
+                className="glide-menu-item glide-menu-item-extension"
                 type="button"
                 role="menuitemcheckbox"
                 aria-label={messages.showExtension}
