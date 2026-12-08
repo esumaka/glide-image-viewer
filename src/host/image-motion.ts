@@ -4,6 +4,17 @@ import type {
   ImagePresentation,
 } from "../image-motion";
 
+type RenderedPose = {
+  readonly width: number;
+  readonly height: number;
+  readonly zoom: number;
+  readonly rotation: number;
+  readonly x: number;
+  readonly y: number;
+};
+
+const renderedPoses = new WeakMap<HTMLImageElement, RenderedPose | null>();
+
 export function createBrowserImageMotionBoundary(
   document: Document,
 ): ImageMotionBoundary {
@@ -33,7 +44,37 @@ export function createBrowserImageMotionBoundary(
 
 export function createBrowserImageDisplayTarget(
   node: HTMLImageElement,
+  preview?: HTMLImageElement | null,
 ): ImageDisplayTarget {
+  if (preview) {
+    const foreground = createBrowserImageDisplayTarget(node);
+    const background = createBrowserImageDisplayTarget(preview);
+    return {
+      render(pose) {
+        background.render(pose);
+        foreground.render(pose);
+      },
+      animate: foreground.animate
+        ? (from, to, finish) => {
+            const behind = background.animate?.(from, to, () => {});
+            try {
+              const front = foreground.animate?.(from, to, finish);
+              if (!front) throw new Error("Image animation is unavailable.");
+              return {
+                currentTime: front.currentTime,
+                cancel() {
+                  behind?.cancel();
+                  front.cancel();
+                },
+              };
+            } catch (error) {
+              behind?.cancel();
+              throw error;
+            }
+          }
+        : undefined,
+    };
+  }
   const transform = (pose: ImagePresentation) =>
     `translate(-50%, -50%) translate3d(${pose.offset.x}px, ${pose.offset.y}px, 0) rotate(${pose.rotation}deg) scale(${pose.zoom})`;
   return {
@@ -64,6 +105,33 @@ export function createBrowserImageDisplayTarget(
           }
         : undefined,
     render(pose) {
+      const previous = renderedPoses.get(node);
+      if (
+        renderedPoses.has(node) &&
+        (pose === null
+          ? previous === null
+          : previous != null &&
+            previous.width === pose.width &&
+            previous.height === pose.height &&
+            previous.zoom === pose.zoom &&
+            previous.rotation === pose.rotation &&
+            previous.x === pose.offset.x &&
+            previous.y === pose.offset.y)
+      )
+        return;
+      renderedPoses.set(
+        node,
+        pose
+          ? {
+              width: pose.width,
+              height: pose.height,
+              zoom: pose.zoom,
+              rotation: pose.rotation,
+              x: pose.offset.x,
+              y: pose.offset.y,
+            }
+          : null,
+      );
       if (!pose) {
         for (const property of [
           "position",

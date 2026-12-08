@@ -1,7 +1,4 @@
-import IconArrowUpRight from "@tabler/icons-react/dist/esm/icons/IconArrowUpRight.mjs";
-import IconChevronDown from "@tabler/icons-react/dist/esm/icons/IconChevronDown.mjs";
 import IconChevronRight from "@tabler/icons-react/dist/esm/icons/IconChevronRight.mjs";
-import IconChevronUp from "@tabler/icons-react/dist/esm/icons/IconChevronUp.mjs";
 import IconExternalLink from "@tabler/icons-react/dist/esm/icons/IconExternalLink.mjs";
 import IconX from "@tabler/icons-react/dist/esm/icons/IconX.mjs";
 import type { MouseEvent, ReactNode } from "react";
@@ -15,6 +12,8 @@ import type {
   ViewerSession,
   ViewerSnapshot,
 } from "../viewer-session";
+import { createInformationText } from "./information-text";
+import { createInformationUpdates } from "./information-updates";
 import { messagesFor } from "./messages";
 import { createOCountControl } from "./o-count";
 import { createRatingControl } from "./rating";
@@ -39,150 +38,63 @@ export function createInformationPanel(api: StashPluginApi) {
   const React = api.React;
   const RatingControl = createRatingControl(api);
   const OCountControl = createOCountControl(api);
-  function PanelTitle({ text }: { readonly text: string }) {
-    const probe = React.useRef<HTMLSpanElement>(null);
-    const [visible, setVisible] = React.useState(text);
-    React.useLayoutEffect(() => {
-      const element = probe.current;
-      if (!element) return;
-      let measuredWidth = 0;
-      const characters =
-        typeof Intl.Segmenter === "function"
-          ? Array.from(
-              new Intl.Segmenter(undefined, {
-                granularity: "grapheme",
-              }).segment(text),
-              (part) => part.segment,
-            )
-          : Array.from(text);
-      const measure = () => {
-        const width = element.clientWidth;
-        measuredWidth = width;
-        if (!width) {
-          setVisible(text);
-          return;
-        }
-        const compact = window.innerWidth < 1024;
-        const maximumHeight = compact
-          ? 0
-          : Number.parseFloat(getComputedStyle(element).lineHeight) * 3 + 1;
-        const fits = (candidate: string) => {
-          if (element.textContent !== candidate)
-            element.textContent = candidate;
-          return compact
-            ? element.scrollWidth <= width
-            : element.offsetHeight <= maximumHeight;
-        };
-        if (fits(text)) {
-          setVisible(text);
-          return;
-        }
-        const shorten = (count: number) => {
-          if (!compact)
-            return `${characters.slice(0, count).join("").trimEnd()}...`;
-          const tail = Math.floor(count / 2);
-          return `${characters.slice(0, count - tail).join("")}...${tail ? characters.slice(-tail).join("") : ""}`;
-        };
-        let low = Math.min(2, characters.length),
-          high = characters.length - 1;
-        while (low < high) {
-          const middle = Math.ceil((low + high) / 2);
-          if (fits(shorten(middle))) low = middle;
-          else high = middle - 1;
-        }
-        setVisible(shorten(low));
-      };
-      measure();
-      const observer =
-        typeof ResizeObserver === "function"
-          ? new ResizeObserver((entries) => {
-              // Height changes follow title updates; only width changes can
-              // invalidate the wrapping result already measured in this effect.
-              if (
-                entries.some(
-                  (entry) =>
-                    Math.round(entry.contentRect.width) !== measuredWidth,
-                )
-              )
-                measure();
-            })
-          : undefined;
-      observer?.observe(element.parentElement ?? element);
-      window.addEventListener("resize", measure);
-      document.fonts?.addEventListener("loadingdone", measure);
-      return () => {
-        observer?.disconnect();
-        window.removeEventListener("resize", measure);
-        document.fonts?.removeEventListener("loadingdone", measure);
-      };
-    }, [text]);
-    return (
-      <span className="glide-title-label">
-        <span>{visible}</span>
-        <span ref={probe} className="glide-title-measure" aria-hidden="true">
-          {text}
-        </span>
-      </span>
-    );
-  }
-  function Description({
-    text,
+  const { PanelTitle, Description } = createInformationText(React);
+  // Edits retain immediate feedback without refreshing titles and metadata.
+  const Actions = React.memo(function InformationActions({
+    session,
+    snapshot,
+    decimal,
     locale,
   }: {
-    readonly text: string;
-    readonly locale: string;
+    session: ViewerSession;
+    snapshot: ViewerSnapshot;
+    decimal: boolean;
+    locale: string;
   }) {
-    const messages = messagesFor(locale);
-    const element = React.useRef<HTMLDivElement>(null);
-    const [expanded, setExpanded] = React.useState(false);
-    const [overflow, setOverflow] = React.useState(false);
-    React.useLayoutEffect(() => {
-      const node = element.current;
-      if (!node) return;
-      const measure = () => {
-        node.classList.remove("expanded");
-        setOverflow(node.scrollHeight > node.clientHeight + 1);
-        node.classList.toggle("expanded", expanded);
-      };
-      measure();
-      const observer =
-        typeof ResizeObserver === "function"
-          ? new ResizeObserver(measure)
-          : undefined;
-      observer?.observe(node);
-      document.fonts?.addEventListener("loadingdone", measure);
+    const read = React.useMemo(() => {
+      let cached = snapshot;
       return () => {
-        observer?.disconnect();
-        document.fonts?.removeEventListener("loadingdone", measure);
+        if (!snapshot.information.visible) return cached;
+        const next = session.getSnapshot();
+        if (next.image?.id !== snapshot.image?.id) return cached;
+        if (
+          next.status !== cached.status ||
+          next.ratingWrite !== cached.ratingWrite ||
+          next.oCountWrite !== cached.oCountWrite ||
+          next.ratingEditable !== cached.ratingEditable ||
+          next.oCountEditable !== cached.oCountEditable ||
+          next.image?.rating100 !== cached.image?.rating100 ||
+          next.image?.o_counter !== cached.image?.o_counter
+        )
+          cached = next;
+        return cached;
       };
-    }, [expanded]);
+    }, [session, snapshot]);
+    const subscribe = React.useCallback(
+      (listener: () => void) =>
+        snapshot.information.visible ? session.subscribe(listener) : () => {},
+      [session, snapshot.information.visible],
+    );
+    const current = React.useSyncExternalStore(subscribe, read);
     return (
-      <div className="glide-description-block">
-        <div
-          ref={element}
-          className={`glide-description${expanded ? " expanded" : ""}`}
-        >
-          {text}
-        </div>
-        {overflow ? (
-          <button
-            type="button"
-            className="glide-expand-description"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? messages.showLess : messages.readMore}
-            {expanded ? (
-              <IconChevronUp size={11} />
-            ) : (
-              <IconChevronDown size={11} />
-            )}
-          </button>
-        ) : null}
+      <div className="glide-information-actions">
+        <RatingControl
+          key={snapshot.image?.id}
+          session={session}
+          snapshot={current}
+          decimal={decimal}
+          locale={locale}
+        />
+        <OCountControl
+          key={`o-count:${snapshot.image?.id}`}
+          session={session}
+          snapshot={current}
+          locale={locale}
+        />
       </div>
     );
-  }
-  return function InformationPanel({
+  });
+  const Content = React.memo(function InformationContent({
     session,
     snapshot,
     locale,
@@ -192,26 +104,28 @@ export function createInformationPanel(api: StashPluginApi) {
     readonly locale: string;
   }) {
     const messages = messagesFor(locale);
-    const panel = React.useRef<HTMLElement>(null);
-    const handle = React.useRef<HTMLButtonElement>(null);
-    React.useLayoutEffect(() => {
-      const node = panel.current;
-      return node
-        ? session.attachInformationDisplay(
-            createBrowserInformationDisplay(node),
-          )
-        : undefined;
-    }, [session]);
-    React.useLayoutEffect(() => {
-      const node = handle.current;
-      return node ? bindInformationHandle(node, session) : undefined;
-    }, [session]);
     const history = api.libraries.ReactRouterDOM?.useHistory();
     const configuration = api.utils?.StashService.useConfiguration?.();
     const decimal =
       configuration?.data?.configuration.ui?.ratingSystemOptions?.type ===
       "decimal";
     const image = snapshot.image;
+    const guardedSession = React.useMemo<ViewerSession>(
+      () => ({
+        ...session,
+        dispatch(command) {
+          if (
+            session.getSnapshot().image?.id !== image?.id &&
+            (command.source === "rating" ||
+              command.source === "o-count" ||
+              command.type === "retry-metadata")
+          )
+            return "ignored";
+          return session.dispatch(command);
+        },
+      }),
+      [session, image?.id],
+    );
     const mainFile = image?.visual_files?.[0];
     const title =
       image?.title || mainFile?.basename || filename(mainFile?.path);
@@ -248,9 +162,8 @@ export function createInformationPanel(api: StashPluginApi) {
         }}
       >
         {label}
-        {className === "glide-information-title" ? (
-          <IconArrowUpRight size={14} />
-        ) : className === "glide-tag" ? null : (
+        {className === "glide-information-title" ||
+        className === "glide-tag" ? null : (
           <IconChevronRight size={11} />
         )}
       </a>
@@ -262,6 +175,207 @@ export function createInformationPanel(api: StashPluginApi) {
           <div className="glide-meta-value">{value}</div>
         </div>
       ) : null;
+    return (
+      <div className="glide-information-content">
+        <header className="glide-information-header">
+          <div className="glide-information-title-row">
+            {title && image ? (
+              link(
+                `/images/${encodeURIComponent(image.id)}`,
+                <PanelTitle
+                  text={title}
+                  active={snapshot.information.visible}
+                />,
+                "glide-information-title",
+                title,
+              )
+            ) : (
+              <span />
+            )}
+            <button
+              type="button"
+              className="glide-tool-btn glide-information-close"
+              aria-label={messages.closeInformation}
+              title={messages.closeInformation}
+              disabled={!enabled}
+              onClick={() =>
+                session.dispatch({
+                  type: "toggle-information",
+                  source: "button",
+                })
+              }
+            >
+              <IconX size={16} stroke={1.8} />
+            </button>
+          </div>
+          <Actions
+            session={guardedSession}
+            snapshot={snapshot}
+            decimal={decimal}
+            locale={locale}
+          />
+        </header>
+        <div className="glide-information-scroll">
+          {snapshot.metadataStatus === "loading" ? (
+            <output className="glide-information-status">
+              {messages.loadingData}
+            </output>
+          ) : snapshot.metadataStatus === "failed" ? (
+            <button
+              type="button"
+              className="glide-information-retry"
+              disabled={!enabled}
+              onClick={() =>
+                guardedSession.dispatch({
+                  type: "retry-metadata",
+                  source: "button",
+                })
+              }
+            >
+              {messages.metadataFailed}
+            </button>
+          ) : null}
+          {row(messages.date, image?.date)}
+          {row(
+            messages.resolution,
+            mainFile && mainFile.width > 0 && mainFile.height > 0
+              ? `${mainFile.width} × ${mainFile.height}`
+              : null,
+          )}
+          {row(
+            messages.fileSize,
+            typeof mainFile?.size === "number" && mainFile.size >= 0
+              ? sizeLabel(mainFile.size)
+              : null,
+          )}
+          {row(messages.code, image?.code)}
+          {row(messages.photographer, image?.photographer)}
+          {row(
+            messages.performers,
+            image?.performers?.some((entity) => entity.name)
+              ? image.performers
+                  .filter((entity) => entity.name)
+                  .map((entity) => (
+                    <React.Fragment key={entity.id}>
+                      {link(
+                        `/performers/${encodeURIComponent(entity.id)}`,
+                        entity.name,
+                      )}
+                    </React.Fragment>
+                  ))
+              : null,
+          )}
+          {row(
+            messages.galleries,
+            image?.galleries?.some((gallery) => galleryTitle(gallery))
+              ? image.galleries
+                  .filter((gallery) => galleryTitle(gallery))
+                  .map((gallery) => (
+                    <React.Fragment key={gallery.id}>
+                      {link(
+                        `/galleries/${encodeURIComponent(gallery.id)}`,
+                        galleryTitle(gallery),
+                      )}
+                    </React.Fragment>
+                  ))
+              : null,
+          )}
+          {row(
+            messages.studio,
+            image?.studio?.name
+              ? link(
+                  `/studios/${encodeURIComponent(image.studio.id)}`,
+                  image.studio.name,
+                )
+              : null,
+          )}
+          {row(
+            messages.tags,
+            image?.tags?.some((tag) => tag.name)
+              ? image.tags
+                  .filter((tag) => tag.name)
+                  .map((tag) => (
+                    <React.Fragment key={tag.id}>
+                      {link(
+                        `/tags/${encodeURIComponent(tag.id)}`,
+                        tag.name,
+                        "glide-tag",
+                      )}
+                    </React.Fragment>
+                  ))
+              : null,
+          )}
+          {row(
+            messages.description,
+            image?.details ? (
+              <Description
+                key={`${image.id}:${image.details}`}
+                active={snapshot.information.visible}
+                text={image.details}
+                locale={locale}
+              />
+            ) : null,
+            true,
+          )}
+          {row(
+            messages.links,
+            image?.urls?.some((url) => url) ? (
+              <div className="glide-external-links">
+                {image.urls
+                  .filter((url) => url)
+                  .map((url, index) => (
+                    <a
+                      key={`${index}:${url}`}
+                      href={url}
+                      title={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="glide-external-link"
+                    >
+                      <IconExternalLink size={12} />
+                      <span>{url}</span>
+                    </a>
+                  ))}
+              </div>
+            ) : null,
+            true,
+          )}
+        </div>
+      </div>
+    );
+  });
+  return function InformationPanel({
+    session,
+    snapshot,
+    locale,
+  }: {
+    readonly session: ViewerSession;
+    readonly snapshot: ViewerSnapshot;
+    readonly locale: string;
+  }) {
+    const updates = React.useMemo(
+      () => createInformationUpdates(session),
+      [session],
+    );
+    const content = React.useSyncExternalStore(
+      updates.subscribe,
+      updates.getSnapshot,
+    );
+    const messages = messagesFor(locale);
+    const panel = React.useRef<HTMLElement>(null);
+    const handle = React.useRef<HTMLButtonElement>(null);
+    React.useLayoutEffect(() => {
+      const node = panel.current;
+      return node
+        ? session.attachInformationDisplay(
+            createBrowserInformationDisplay(node),
+          )
+        : undefined;
+    }, [session]);
+    React.useLayoutEffect(() => {
+      const node = handle.current;
+      return node ? bindInformationHandle(node, session) : undefined;
+    }, [session]);
     return (
       <aside
         className="glide-information-panel"
@@ -287,174 +401,7 @@ export function createInformationPanel(api: StashPluginApi) {
         >
           <span />
         </button>
-        <div className="glide-information-content">
-          <header className="glide-information-header">
-            <div className="glide-information-title-row">
-              {title && image ? (
-                link(
-                  `/images/${encodeURIComponent(image.id)}`,
-                  <PanelTitle text={title} />,
-                  "glide-information-title",
-                  title,
-                )
-              ) : (
-                <span />
-              )}
-              <button
-                type="button"
-                className="glide-tool-btn glide-information-close"
-                aria-label={messages.closeInformation}
-                title={messages.closeInformation}
-                disabled={!enabled}
-                onClick={() =>
-                  session.dispatch({
-                    type: "toggle-information",
-                    source: "button",
-                  })
-                }
-              >
-                <IconX size={16} stroke={1.8} />
-              </button>
-            </div>
-            <div className="glide-information-actions">
-              <RatingControl
-                key={image?.id}
-                session={session}
-                snapshot={snapshot}
-                decimal={decimal}
-                locale={locale}
-              />
-              <OCountControl
-                key={`o-count:${image?.id}`}
-                session={session}
-                snapshot={snapshot}
-                locale={locale}
-              />
-            </div>
-          </header>
-          <div className="glide-information-scroll">
-            {snapshot.metadataStatus === "loading" ? (
-              <output className="glide-information-status">
-                {messages.loadingData}
-              </output>
-            ) : snapshot.metadataStatus === "failed" ? (
-              <button
-                type="button"
-                className="glide-information-retry"
-                disabled={!enabled}
-                onClick={() =>
-                  session.dispatch({ type: "retry-metadata", source: "button" })
-                }
-              >
-                {messages.metadataFailed}
-              </button>
-            ) : null}
-            {row(messages.date, image?.date)}
-            {row(
-              messages.resolution,
-              mainFile && mainFile.width > 0 && mainFile.height > 0
-                ? `${mainFile.width} × ${mainFile.height}`
-                : null,
-            )}
-            {row(
-              messages.fileSize,
-              typeof mainFile?.size === "number" && mainFile.size >= 0
-                ? sizeLabel(mainFile.size)
-                : null,
-            )}
-            {row(messages.code, image?.code)}
-            {row(messages.photographer, image?.photographer)}
-            {row(
-              messages.performers,
-              image?.performers?.some((entity) => entity.name)
-                ? image.performers
-                    .filter((entity) => entity.name)
-                    .map((entity) => (
-                      <React.Fragment key={entity.id}>
-                        {link(
-                          `/performers/${encodeURIComponent(entity.id)}`,
-                          entity.name,
-                        )}
-                      </React.Fragment>
-                    ))
-                : null,
-            )}
-            {row(
-              messages.galleries,
-              image?.galleries?.some((gallery) => galleryTitle(gallery))
-                ? image.galleries
-                    .filter((gallery) => galleryTitle(gallery))
-                    .map((gallery) => (
-                      <React.Fragment key={gallery.id}>
-                        {link(
-                          `/galleries/${encodeURIComponent(gallery.id)}`,
-                          galleryTitle(gallery),
-                        )}
-                      </React.Fragment>
-                    ))
-                : null,
-            )}
-            {row(
-              messages.studio,
-              image?.studio?.name
-                ? link(
-                    `/studios/${encodeURIComponent(image.studio.id)}`,
-                    image.studio.name,
-                  )
-                : null,
-            )}
-            {row(
-              messages.tags,
-              image?.tags?.some((tag) => tag.name)
-                ? image.tags
-                    .filter((tag) => tag.name)
-                    .map((tag) => (
-                      <React.Fragment key={tag.id}>
-                        {link(
-                          `/tags/${encodeURIComponent(tag.id)}`,
-                          tag.name,
-                          "glide-tag",
-                        )}
-                      </React.Fragment>
-                    ))
-                : null,
-            )}
-            {row(
-              messages.description,
-              image?.details ? (
-                <Description
-                  key={`${image.id}:${image.details}`}
-                  text={image.details}
-                  locale={locale}
-                />
-              ) : null,
-              true,
-            )}
-            {row(
-              messages.links,
-              image?.urls?.some((url) => url) ? (
-                <div className="glide-external-links">
-                  {image.urls
-                    .filter((url) => url)
-                    .map((url, index) => (
-                      <a
-                        key={`${index}:${url}`}
-                        href={url}
-                        title={url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="glide-external-link"
-                      >
-                        <IconExternalLink size={12} />
-                        <span>{url}</span>
-                      </a>
-                    ))}
-                </div>
-              ) : null,
-              true,
-            )}
-          </div>
-        </div>
+        <Content session={session} snapshot={content} locale={locale} />
       </aside>
     );
   };

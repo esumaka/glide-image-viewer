@@ -1,5 +1,6 @@
 import { gql, NetworkStatus } from "@apollo/client";
 import type {
+  MetadataFields,
   MetadataWriteBoundary,
   OCountFields,
   RatingFields,
@@ -25,6 +26,7 @@ const decrementMutation = gql`mutation GlideViewerDecrementO($id: ID!) { imageDe
 const resetMutation = gql`mutation GlideViewerResetO($id: ID!) { imageResetO(id: $id) }`;
 const countQuery = gql`query GlideViewerOCount($id: ID!) { findImage(id: $id) { id o_counter } }`;
 const countFragment = gql`fragment GlideViewerOCountFields on Image { id o_counter }`;
+const metadataFragment = gql`fragment GlideViewerMetadataFields on Image { id rating100 o_counter }`;
 
 export function createHostMetadataBoundary(
   api: HostDataApi,
@@ -40,6 +42,32 @@ export function createHostMetadataBoundary(
       ? cache.release.bind(cache)
       : undefined;
   if (!release) return undefined;
+  function synchronize(fields: MetadataFields) {
+    const id = cache?.identify({ __typename: "Image", id: fields.id });
+    if (!cache || !id) return;
+    const hasRating = fields.rating100 !== undefined;
+    const hasCount = fields.o_counter !== undefined;
+    if (!hasRating && !hasCount) return;
+    const fragment =
+      hasRating && hasCount
+        ? metadataFragment
+        : hasRating
+          ? ratingFragment
+          : countFragment;
+    const previous = cache.readFragment<MetadataFields>({ id, fragment });
+    if (
+      previous &&
+      (!hasRating || previous.rating100 === fields.rating100) &&
+      (!hasCount || previous.o_counter === fields.o_counter)
+    )
+      return;
+    cache.writeFragment({
+      id,
+      fragment,
+      data: { __typename: "Image", ...fields },
+    });
+    release?.(id);
+  }
   const refreshQueries = refetchQueries;
   function refresh(count: boolean) {
     const roots = count
@@ -123,19 +151,17 @@ export function createHostMetadataBoundary(
       return result.data.findImage;
     },
     synchronize(fields, invalidate) {
-      const id = cache.identify({ __typename: "Image", id: fields.id });
-      if (!id) return;
-      cache.writeFragment({
-        id,
-        fragment: ratingFragment,
-        data: {
-          __typename: "Image",
-          id: fields.id,
-          rating100: fields.rating100,
+      synchronize(fields);
+      if (invalidate) refresh(false);
+    },
+    synchronizeMany(images) {
+      // A page becomes visible to host watchers only after all accepted fields
+      // have been synchronized. Mutation invalidation remains immediate.
+      cache.batch({
+        update() {
+          for (const fields of images) synchronize(fields);
         },
       });
-      release(id);
-      if (invalidate) refresh(false);
     },
     oCount: {
       async write(id, operation, signal) {
@@ -182,14 +208,7 @@ export function createHostMetadataBoundary(
         return result.data.findImage;
       },
       synchronize(fields, invalidate) {
-        const id = cache.identify({ __typename: "Image", id: fields.id });
-        if (!id) return;
-        cache.writeFragment({
-          id,
-          fragment: countFragment,
-          data: { __typename: "Image", ...fields },
-        });
-        release(id);
+        synchronize(fields);
         if (invalidate) refresh(true);
       },
     },

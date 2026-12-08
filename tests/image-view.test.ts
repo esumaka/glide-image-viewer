@@ -14,6 +14,40 @@ import {
   type ViewerImage,
 } from "../src/viewer-session";
 
+it("does not rewrite image styles when the displayed pose is unchanged", () => {
+  const node = document.createElement("img");
+  const target = createBrowserImageDisplayTarget(node);
+  let writes = 0;
+  Object.defineProperty(node, "style", {
+    configurable: true,
+    value: new Proxy(
+      { removeProperty: vi.fn() },
+      {
+        set(target, property, value) {
+          writes++;
+          return Reflect.set(target, property, value);
+        },
+      },
+    ),
+  });
+  const pose: ImagePresentation = {
+    width: 640,
+    height: 480,
+    zoom: 1,
+    rotation: 0,
+    offset: { x: 0, y: 0 },
+  };
+  target.render(pose);
+  const firstWrites = writes;
+  expect(firstWrites).toBeGreaterThan(0);
+  createBrowserImageDisplayTarget(node).render({
+    ...pose,
+    offset: { ...pose.offset },
+  });
+
+  expect(writes).toBe(firstWrites);
+});
+
 const image = (id: string, width: number, height: number): ViewerImage => ({
   id,
   paths: { thumbnail: `/thumbnail/${id}`, image: `/original/${id}` },

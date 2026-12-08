@@ -14,6 +14,11 @@ export function createBrowserLease(
     document.location.origin,
   ).href;
   const preferenceKey = `glide-image-viewer:preferences:${instance}`;
+  const readViewport = () => ({
+    width: document.defaultView?.innerWidth ?? 0,
+    height: document.defaultView?.innerHeight ?? 0,
+  });
+  let viewport: ReturnType<typeof readViewport> | null = null;
   return {
     preferences: {
       read: () =>
@@ -31,10 +36,7 @@ export function createBrowserLease(
     },
     video: createBrowserVideoBoundary(document),
     download: createBrowserDownloadBoundary(document),
-    viewport: () => ({
-      width: document.defaultView?.innerWidth ?? 0,
-      height: document.defaultView?.innerHeight ?? 0,
-    }),
+    viewport: () => viewport ?? readViewport(),
     acquire(session) {
       const body = document.body;
       if (
@@ -49,6 +51,10 @@ export function createBrowserLease(
       const overflow = body.style.getPropertyValue("overflow");
       const priority = body.style.getPropertyPriority("overflow");
       const window = document.defaultView;
+      const resize = () => {
+        viewport = readViewport();
+      };
+      resize();
       const url = new URL(window.location.href);
       const previousState = window.history.state;
       const token = window.crypto.randomUUID();
@@ -183,6 +189,8 @@ export function createBrowserLease(
       const release = (reason: CloseReason = "unmount") => {
         if (released) return;
         released = true;
+        window.removeEventListener("resize", resize, true);
+        viewport = null;
         for (const name of ["keydown", "keypress", "keyup"] as const)
           document.removeEventListener(name, onKey, true);
         window.removeEventListener("popstate", onPopState, true);
@@ -226,6 +234,7 @@ export function createBrowserLease(
         clearMarker();
       };
       try {
+        window.addEventListener("resize", resize, true);
         window.history.pushState(
           { ...window.history.state, [historyKey]: token },
           "",

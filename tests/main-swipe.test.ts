@@ -1,4 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
+import {
+  type FilmstripFrame,
+  type FilmstripTransition,
+  filmstripItems,
+} from "../src/filmstrip-layout";
 import type { ImageMotionBoundary } from "../src/image-motion";
 import {
   createViewerController,
@@ -10,7 +15,7 @@ afterEach(() => {
   for (const session of sessions.splice(0)) session.close("unmount");
   vi.useRealTimers();
 });
-async function open(totalCount = 4) {
+async function open(totalCount = 4, widths?: readonly number[]) {
   let time = 0;
   let sequence = 0;
   let reduced = false;
@@ -57,7 +62,11 @@ async function open(totalCount = 4) {
         id: String(index + 1),
         paths: { thumbnail: `/t/${index}`, image: `/o/${index}` },
         visual_files: [
-          { __typename: "ImageFile" as const, width: 800, height: 600 },
+          {
+            __typename: "ImageFile" as const,
+            width: widths?.[index] ?? 800,
+            height: 600,
+          },
         ],
       })),
     },
@@ -104,6 +113,62 @@ async function open(totalCount = 4) {
     },
   };
 }
+
+it.each([
+  { native: false, widths: [1200, 450, 600, 900], direction: 1 },
+  { native: true, widths: [1200, 450, 600, 900], direction: 1 },
+  { native: false, widths: [1200, 450, 600, 900], direction: -1 },
+  { native: true, widths: [1200, 450, 600, 900], direction: -1 },
+])("keeps each thumbnail's own expansion after a main swipe commits: $native, $direction", async ({
+  native,
+  widths,
+  direction,
+}) => {
+  const run = await open(4, widths);
+  if (direction < 0) run.session.dispatch({ type: "next", source: "keyboard" });
+  let frame: FilmstripFrame | undefined;
+  let plan: FilmstripTransition | undefined;
+  run.session.attachFilmstripDisplay({
+    render(value) {
+      frame = value;
+    },
+    animate: native
+      ? (value) => {
+          plan = value;
+          return { currentTime: () => 0, cancel() {} };
+        }
+      : undefined,
+  });
+  if (native)
+    run.session.attachMainSwipeDisplay({
+      render() {},
+      animate() {
+        return { currentTime: () => 0, cancel() {} };
+      },
+    });
+  const start = direction > 0 ? 300 : 100;
+  const end = start - direction * 200;
+  run.pointer("pointerdown", start);
+  run.at(200);
+  run.pointer("pointermove", end);
+  run.frame(200);
+  run.at(300);
+  run.pointer("pointerup", end);
+  expect(run.session.getSnapshot().position).toBe(direction > 0 ? 2 : 1);
+  run.frame(340);
+  const poses = native
+    ? plan?.frames.map((value) => value.pose)
+    : [frame?.pose];
+  expect(poses?.length).toBeGreaterThan(0);
+  for (const pose of poses ?? []) {
+    if (!pose) throw new Error("Filmstrip pose was not presented");
+    for (const shape of pose.shapes) {
+      const ratio = (widths[shape.position - 1] ?? 450) / 600;
+      const expansion = 46 * (Math.max(0.75, Math.min(16 / 9, ratio)) - 0.75);
+      expect(shape.expansion).toBeCloseTo(expansion * shape.weight);
+    }
+  }
+});
 
 it("commits one main-image swipe at release while the shared track continues settling", async () => {
   const run = await open();
@@ -346,7 +411,7 @@ it("samples native takeover at its current time and invalidates the replaced com
   const completions: Array<() => void> = [];
   run.session.attachFilmstripDisplay({
     render() {},
-    animateProgress() {
+    animate() {
       return { currentTime: () => 100, cancel() {} };
     },
   });
@@ -380,7 +445,7 @@ it("directly repositions a two-image filmstrip only when the swipe crosses a rea
   let items: readonly import("../src/filmstrip").FilmstripItem[] = [];
   run.session.attachFilmstripDisplay({
     render: (value) => {
-      items = value;
+      items = filmstripItems(value);
     },
   });
   const initial = items.map((item) => ({ ...item }));
@@ -509,7 +574,7 @@ it("retains the actually visible panels when rapid takeover targets run ahead of
   let thumbnails: readonly import("../src/filmstrip").FilmstripItem[] = [];
   run.session.attachFilmstripDisplay({
     render: (value) => {
-      thumbnails = value;
+      thumbnails = filmstripItems(value);
     },
   });
   for (let gesture = 0; gesture < 40; gesture++) {

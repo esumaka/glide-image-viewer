@@ -2,11 +2,91 @@ import * as React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { type FilmstripFrame, filmstripItems } from "../src/filmstrip-layout";
 import { createBrowserFilmstripDisplay } from "../src/host/filmstrip";
 import { createFilmstripUI } from "../src/ui/filmstrip";
 import { createViewerController } from "../src/viewer-session";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+it("updates selection and late thumbnails without committing the React strip shell", async () => {
+  const Filmstrip = createFilmstripUI(React);
+  const pending = new Map<string, (response: Response) => void>();
+  const session = createViewerController({
+    acquire: () => () => {},
+    thumbnail: {
+      request: (url) => new Promise((resolve) => pending.set(url, resolve)),
+      decode: async () => ({
+        url: "data:image/test,ready",
+        width: 160,
+        height: 90,
+        release() {},
+      }),
+    },
+  }).open(
+    {
+      listId: "strip-shell",
+      generation: 1,
+      kind: "images",
+      totalCount: 30,
+      variables: { filter: { page: 1, per_page: 50 }, image_filter: {} },
+      images: Array.from({ length: 30 }, (_, i) => ({
+        id: String(i + 1),
+        paths: { thumbnail: `/thumb/${i + 1}` },
+      })),
+    },
+    "10",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  session.dispatch({
+    type: "measure-canvas",
+    width: 800,
+    height: 600,
+    source: "layout",
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const commits = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        <React.Profiler id="filmstrip" onRender={commits}>
+          <Filmstrip session={session} locale="en" />
+        </React.Profiler>,
+      ),
+    );
+    commits.mockClear();
+    for (const deltaY of [80, 160, -80])
+      await act(async () => {
+        session.handleFilmstripInput({
+          type: "wheel",
+          deltaX: 0,
+          deltaY,
+          deltaMode: 0,
+        });
+      });
+    await act(async () => {
+      pending.get("/thumb/12")?.(new Response(new Uint8Array([1])));
+      await Promise.resolve();
+    });
+    await vi.waitFor(() =>
+      expect(
+        container
+          .querySelector('[data-position="12"] img')
+          ?.getAttribute("src"),
+      ).toBe("data:image/test,ready"),
+    );
+    expect(
+      container
+        .querySelector('[aria-current="true"]')
+        ?.getAttribute("data-position"),
+    ).toBe("12");
+    expect(commits).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    session.close("unmount");
+  }
+});
 
 it("offers localized filmstrip selection through the same viewer session", async () => {
   const Filmstrip = createFilmstripUI(React);
@@ -352,6 +432,10 @@ it.each([
         ),
       );
       const running = animations.filter((animation) => !animation.cancelled);
+      const tabOrder = [...container.querySelectorAll("button")].map((node) =>
+        Number(node.dataset.position),
+      );
+      expect(tabOrder).toEqual([...tabOrder].sort((a, b) => a - b));
       maximumNodes = Math.max(
         maximumNodes,
         container.querySelectorAll("button").length,
@@ -365,8 +449,8 @@ it.each([
         item.node?.matches(".glide-filmstrip-item"),
       );
       expect(local.length).toBeLessThanOrEqual(2);
-      // One track, at most three ordinary runs, and three effects per local shape.
-      expect(running.length).toBeLessThanOrEqual(1 + 3 + 2 * 3);
+      // One common track, up to three block groups, and a tail plus three effects per shape.
+      expect(running.length).toBeLessThanOrEqual(1 + 3 + 2 * 4);
       expect(animations.length).toBeLessThanOrEqual(maximumNodes + 5);
       if (index === 30) warmCreated = animations.length;
       if (index > 30) expect(animations.length).toBe(warmCreated);
@@ -492,7 +576,7 @@ it.each([
   const root = createRoot(container);
   const Filmstrip = createFilmstripUI(React);
   const x = (transform: string) =>
-    Number(transform.match(/^translate3d\(([-\d.]+)px/)?.[1]);
+    Number(transform.match(/^translate(?:3d)?\(([-\d.]+)px/)?.[1] ?? 0);
   try {
     await vi.waitFor(() =>
       expect(session.getSnapshot().media.dimensions).toEqual({
@@ -591,24 +675,25 @@ it("keeps shared thumbnail movement in spacing bands through animation handoff",
     value: { supports: () => true },
   });
   const browser = createBrowserFilmstripDisplay();
-  const from: import("../src/filmstrip").FilmstripItem[] = Array.from(
-    { length: 12 },
-    (_, index) => ({
-      position: index + 1,
-      imageId: String(index + 1),
+  const layout = {
+    center: 22.25,
+    height: 44.5 / 0.75,
+    gap: 5.5,
+    lift: 8,
+    items: Array.from({ length: 12 }, (_, i) => ({
+      position: i + 1,
+      imageId: String(i + 1),
       title: null,
-      x: index * 50,
-      y: 0,
-      width: 44.5,
-      fullWidth: 44.5,
-      opacity: 0.65,
-    }),
-  );
-  const to = from.map((item) => ({ ...item, x: item.x + 50 }));
+      fullWidth: 80,
+    })),
+  };
+  const from: FilmstripFrame = { layout, pose: { position: 1, shapes: [] } };
+  const to: FilmstripFrame = { layout, pose: { position: 0, shapes: [] } };
   try {
     browser.track(track);
+    browser.display.render(from);
     browser.update(
-      from.map((item) => ({
+      layout.items.map((item) => ({
         position: item.position,
         label: String(item.position),
         title: "",
@@ -618,57 +703,74 @@ it("keeps shared thumbnail movement in spacing bands through animation handoff",
       () => {},
     );
     browser.display.render(from);
-    const animateProgress = browser.display.animateProgress;
-    if (!animateProgress)
-      throw new Error("Progress filmstrip animations are unavailable");
-    const animation = animateProgress(
-      [
-        { offset: 0, items: from },
-        { offset: 1, items: to },
-      ],
+    const animation = browser.display.animate?.(
       {
+        layout,
+        frames: [
+          { offset: 0, pose: from.pose },
+          { offset: 1, pose: to.pose },
+        ],
         duration: 350,
-        low: 0,
-        high: 1,
         easing: "linear(0, 1)",
-        sample: (time) => ({ position: time, velocity: 1 }),
       },
       () => {},
     );
     if (!animation) throw new Error("Shared filmstrip animation is missing");
     const trackEffect = animations.find((entry) => entry.node === track);
-    expect(trackEffect?.frames.map((frame) => frame.transform)).toEqual([
-      "translate3d(0.000000px, 0.000000px, 0)",
-      "translate3d(0.000000px, 0.000000px, 0)",
+    expect(trackEffect?.frames).toEqual([
+      { transform: "translate3d(-50.000000px, 0.000000px, 0)", offset: 0 },
+      { transform: "translate3d(0.000000px, 0.000000px, 0)", offset: 1 },
     ]);
-    expect(
-      animations.some(
-        (entry) =>
-          entry.node instanceof HTMLElement &&
-          entry.node.className === "glide-filmstrip-spacing" &&
-          entry.frames.some(
-            (frame) =>
-              Number(
-                String(frame.transform).match(/^translate3d\(([-\d.]+)/)?.[1],
-              ) === 50,
-          ),
-      ),
-    ).toBe(true);
+    expect(animations).toHaveLength(1);
 
-    browser.display.render(to);
     animation.cancel();
+    browser.display.render(to);
     const globalX = (position: number) => {
       const button = track.querySelector<HTMLElement>(
         `[data-position="${position}"]`,
       );
       if (!button) throw new Error(`Thumbnail ${position} is missing`);
-      const band = button.parentElement;
+
       const value = (transform: string) =>
-        Number(transform.match(/^translate3d\(([-\d.]+)px/)?.[1] ?? 0);
-      return value(band?.style.transform ?? "") + value(button.style.transform);
+        Number(transform.match(/^translate(?:3d)?\(([-\d.]+)px/)?.[1] ?? 0);
+      let result = 0;
+      for (
+        let node: HTMLElement | null = button;
+        node;
+        node = node.parentElement
+      ) {
+        result += value(node.style.transform);
+        if (node === track) break;
+      }
+      return result;
     };
-    for (const item of to)
+    for (const item of filmstripItems(to))
       expect(globalX(item.position)).toBeCloseTo(item.x, 5);
+    const parents = new Map(
+      [...track.querySelectorAll("button")].map((node) => [
+        node,
+        node.parentElement,
+      ]),
+    );
+    const expanded = {
+      position: 0,
+      shapes: [{ position: 5, expansion: 35.5, weight: 1 }],
+    };
+    const next = browser.display.animate?.(
+      {
+        layout,
+        frames: [
+          { offset: 0, pose: to.pose },
+          { offset: 1, pose: expanded },
+        ],
+        duration: 350,
+        easing: "linear",
+      },
+      () => {},
+    );
+    for (const [node, parent] of parents)
+      expect(node.parentElement).toBe(parent);
+    next?.cancel();
   } finally {
     browser.track(null);
     if (originalAnimate)

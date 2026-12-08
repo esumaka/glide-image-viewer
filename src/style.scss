@@ -25,10 +25,11 @@
   .glide-information-content { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
   .glide-information-header { padding: 16px 18px 14px; flex-shrink: 0; border-bottom: 1px solid rgba(255, 255, 255, .08); }
   .glide-information-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
-  .glide-information-title { display: flex; flex: 1; align-items: baseline; min-width: 0; overflow-wrap: anywhere; color: #fff; font-size: 15px; font-weight: 600; line-height: 1.45; text-decoration: none; transition: color .15s ease; }
-  .glide-title-label { flex: 1; min-width: 0; position: relative; overflow: hidden; word-break: break-word; }
-  .glide-title-measure { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; }
-  .glide-information-title > svg { flex: none; margin-left: 4px; color: rgba(255, 255, 255, .45); transition: color .15s ease; }
+  .glide-information-title { display: block; flex: 1; align-items: baseline; min-width: 0; overflow-wrap: anywhere; color: #fff; font-size: 15px; font-weight: 600; line-height: 1.45; text-decoration: none; transition: color .15s ease; }
+  .glide-title-label { display: block; min-width: 0; position: relative; overflow: hidden; word-break: break-word; }
+  .glide-title-measure { display: block; position: absolute; top: 0; left: 0; contain: strict; visibility: hidden; pointer-events: none; }
+  .glide-title-tail { white-space: nowrap; }
+  .glide-title-tail > svg { display: inline-block; vertical-align: -2px; margin-left: 4px; color: rgba(255, 255, 255, .45); transition: color .15s ease; }
   .glide-tool-btn.glide-information-close { width: 28px; height: 28px; min-width: 28px; color: rgba(255, 255, 255, .6); transition: background-color .15s ease, color .15s ease; }
   .glide-tool-btn.glide-information-close:active { transform: none; background: transparent; }
   .glide-information-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; min-height: 28px; }
@@ -221,7 +222,7 @@
   @keyframes glide-jump-in { from { opacity: 0; transform: translate3d(0, -6px, 0) scale(.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
   .glide-main-canvas { touch-action: none; cursor: grab; user-select: none; }
   .glide-main-canvas:active { cursor: grabbing; }
-  .glide-main-media { pointer-events: none; }
+  .glide-main-media, .glide-main-preview { pointer-events: none; }
   .glide-main-page { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .glide-video-host, .glide-video-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
   .glide-video-overlay { z-index: 4; }
@@ -262,7 +263,7 @@
     .glide-tool-btn:hover:not(:disabled), .glide-tool-scale:hover:not(:disabled), .glide-counter:hover:not(:disabled) { background: rgba(255, 255, 255, .16); color: #fff; }
     .glide-tool-btn.active:hover:not(:disabled), .glide-counter.active:hover:not(:disabled) { background: rgba(100, 181, 246, .45); color: #fff; }
     .glide-jump-button:hover { background: rgba(100, 181, 246, .48); color: #fff; }
-    .glide-information-title:hover, .glide-information-title:hover > svg { color: #64b5f6; }
+    .glide-information-title:hover, .glide-information-title:hover .glide-title-tail > svg { color: #64b5f6; }
     .glide-tool-btn.glide-information-close:hover { background: rgba(255, 255, 255, .15); color: #fff; }
     .glide-o-count-trigger:hover:not(:disabled), .glide-o-count-more:hover:not(:disabled) { background: rgba(255, 255, 255, .08); color: #fff; }
     .glide-o-count-action:hover:not(:disabled) { background: rgba(255, 255, 255, .14); color: #fff; }
@@ -313,7 +314,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .glide-information-title, .glide-information-title > svg, .glide-tool-btn.glide-information-close, .glide-rating-star, .glide-rating-edit, .glide-entity-link, .glide-tag, .glide-menu-item-left > svg, .glide-stepper-button, .glide-stepper-value, .glide-jump-panel, .glide-jump-button, .glide-nav-icon { transition: none; }
+    .glide-information-title, .glide-title-tail > svg, .glide-tool-btn.glide-information-close, .glide-rating-star, .glide-rating-edit, .glide-entity-link, .glide-tag, .glide-menu-item-left > svg, .glide-stepper-button, .glide-stepper-value, .glide-jump-panel, .glide-jump-button, .glide-nav-icon { transition: none; }
     .glide-top-toolbar-wrapper, .glide-nav-zone, .glide-tool-btn, .glide-tool-scale, .glide-menu-item, .glide-menu-arrow, .glide-counter, .glide-action-indicator { transition: none; }
     .glide-jump-panel, .glide-menu-panel, .glide-submenu { animation: none; }
   }

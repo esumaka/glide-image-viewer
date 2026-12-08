@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { filmstripItems, sampleFilmstrip } from "../src/filmstrip-layout";
 import {
   createViewerController,
   type EntrySnapshot,
@@ -15,6 +16,110 @@ const entry: EntrySnapshot = {
     paths: {},
   })),
 };
+
+it("preserves final positions and wrap notices when a wheel event spans several complete rounds", () => {
+  for (const start of [1, 3, 10]) {
+    for (const steps of [-31, -20, -10, -9, -1, 1, 9, 10, 20, 31]) {
+      const session = createViewerController({ acquire: () => () => {} }).open(
+        entry,
+        String(start),
+      ).session;
+      if (!session) throw new Error("Session did not open");
+      session.dispatch({
+        type: "measure-canvas",
+        width: 800,
+        height: 600,
+        source: "layout",
+      });
+      let position = start;
+      let notice: "wrap-start" | "wrap-end" | null = null;
+      const direction = Math.sign(steps);
+      for (let i = 0; i < Math.abs(steps); i++) {
+        position += direction;
+        notice =
+          position > 10 ? "wrap-start" : position < 1 ? "wrap-end" : null;
+        if (position > 10) position = 1;
+        if (position < 1) position = 10;
+      }
+      try {
+        session.handleFilmstripInput({
+          type: "wheel",
+          deltaX: 0,
+          deltaY: steps * 80,
+          deltaMode: 0,
+        });
+        expect(session.getSnapshot().position).toBe(position);
+        expect(session.getSnapshot().notice).toBe(notice);
+      } finally {
+        session.close("unmount");
+      }
+    }
+  }
+});
+
+it("requests only the final image and visible neighbors when one wheel event crosses uncached records", async () => {
+  const image = vi.fn(async (id: string) => ({
+    id,
+    paths: { thumbnail: null },
+    title: id,
+    code: null,
+    date: null,
+    photographer: null,
+    details: null,
+    urls: [],
+    rating100: null,
+    o_counter: 0,
+    visual_files: [],
+    performers: [],
+    galleries: [],
+    studio: null,
+    tags: [],
+  }));
+  const session = createViewerController({
+    acquire: () => () => {},
+    data: { image, page: async () => ({ totalCount: 100, images: [] }) },
+  }).open(
+    {
+      ...entry,
+      totalCount: 100,
+      variables: { ...entry.variables, filter: { page: 1, per_page: 100 } },
+      images: Array.from({ length: 100 }, (_, i) => ({
+        id: String(i + 1),
+        paths: {},
+      })),
+    },
+    "40",
+  ).session;
+  if (!session) throw new Error("Session did not open");
+  try {
+    session.dispatch({
+      type: "measure-canvas",
+      width: 100,
+      height: 600,
+      source: "layout",
+    });
+    await vi.waitFor(() =>
+      expect(session.getSnapshot().resources.dataRequests).toBe(0),
+    );
+    image.mockClear();
+    session.handleFilmstripInput({
+      type: "wheel",
+      deltaX: 0,
+      deltaY: 640,
+      deltaMode: 0,
+    });
+    expect(session.getSnapshot().position).toBe(48);
+    await vi.waitFor(() =>
+      expect(session.getSnapshot().resources.dataRequests).toBe(0),
+    );
+    const requested = image.mock.calls.map((call) => call[0]);
+    expect(requested).toContain("48");
+    expect(requested).not.toContain("42");
+    expect(requested).not.toContain("43");
+  } finally {
+    session.close("unmount");
+  }
+});
 
 it("advances one image for a mouse wheel notch and accumulates continuous trackpad CSS pixels", () => {
   const session = createViewerController({ acquire: () => () => {} }).open(
@@ -317,8 +422,13 @@ it("retargets wheel selections from the displayed shape without starting a main-
   let cancellations = 0;
   session.attachFilmstripDisplay({
     render() {},
-    animate(from) {
-      starts.push(from);
+    animate(transition) {
+      starts.push(
+        filmstripItems({
+          layout: transition.layout,
+          pose: sampleFilmstrip(transition, 0),
+        }),
+      );
       return {
         currentTime: () => 100,
         cancel() {

@@ -18,7 +18,7 @@ export type FilmstripInput =
 export function createFilmstripInput(options: {
   readonly width: () => number;
   readonly pauseOriginals: (paused: boolean) => void;
-  readonly select: (direction: "next" | "previous") => void;
+  readonly select: (direction: "next" | "previous", steps: number) => void;
   readonly boundary?: ImageMotionBoundary;
   readonly stride: () => number;
   readonly beginTouch: () => number;
@@ -42,8 +42,11 @@ export function createFilmstripInput(options: {
   } | null = null;
   const now = () => options.boundary?.now() ?? Date.now();
   const resume = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => options.pauseOriginals(false), 251);
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      options.pauseOriginals(false);
+    }, 251);
   };
   return {
     active: () => pointer !== null,
@@ -56,7 +59,8 @@ export function createFilmstripInput(options: {
       }
     },
     dispose() {
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
       remainder = 0;
       pointer = null;
     },
@@ -84,7 +88,8 @@ export function createFilmstripInput(options: {
         if (event.type === "pointerdown") {
           if (pointer) return "ignored";
           remainder = 0;
-          clearTimeout(timer);
+          if (timer !== undefined) clearTimeout(timer);
+          timer = undefined;
           const coordinate = options.holdTouch();
           pointer = {
             id: event.pointerId,
@@ -174,8 +179,9 @@ export function createFilmstripInput(options: {
         steps = Math.trunc(remainder / 80);
         remainder -= steps * 80;
       }
-      for (let index = 0; index < Math.abs(steps); index++)
-        options.select(steps > 0 ? "next" : "previous");
+      if (!Number.isSafeInteger(steps)) return "invalid";
+      if (steps)
+        options.select(steps > 0 ? "next" : "previous", Math.abs(steps));
       return "accepted";
     },
   };

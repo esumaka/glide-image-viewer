@@ -1,4 +1,5 @@
 import { readImageDimensions } from "./image-dimensions";
+import type { ImageMotionBoundary } from "./image-motion";
 import {
   createNativeVideo,
   type VideoBoundary,
@@ -6,23 +7,34 @@ import {
 } from "./native-video";
 import type { ViewerImage } from "./viewer-session";
 
-export interface DecodedThumbnail {
+export interface PreparedImage {
   readonly url: string;
   readonly width: number;
   readonly height: number;
+  /** Opaque originals may be rasterized asynchronously over a ready preview. */
+  readonly decoding?: "deferred";
   release(): void;
 }
 
 export interface ThumbnailBoundary {
   request(url: string, signal: AbortSignal): Promise<Response>;
-  decode(blob: Blob, signal: AbortSignal): Promise<DecodedThumbnail>;
+  decode(
+    blob: Blob,
+    signal: AbortSignal,
+    cachedUrl?: string,
+  ): Promise<PreparedImage>;
+  prepareOriginal?(
+    blob: Blob,
+    signal: AbortSignal,
+    cachedUrl?: string,
+  ): Promise<PreparedImage>;
 }
 
 type ResourceStatus = "unavailable" | "loading" | "ready" | "failed";
 export interface MediaLoadSnapshot {
   readonly status: ResourceStatus;
   readonly download: "idle" | "loading" | "ready" | "failed";
-  readonly decode: "idle" | "loading" | "ready" | "failed";
+  readonly decode: "idle" | "loading" | "ready" | "deferred" | "failed";
   readonly retrying: boolean;
   readonly failure: "download" | "decode" | "timeout" | "budget" | null;
 }
@@ -30,6 +42,8 @@ export interface MediaSnapshot {
   readonly video: VideoSnapshot;
   readonly status: ResourceStatus;
   readonly url: string | null;
+  /** Undefined needs no underlay; null uses the placeholder while rasterizing. */
+  readonly fallbackUrl: string | null | undefined;
   readonly display: "placeholder" | "thumbnail" | "original";
   readonly kind: "unknown" | "image" | "gif" | "video" | "no-file";
   readonly dimensions: {
@@ -43,6 +57,7 @@ export interface MediaSnapshot {
   readonly mainImages: readonly {
     readonly imageId: string;
     readonly url: string | null;
+    readonly fallbackUrl: string | null | undefined;
     readonly width: number;
     readonly height: number;
   }[];
@@ -70,6 +85,32 @@ export interface MediaSnapshot {
   };
 }
 
+interface MediaDemand {
+  readonly current: ViewerImage | null;
+  readonly thumbnails: readonly { image: ViewerImage; distance: number }[];
+  readonly originals: readonly { image: ViewerImage; distance: number }[];
+  readonly cachedImages: readonly ViewerImage[];
+}
+
+function sameDemand(previous: MediaDemand | undefined, next: MediaDemand) {
+  return (
+    previous?.current === next.current &&
+    (["thumbnails", "originals"] as const).every(
+      (type) =>
+        previous[type].length === next[type].length &&
+        previous[type].every(
+          (entry, index) =>
+            entry.image === next[type][index]?.image &&
+            entry.distance === next[type][index]?.distance,
+        ),
+    ) &&
+    previous.cachedImages.length === next.cachedImages.length &&
+    previous.cachedImages.every(
+      (image, index) => image === next.cachedImages[index],
+    )
+  );
+}
+
 interface Resource {
   readonly key: string;
   readonly type: "thumbnail" | "original";
@@ -83,10 +124,11 @@ interface Resource {
   resumeDecode?: (granted: boolean) => void;
   url: string | null;
   state: MediaLoadSnapshot;
-  content: DecodedThumbnail | null;
+  content: PreparedImage | null;
   bytes: number;
   decodedBytes: number;
   blob: Blob | null;
+  cachedUrl?: string;
   abort: AbortController | null;
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -136,6 +178,7 @@ function dimensions(width?: number, height?: number) {
 export function createMediaResources(
   boundary?: ThumbnailBoundary,
   videoBoundary?: VideoBoundary,
+  frames?: Pick<ImageMotionBoundary, "requestFrame" | "cancelFrame">,
 ) {
   const listeners = new Set<() => void>();
   const resources = new Map<string, Resource>();
@@ -147,8 +190,22 @@ export function createMediaResources(
   let stopped = false;
   let disposed = false;
   let originalsPaused = false;
+  let filmstripActive = false;
+  let progressTimer: ReturnType<typeof setTimeout> | undefined;
+  let progressDirty = false;
+  let notificationFrame: number | undefined;
+  let thumbnailItems: MediaSnapshot["thumbnails"] = Object.freeze([]);
   const video = createNativeVideo(videoBoundary, publish);
   let snapshot = state();
+  let snapshotDirty = false;
+  let lastDemand: MediaDemand | undefined;
+  function readSnapshot() {
+    if (snapshotDirty) {
+      snapshotDirty = false;
+      snapshot = state();
+    }
+    return snapshot;
+  }
   let pumping = false;
   let activeOriginalDecodes = 0;
   let useOrder = 0;
@@ -172,6 +229,27 @@ export function createMediaResources(
       dimensions(original?.content?.width, original?.content?.height);
     const originalContent = originalsPaused ? null : original?.content;
     const content = originalContent ?? thumbnail?.content ?? null;
+    const nextThumbnails = [...thumbnails]
+      .filter(([, r]) => r.demanded)
+      .map(([imageId, r]) =>
+        Object.freeze({
+          imageId,
+          url: r.content?.url ?? null,
+          status: r.state.status,
+        }),
+      );
+    if (
+      nextThumbnails.length !== thumbnailItems.length ||
+      nextThumbnails.some((item, index) => {
+        const previous = thumbnailItems[index];
+        return (
+          item.imageId !== previous?.imageId ||
+          item.url !== previous?.url ||
+          item.status !== previous?.status
+        );
+      })
+    )
+      thumbnailItems = Object.freeze(nextThumbnails);
     return Object.freeze({
       video: video.getSnapshot(),
       status: content
@@ -182,6 +260,10 @@ export function createMediaResources(
             ? "failed"
             : "unavailable",
       url: content?.url ?? null,
+      fallbackUrl:
+        originalContent?.decoding === "deferred"
+          ? (thumbnail?.content?.url ?? null)
+          : undefined,
       display: originalContent
         ? "original"
         : thumbnail?.content
@@ -210,6 +292,10 @@ export function createMediaResources(
                   {
                     imageId,
                     url: content.url,
+                    fallbackUrl:
+                      content.decoding === "deferred"
+                        ? (thumbnail?.content?.url ?? null)
+                        : undefined,
                     width: content.width,
                     height: content.height,
                   },
@@ -218,17 +304,7 @@ export function createMediaResources(
           },
         ),
       ),
-      thumbnails: Object.freeze(
-        [...thumbnails]
-          .filter(([, r]) => r.demanded)
-          .map(([imageId, r]) =>
-            Object.freeze({
-              imageId,
-              url: r.content?.url ?? null,
-              status: r.state.status,
-            }),
-          ),
-      ),
+      thumbnails: thumbnailItems,
       resources: Object.freeze({
         activeVideoPlayers: video.getSnapshot().active ? 1 : 0,
         thumbnailBytes: total("thumbnail", "bytes"),
@@ -277,12 +353,45 @@ export function createMediaResources(
         ? 1
         : 2 + r.distance;
   }
-  function publish() {
-    snapshot = state();
+  function cancelNotification() {
+    if (notificationFrame !== undefined) frames?.cancelFrame(notificationFrame);
+    notificationFrame = undefined;
+  }
+  function notify() {
+    readSnapshot();
+    cancelNotification();
     for (const listener of listeners) listener();
   }
+  function publish(changed?: Resource) {
+    progressDirty = false;
+    snapshotDirty = true;
+    // Accounting and cancellation remain synchronous. Only background presentation
+    // waits for a frame; current loading must be observable before request/decode.
+    if (frames && changed && !changed.imageIds.has(image?.id ?? "")) {
+      notificationFrame ??= frames.requestFrame(() => {
+        notificationFrame = undefined;
+        if (!disposed && !stopped) notify();
+      });
+    } else notify();
+  }
+  function cancelProgress() {
+    cancelNotification();
+    if (progressTimer !== undefined) clearTimeout(progressTimer);
+    progressTimer = undefined;
+    progressDirty = false;
+  }
+  function publishProgress() {
+    if (disposed || stopped) return;
+    progressDirty = true;
+    if (progressTimer !== undefined) return;
+    progressTimer = setTimeout(() => {
+      progressTimer = undefined;
+      if (progressDirty && !disposed && !stopped) publish();
+    }, 100);
+  }
   function release(current: Resource) {
-    clearTimeout(current.timer);
+    if (current.timer !== undefined) clearTimeout(current.timer);
+    current.timer = undefined;
     current.abort?.abort();
     current.abort = null;
     current.resumeDecode?.(false);
@@ -292,6 +401,7 @@ export function createMediaResources(
     current.bytes = 0;
     current.decodedBytes = 0;
     current.blob = null;
+    current.cachedUrl = undefined;
     current.state = idle();
     current.phase = null;
   }
@@ -345,7 +455,13 @@ export function createMediaResources(
       const limit = type === "thumbnail" ? 4 : 2;
       while (count(type, "download") < limit) {
         const next = [...resources.values()]
-          .filter((r) => r.type === type && r.demanded && r.phase === "queued")
+          .filter(
+            (r) =>
+              r.type === type &&
+              r.demanded &&
+              r.phase === "queued" &&
+              (type !== "thumbnail" || !filmstripActive || r.priority < 2),
+          )
           .sort((a, b) => a.priority - b.priority)[0];
         if (!next || disposed || stopped) break;
         const currentOriginal = image ? originals.get(image.id) : undefined;
@@ -371,7 +487,10 @@ export function createMediaResources(
         const next = [...resources.values()]
           .filter(
             (r) =>
-              r.type === type && r.demanded && r.phase === "waiting-decode",
+              r.type === type &&
+              r.demanded &&
+              r.phase === "waiting-decode" &&
+              (type !== "thumbnail" || !filmstripActive || r.priority < 2),
           )
           .sort((a, b) => a.priority - b.priority)[0];
         if (!next || disposed || stopped) break;
@@ -404,16 +523,25 @@ export function createMediaResources(
       if (!current.blob) current.bytes = 0;
       if (!current.content) current.decodedBytes = 0;
       current.phase = null;
-      publish();
+      publish(current);
     };
-    const watch = () => {
-      clearTimeout(current.timer);
-      current.timer = setTimeout(() => {
-        if (!valid()) return;
+    let lastProgress = Date.now();
+    const checkTimeout = () => {
+      current.timer = undefined;
+      if (!valid()) return;
+      const remaining = 30_000 - (Date.now() - lastProgress);
+      if (remaining > 0) {
+        current.timer = setTimeout(checkTimeout, remaining);
+      } else {
         fail("timeout");
         abort.abort();
         pump();
-      }, 30_000);
+        publish(current);
+      }
+    };
+    const watch = () => {
+      lastProgress = Date.now();
+      current.timer ??= setTimeout(checkTimeout, 30_000);
     };
     current.state = Object.freeze({
       status: "loading",
@@ -422,7 +550,7 @@ export function createMediaResources(
       retrying,
       failure: null,
     });
-    publish();
+    publish(current);
     if (!valid()) return;
     watch();
     try {
@@ -439,7 +567,7 @@ export function createMediaResources(
           void reader.cancel().catch(() => {});
         };
         abort.signal.addEventListener("abort", cancelReader, { once: true });
-        const chunks: ArrayBuffer[] = [];
+        const chunks: BlobPart[] = [];
         let header = new Uint8Array(0);
         let size = 0;
         try {
@@ -457,7 +585,7 @@ export function createMediaResources(
                 "The thumbnail exceeds its download budget.",
               );
             }
-            chunks.push(Uint8Array.from(value).buffer);
+            chunks.push(value);
             if (header.length < 256 * 1024) {
               const next = new Uint8Array(
                 Math.min(256 * 1024, header.length + value.length),
@@ -470,7 +598,7 @@ export function createMediaResources(
               header = next;
             }
             current.bytes = size;
-            publish();
+            publishProgress();
             if (value.byteLength) watch();
           }
         } finally {
@@ -497,13 +625,25 @@ export function createMediaResources(
           type:
             response.headers.get("content-type") ?? "application/octet-stream",
         });
+        // Reuse immutable HTTP bytes in the browser image cache instead of
+        // encoding a second, unrelated data URL. Other responses keep the blob.
+        const cacheControl = response.headers.get("cache-control") ?? "";
+        const directives = cacheControl.toLowerCase().split(/\s*,\s*/);
+        const maxAge = directives.find((value) => value.startsWith("max-age="));
+        current.cachedUrl =
+          directives.includes("immutable") &&
+          !directives.includes("no-store") &&
+          !directives.some((value) => /^no-cache(?:=|$)/.test(value)) &&
+          Number(maxAge?.slice("max-age=".length)) >
+            Math.max(0, Number(response.headers.get("age") ?? 0))
+            ? response.url || undefined
+            : undefined;
         chunks.length = 0;
         current.state = Object.freeze({
           ...current.state,
           download: "ready",
           decode: "loading",
         });
-        publish();
       }
       if (!valid()) return;
       if (current.estimate) {
@@ -513,22 +653,32 @@ export function createMediaResources(
           );
         current.decodedBytes = current.estimate;
       }
-      clearTimeout(current.timer);
+      if (current.timer !== undefined) clearTimeout(current.timer);
+      current.timer = undefined;
       current.phase = "waiting-decode";
       let wake!: (granted: boolean) => void;
       const granted = await new Promise<boolean>((resolve) => {
         wake = resolve;
         current.resumeDecode = resolve;
         pump();
-        publish();
+        publish(current);
       });
       ownsDecodePermit = granted && current.type === "original";
       if (current.resumeDecode === wake) current.resumeDecode = undefined;
       if (!valid()) return;
       watch();
-      publish();
-      if (!valid()) return;
-      const content = await boundary.decode(current.blob, abort.signal);
+      const content =
+        current.type === "original" && boundary.prepareOriginal
+          ? await boundary.prepareOriginal(
+              current.blob,
+              abort.signal,
+              current.cachedUrl,
+            )
+          : await boundary.decode(
+              current.blob,
+              abort.signal,
+              current.cachedUrl,
+            );
       const estimate = content.width * content.height * 4;
       const validDimensions = dimensions(content.width, content.height);
       const fits =
@@ -551,22 +701,21 @@ export function createMediaResources(
       current.state = Object.freeze({
         status: "ready",
         download: "ready",
-        decode: "ready",
+        decode: content.decoding ?? "ready",
         retrying: false,
         failure: null,
       });
       current.phase = null;
-      publish();
     } catch (error) {
       if (valid()) fail(error instanceof BudgetExceeded ? "budget" : undefined);
     } finally {
       if (ownsDecodePermit) activeOriginalDecodes--;
       if (current.abort === abort) {
-        clearTimeout(current.timer);
+        if (current.timer !== undefined) clearTimeout(current.timer);
         current.timer = undefined;
       }
       pump();
-      if (!disposed && !stopped) publish();
+      if (!disposed && !stopped) publish(current);
     }
   }
   return {
@@ -581,13 +730,13 @@ export function createMediaResources(
       if (
         stopped ||
         disposed ||
-        snapshot.kind !== "video" ||
+        readSnapshot().kind !== "video" ||
         !image?.paths.image
       )
         return "ignored";
       return video.start(image.paths.image);
     },
-    getSnapshot: () => snapshot,
+    getSnapshot: readSnapshot,
     setVisibleMedia(imageIds: readonly string[]): "accepted" | "ignored" {
       if (disposed || stopped) return "ignored";
       const next = new Set(imageIds.filter((id) => thumbnails.has(id)));
@@ -605,6 +754,12 @@ export function createMediaResources(
       pump();
       publish();
       return "accepted";
+    },
+    setFilmstripActive(active: boolean) {
+      if (disposed || stopped || filmstripActive === active) return;
+      filmstripActive = active;
+      // Keep in-flight work. Only defer starting offscreen work until input settles.
+      if (!active) pump();
     },
     setOriginalsPaused(paused: boolean): "accepted" | "ignored" {
       if (disposed || stopped || originalsPaused === paused) return "ignored";
@@ -625,13 +780,10 @@ export function createMediaResources(
         listeners.delete(listener);
       };
     },
-    setDemand(demand: {
-      current: ViewerImage | null;
-      thumbnails: readonly { image: ViewerImage; distance: number }[];
-      originals: readonly { image: ViewerImage; distance: number }[];
-      cachedImages: readonly ViewerImage[];
-    }) {
-      if (disposed || stopped) return;
+    setDemand(demand: MediaDemand) {
+      if (disposed || stopped || sameDemand(lastDemand, demand)) return;
+      // Store before notifying: observers can synchronously reenter the manager.
+      lastDemand = demand;
       const changed = image?.id !== demand.current?.id;
       if (
         changed ||
@@ -743,6 +895,7 @@ export function createMediaResources(
       readonly thumbnailIds: readonly string[];
     }) {
       stopped = true;
+      cancelProgress();
       video.stop();
       for (const current of resources.values()) {
         if (retained) {
@@ -756,7 +909,8 @@ export function createMediaResources(
             continue;
           }
         }
-        clearTimeout(current.timer);
+        if (current.timer !== undefined) clearTimeout(current.timer);
+        current.timer = undefined;
         current.abort?.abort();
         current.resumeDecode?.(false);
         current.resumeDecode = undefined;
@@ -768,6 +922,7 @@ export function createMediaResources(
         }
         current.phase = null;
       }
+      snapshotDirty = false;
       snapshot = state();
     },
     retry(target: "thumbnail" | "original" | "failed"): "accepted" | "ignored" {
@@ -798,6 +953,7 @@ export function createMediaResources(
     dispose() {
       if (disposed) return;
       disposed = true;
+      cancelProgress();
       video.stop();
       for (const r of resources.values()) release(r);
       resources.clear();
@@ -805,6 +961,8 @@ export function createMediaResources(
       originals.clear();
       files.clear();
       image = null;
+      lastDemand = undefined;
+      snapshotDirty = false;
       snapshot = state();
       listeners.clear();
     },

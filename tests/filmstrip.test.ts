@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { filmstripItems, sampleFilmstrip } from "../src/filmstrip-layout";
 import {
   createViewerController,
   type EntrySnapshot,
@@ -46,7 +47,7 @@ it("retires older interrupted shapes while the entering and exiting thumbnails k
   });
   session.attachFilmstripDisplay({
     render: (items) => {
-      painted = items;
+      painted = filmstripItems(items);
     },
   });
   try {
@@ -203,7 +204,7 @@ it("continues a 350ms filmstrip selection from the last painted shape without br
   let painted: readonly { position: number; width: number; y: number }[] = [];
   session.attachFilmstripDisplay({
     render: (items) => {
-      painted = items;
+      painted = filmstripItems(items);
     },
   });
   session.dispatch({
@@ -398,8 +399,14 @@ it("samples native filmstrip time on takeover and rejects late completion after 
   });
   session.attachFilmstripDisplay({
     render() {},
-    animate: (from, _to, finish) => {
-      transitions.push({ from, finish });
+    animate: (transition, finish) => {
+      transitions.push({
+        from: filmstripItems({
+          layout: transition.layout,
+          pose: sampleFilmstrip(transition, 0),
+        }),
+        finish,
+      });
       return {
         currentTime: () => time,
         cancel: () => {
@@ -464,7 +471,7 @@ it("stops hidden filmstrip motion, restores the current item, and settles reduce
     let painted: readonly import("../src/filmstrip").FilmstripItem[] = [];
     session.attachFilmstripDisplay({
       render: (items) => {
-        painted = items;
+        painted = filmstripItems(items);
       },
     });
     session.dispatch({

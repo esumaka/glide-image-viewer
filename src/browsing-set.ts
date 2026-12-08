@@ -42,6 +42,7 @@ export type BrowsingSetCommand =
   | {
       readonly type: "next" | "previous";
       readonly source: "button" | "keyboard" | "wheel";
+      readonly steps?: number;
     }
   | {
       readonly type: "jump";
@@ -248,17 +249,19 @@ export function createBrowsingSet(
     for (const listener of listeners) listener();
   }
   function notify(notice: BrowsingSetSnapshot["notice"]) {
-    clearTimeout(noticeTimer);
+    if (noticeTimer !== undefined) clearTimeout(noticeTimer);
+    noticeTimer = undefined;
     snapshot = Object.freeze({ ...snapshot, notice });
     if (notice)
       noticeTimer = setTimeout(() => {
+        noticeTimer = undefined;
         snapshot = Object.freeze({ ...snapshot, notice: null });
         publish();
       }, 1500);
   }
   function cancel(key: string, request: DataRequest) {
     requests.delete(key);
-    clearTimeout(request.timer);
+    if (request.timer !== undefined) clearTimeout(request.timer);
     request.abort.abort();
     request.read?.release();
   }
@@ -305,6 +308,7 @@ export function createBrowsingSet(
     value: ViewerImage,
     order: number,
     read?: MetadataRead,
+    synchronized?: MetadataFields[],
   ) {
     const previous = records.get(at);
     if (previous?.image && previous.image.id !== value.id) return;
@@ -324,7 +328,7 @@ export function createBrowsingSet(
             versions[key] = order;
           }
         }
-        merged.paths = paths;
+        merged.paths = Object.freeze(paths);
       } else if ((versions[field] ?? 0) <= order) {
         merged[field] = incoming;
         versions[field] = order;
@@ -333,17 +337,17 @@ export function createBrowsingSet(
       }
     }
     records.set(at, {
-      image: readonlyCopy(merged as unknown as ViewerImage),
+      // Incoming fields and retained descendants are already immutable.
+      image: Object.freeze(merged as unknown as ViewerImage),
       status: previous?.status === "unavailable" ? "unavailable" : "ready",
       version: Math.max(previous?.version ?? 0, order),
       fieldVersions: versions,
     });
-    if (read && Object.keys(accepted).length)
-      writes?.synchronizeRead({
-        id: value.id,
-        paths: {},
-        ...accepted,
-      });
+    if (read && Object.keys(accepted).length) {
+      const fields = { id: value.id, ...accepted };
+      if (synchronized) synchronized.push(fields);
+      else writes?.synchronizeReads([fields]);
+    }
   }
   function ensureAt(at: number) {
     if (
@@ -512,10 +516,13 @@ export function createBrowsingSet(
           response.images.length > 50
         )
           throw new Error("The image page response is invalid.");
+        const synchronized: MetadataFields[] = [];
         response.images.forEach((value, index) => {
           const at = (request.page - 1) * 50 + index + 1;
-          if (at <= response.totalCount) merge(at, value, order, request.read);
+          if (at <= response.totalCount)
+            merge(at, value, order, request.read, synchronized);
         });
+        writes?.synchronizeReads(synchronized);
         const previousPosition = position;
         acceptTotal(response.totalCount, order, request);
         followup =
@@ -546,7 +553,7 @@ export function createBrowsingSet(
       if (valid()) markFailed(request);
     } finally {
       if (requests.get(key) === request) {
-        clearTimeout(request.timer);
+        if (request.timer !== undefined) clearTimeout(request.timer);
         requests.delete(key);
         cancelOutsideRange();
         if (followup) ensureAt(position);
@@ -584,12 +591,16 @@ export function createBrowsingSet(
       ensure();
     },
     getMediaDemand() {
+      const neighbors = browsingWindow(position, snapshot.totalCount, 25);
+      const neighborPositions = new Set(neighbors);
       const at = (radius: number) =>
         (position > snapshot.totalCount &&
         snapshot.image &&
         snapshot.totalCount > 0
           ? [position]
-          : browsingWindow(position, snapshot.totalCount, radius)
+          : radius === 25
+            ? neighbors
+            : browsingWindow(position, snapshot.totalCount, radius)
         ).flatMap((at, distance) => {
           const record = records.get(at);
           return record?.image && record.status !== "unavailable"
@@ -605,12 +616,7 @@ export function createBrowsingSet(
         thumbnails: [
           ...at(25),
           ...visiblePositions
-            .filter(
-              (value) =>
-                !browsingWindow(position, snapshot.totalCount, 25).includes(
-                  value,
-                ),
-            )
+            .filter((value) => !neighborPositions.has(value))
             .flatMap((value) => {
               const record = records.get(value);
               return record?.image && record.status !== "unavailable"
@@ -643,9 +649,9 @@ export function createBrowsingSet(
     },
     start: ensure,
     requireMetadata(required: boolean) {
+      if (metadataRequired === required) return;
       metadataRequired = required;
       ensure();
-      publish();
     },
     stop,
     subscribe(listener: () => void) {
@@ -666,7 +672,6 @@ export function createBrowsingSet(
           status: failed.status === "failed" ? "retrying" : failed.status,
         });
         ensure();
-        publish();
         return "accepted";
       }
       if (command.type === "retry-data") {
@@ -676,14 +681,23 @@ export function createBrowsingSet(
         ensure();
         return "accepted";
       }
+      const steps = command.type === "jump" ? 1 : (command.steps ?? 1);
+      if (!Number.isSafeInteger(steps) || steps < 1) return "invalid";
+      const total = snapshot.totalCount;
+      const direction = command.type === "next" ? 1 : -1;
+      // Compute the position before the final step without loading intermediate images.
+      // Preserve the notice produced by repeated single steps, including wraparound.
+      const initial =
+        position > total ? (direction > 0 ? 0 : total + 1) : position;
+      const previous =
+        steps === 1 || !total
+          ? initial
+          : ((((initial - 1 + direction * ((steps - 1) % total)) % total) +
+              total) %
+              total) +
+            1;
       const target =
-        command.type === "jump"
-          ? command.position
-          : position > snapshot.totalCount
-            ? command.type === "next"
-              ? 1
-              : snapshot.totalCount
-            : position + (command.type === "next" ? 1 : -1);
+        command.type === "jump" ? command.position : previous + direction;
       if (
         command.type === "jump" &&
         (!Number.isSafeInteger(target) ||
@@ -722,8 +736,6 @@ export function createBrowsingSet(
       }
       snapshot = Object.freeze({ ...snapshot, image: cached?.image ?? null });
       ensure();
-      pump();
-      publish();
       return "accepted";
     },
     dispose() {

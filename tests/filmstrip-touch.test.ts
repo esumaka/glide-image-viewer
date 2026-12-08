@@ -1,6 +1,11 @@
 import { expect, it, vi } from "vitest";
 import type { FilmstripDisplayTarget, FilmstripItem } from "../src/filmstrip";
 import {
+  filmstripItem,
+  filmstripItems,
+  sampleFilmstrip,
+} from "../src/filmstrip-layout";
+import {
   createViewerController,
   type EntrySnapshot,
   type ImageDataBoundary,
@@ -130,7 +135,7 @@ function open(reduced = false, data?: ImageDataBoundary) {
   let rendered: readonly FilmstripItem[] = [];
   session.attachFilmstripDisplay({
     render: (items) => {
-      rendered = items;
+      rendered = filmstripItems(items);
     },
   });
   return {
@@ -436,7 +441,7 @@ it("uses the browser inertia clock for native takeover and discards its cancelle
   let completion: (() => void) | undefined;
   run.session.attachFilmstripDisplay({
     render() {},
-    animateProgress(_frames, _trajectory, finish) {
+    animate(_transition, finish) {
       started = true;
       completion = finish;
       return {
@@ -521,18 +526,26 @@ it("takes the currently displayed native shrink shape when a control surface con
   let duration = 0;
   let time = 0;
   let displayed: readonly FilmstripItem[] = [];
-  const animateProgress: NonNullable<
-    FilmstripDisplayTarget["animateProgress"]
-  > = (_frames, trajectory, _done, itemAt) => {
+  const animateProgress: NonNullable<FilmstripDisplayTarget["animate"]> = (
+    trajectory,
+  ) => {
+    if (trajectory.easing !== "linear")
+      throw new Error("Only inertia uses the native test clock");
     duration = trajectory.duration;
-    sample = itemAt;
+    sample = (position, offset) =>
+      filmstripItem(trajectory.layout, sampleFilmstrip(trajectory, offset), {
+        position,
+        imageId: String(position),
+        title: null,
+        fullWidth: (56 * 16) / 9,
+      });
     return { currentTime: () => time, cancel() {} };
   };
   run.session.attachFilmstripDisplay({
     render(items) {
-      displayed = items;
+      displayed = filmstripItems(items);
     },
-    animateProgress,
+    animate: animateProgress,
   });
   try {
     run.pointer("pointerdown", 0);
@@ -566,9 +579,9 @@ it("continues shrinking from the visible native shape after a fresh touch freeze
   let displayed: readonly FilmstripItem[] = [];
   run.session.attachFilmstripDisplay({
     render(items) {
-      displayed = items;
+      displayed = filmstripItems(items);
     },
-    animateProgress() {
+    animate() {
       return { currentTime: () => time, cancel() {} };
     },
   });

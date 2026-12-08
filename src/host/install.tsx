@@ -13,6 +13,7 @@ import { createFilmstripUI } from "../ui/filmstrip";
 import { createImageControls, imageViewFeedback } from "../ui/image-controls";
 import { createInformationPanel } from "../ui/information-panel";
 import { messagesFor } from "../ui/messages";
+import { createPresentationSnapshot } from "../ui/session-snapshot";
 import {
   type BrowserLease,
   createViewerController,
@@ -35,6 +36,7 @@ import type {
 import { createHostMetadataBoundary } from "./writes";
 
 const installation = Symbol.for("glide-image-viewer.installation");
+const placeholderUrl = `data:image/svg+xml,${encodeURIComponent(placeholderSvg)}`;
 type Controller = ReturnType<typeof createViewerController>;
 type InstalledApi = StashPluginApi & { [installation]?: Controller };
 
@@ -267,9 +269,13 @@ export function installImageViewer(
   }
 
   function Viewer({ session }: { session: ViewerSession }) {
+    const getPresentation = React.useMemo(
+      () => createPresentationSnapshot(session, "viewer"),
+      [session],
+    );
     const snapshot = React.useSyncExternalStore(
       session.subscribe,
-      session.getSnapshot,
+      getPresentation,
     );
     const { locale } = api.libraries.Intl.useIntl();
     const messages = messagesFor(locale);
@@ -296,6 +302,7 @@ export function installImageViewer(
         );
     }, [session]);
     const imageDisplay = React.useRef<HTMLImageElement>(null);
+    const imagePreview = React.useRef<HTMLImageElement>(null);
     const swipeDisplay = React.useMemo(createBrowserMainSwipeDisplay, [
       session,
     ]);
@@ -317,9 +324,18 @@ export function installImageViewer(
     React.useLayoutEffect(() => {
       if (empty || !imageDisplay.current) return;
       return session.attachImageDisplay(
-        createBrowserImageDisplayTarget(imageDisplay.current),
+        createBrowserImageDisplayTarget(
+          imageDisplay.current,
+          imagePreview.current,
+        ),
       );
-    }, [session, empty, snapshot.mainSwipe.coordinate]);
+    }, [
+      session,
+      empty,
+      snapshot.mainSwipe.coordinate,
+      snapshot.image?.id,
+      snapshot.media.fallbackUrl,
+    ]);
     React.useLayoutEffect(() => {
       const node = canvas.current;
       if (!node) return;
@@ -430,7 +446,29 @@ export function installImageViewer(
                     item.coordinate !== snapshot.mainSwipe.coordinate
                   }
                 >
+                  {item.fallbackUrl !== undefined ? (
+                    <img
+                      key={`preview-${item.imageId}`}
+                      ref={
+                        item.coordinate === snapshot.mainSwipe.coordinate
+                          ? imagePreview
+                          : (node) => {
+                              if (node)
+                                createBrowserImageDisplayTarget(node).render(
+                                  item.pose,
+                                );
+                            }
+                      }
+                      className="glide-main-preview"
+                      src={item.fallbackUrl ?? placeholderUrl}
+                      alt=""
+                      aria-hidden="true"
+                      draggable={false}
+                    />
+                  ) : null}
                   <img
+                    key={`image-${item.imageId}`}
+                    decoding="async"
                     ref={
                       item.coordinate === snapshot.mainSwipe.coordinate
                         ? imageDisplay
@@ -442,10 +480,7 @@ export function installImageViewer(
                           }
                     }
                     className={`glide-main-media${item.url ? "" : " glide-placeholder"}`}
-                    src={
-                      item.url ??
-                      `data:image/svg+xml,${encodeURIComponent(placeholderSvg)}`
-                    }
+                    src={item.url ?? placeholderUrl}
                     alt={item.title || messages.unavailable}
                     draggable={false}
                   />

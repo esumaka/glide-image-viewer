@@ -1,93 +1,82 @@
-import type { FilmstripDisplayTarget, FilmstripItem } from "../filmstrip";
+import type { FilmstripAnimation, FilmstripDisplayTarget } from "../filmstrip";
+import type {
+  FilmstripFrame,
+  FilmstripLayout,
+  FilmstripPose,
+  FilmstripTransition,
+} from "../filmstrip-layout";
 
-type Frames = Parameters<
-  NonNullable<FilmstripDisplayTarget["animateProgress"]>
->[0];
+type Presentation = {
+  position: number;
+  label: string;
+  title: string;
+  selected: boolean;
+  url: string;
+};
 type Tile = {
   node: HTMLButtonElement;
-  window: HTMLElement;
+  crop: HTMLDivElement;
   image: HTMLImageElement;
-  x: number;
+  width: number;
+  presentation?: Presentation;
 };
-
-const translate = (x: number, y = 0) =>
+type Block = { node: HTMLDivElement; slots: HTMLDivElement[] };
+type Style = Record<string, string>;
+const blockSize = 8;
+const blockOf = (position: number) => Math.floor((position - 1) / blockSize);
+const slotOf = (position: number) => (position - 1) % blockSize;
+const translateTrack = (x: number, y = 0) =>
   `translate3d(${x.toFixed(6)}px, ${y.toFixed(6)}px, 0)`;
 
-/** Shared spacing bands move tiles together; only local shapes own tile effects. */
+const translate = (x: number, y = 0) =>
+  Math.abs(x) < 1e-7 && Math.abs(y) < 1e-7
+    ? "none"
+    : `translate(${x.toFixed(6)}px, ${y.toFixed(6)}px)`;
+
+/** Fixed blocks inherit expansion through tails, as in the motion prototype. */
 export function createBrowserFilmstripDisplay() {
-  const tiles = new Map<number, Tile>();
-  const written = new WeakMap<HTMLElement, Map<string, string>>();
-  const writeStyle = (
-    node: HTMLElement,
-    values: Readonly<Record<string, string | undefined>>,
-  ) => {
-    let previous = written.get(node);
-    if (!previous) {
-      previous = new Map();
-      written.set(node, previous);
-    }
-    // Compare generated values: CSSOM normalizes transform numbers and units.
-    for (const [property, value] of Object.entries(values)) {
-      if (value === undefined || previous.get(property) === value) continue;
-      node.style.setProperty(property, value);
-      previous.set(property, value);
-    }
-  };
-  // Reuse a bounded high-water pool across interruptions and window changes.
-  // Idle effects have no target, so they cannot retain retired thumbnail DOM.
-  const available = new Set<Animation>();
-  const release = (animation: Animation) => {
-    if (available.has(animation)) return;
-    animation.onfinish = null;
-    animation.cancel();
-    const effect = animation.effect as KeyframeEffect | null;
-    if (effect) effect.target = null;
-    available.add(animation);
-  };
-  const startEffect = (
-    node: HTMLElement,
-    frames: Keyframe[],
-    timing: OptionalEffectTiming,
-    startTime: number | CSSNumericValue | null,
-  ) => {
-    let animation = available.values().next().value;
-    if (animation) {
-      available.delete(animation);
-    }
-    try {
-      if (animation) {
-        const effect = animation.effect as KeyframeEffect;
-        effect.target = node;
-        effect.setKeyframes(frames);
-        effect.updateTiming(timing);
-        animation.play();
-      } else animation = node.animate(frames, timing);
-      animation.startTime = startTime;
-      return animation;
-    } catch (error) {
-      if (animation) release(animation);
-      throw error;
-    }
-  };
   let track: HTMLDivElement | null = null;
-  let rendered = new Map<number, FilmstripItem>();
-  const trackX = 0;
-  let active: {
-    effects: Map<number, Animation[]>;
-    clock: Animation;
-    start(position: number, tile: Tile): Animation[];
-    cancel(): void;
-    fail(): void;
-  } | null = null;
-  const bands = new Map<HTMLDivElement, { origin: number }>();
-  const insert = (
+  let spacing: HTMLDivElement | null = null;
+  let frame: FilmstripFrame | null = null;
+  let prepared: FilmstripLayout | null = null;
+  let anchor = 0;
+  const blocks = new Map<number, Block>();
+  let blockVersion = 0;
+  let connectedVersion = -1;
+  let metadata = new Map<number, FilmstripLayout["items"][number]>();
+  const tiles = new Map<number, Tile>();
+  const groups: HTMLDivElement[] = [];
+  let cuts: number[] = [];
+  let shaped = new Set<number>();
+  let presentation: readonly Presentation[] = [];
+  let select: (position: number) => void = () => {};
+  const written = new WeakMap<HTMLElement, Map<string, string>>();
+  const write = (node: HTMLElement, style: Style) => {
+    let cache = written.get(node);
+    if (!cache) {
+      cache = new Map();
+      written.set(node, cache);
+    }
+    for (const [key, value] of Object.entries(style))
+      if (cache.get(key) !== value) {
+        node.style.setProperty(key, value);
+        cache.set(key, value);
+      }
+  };
+  const container = () => {
+    if (!track) throw new Error("Filmstrip track is unavailable.");
+    const node = track.ownerDocument.createElement("div");
+    node.className = "glide-filmstrip-spacing";
+    return node;
+  };
+  const move = (
     parent: HTMLElement,
     node: HTMLElement,
-    next: Element | null,
+    next: Element | null = null,
   ) => {
     if (node.parentElement === parent && node.nextElementSibling === next)
       return;
-    const focused = node.ownerDocument.activeElement;
+    const focus = node.ownerDocument.activeElement;
     if (
       node.isConnected &&
       parent.isConnected &&
@@ -97,451 +86,438 @@ export function createBrowserFilmstripDisplay() {
       parent.moveBefore(node, next);
     else parent.insertBefore(node, next);
     if (
-      focused instanceof HTMLElement &&
-      focused.isConnected &&
-      focused !== node.ownerDocument.activeElement &&
-      node.contains(focused)
+      focus instanceof HTMLElement &&
+      focus.isConnected &&
+      node.contains(focus) &&
+      focus !== node.ownerDocument.activeElement
     )
-      focused.focus({ preventScroll: true });
+      focus.focus({ preventScroll: true });
   };
-  const move = (node: HTMLElement, parent: HTMLElement) => {
-    if (node.parentElement === parent) return;
-    const position = Number(node.dataset.position);
-    const next = [...parent.children].find(
-      (child) => Number((child as HTMLElement).dataset.position) > position,
-    );
-    insert(parent, node, next ?? null);
-  };
-  const order = () => {
-    if (!track) return;
-    const firstPosition = (node: Element) =>
-      Number(
-        (node.matches("button") ? node : node.firstElementChild)?.getAttribute(
-          "data-position",
-        ),
-      );
-    const ordered = [...track.children]
-      .filter((node) => node.matches("button") || node.childElementCount)
-      .sort((a, b) => firstPosition(a) - firstPosition(b));
-    for (let index = ordered.length - 1; index >= 0; index--) {
-      const node = ordered[index];
-      if (node instanceof HTMLElement)
-        insert(track, node, ordered[index + 1] ?? null);
+  const ensureBlock = (id: number) => {
+    let block = blocks.get(id);
+    if (block) return block;
+    const node = container();
+    node.dataset.block = String(id);
+    const slots = [node];
+    for (let i = 0; i < blockSize; i++) {
+      const tail = container();
+      slots[i]?.append(tail);
+      slots.push(tail);
     }
+    block = { node, slots };
+    blocks.set(id, block);
+    blockVersion++;
+    return block;
   };
-  const bandOrigin = (tile: Tile) =>
-    bands.get(tile.node.parentElement as HTMLDivElement)?.origin ?? 0;
-
-  const styles = (item: FilmstripItem, origin: number, fullWidth: number) => [
-    {
-      transform: translate(item.x - origin, item.y),
-      opacity: String(item.opacity),
-    },
-    { transform: translate(item.width - fullWidth) },
-    { transform: translate((fullWidth - item.width) / 2) },
-  ];
-  const size = (tile: Tile, fullWidth: number) => {
-    const width = `${fullWidth}px`;
-    if (tile.node.style.width !== width) tile.node.style.width = width;
+  const tail = (position: number) =>
+    ensureBlock(blockOf(position)).slots[slotOf(position) + 1];
+  // Rebuild only when an animated shape crosses an eight-position block boundary.
+  const connect = (keys: readonly number[]) => {
+    if (!track || !spacing) return;
+    const next = [...new Set(keys.map(blockOf))].sort((a, b) => a - b);
+    const changed =
+      next.length !== cuts.length || next.some((id, i) => id !== cuts[i]);
+    if (!changed && connectedVersion === blockVersion) return;
+    if (changed) {
+      for (const group of groups) move(spacing, group);
+      cuts = next;
+    }
+    while (groups.length <= cuts.length) {
+      const group = container();
+      spacing.append(group);
+      groups.push(group);
+    }
+    for (const id of cuts) ensureBlock(id);
+    const ordered = [...blocks].sort(([a], [b]) => a - b);
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const entry = ordered[i];
+      if (!entry) continue;
+      const [id, block] = entry;
+      const groupIndex = cuts.filter((cut) => cut < id).length;
+      const parent = groups[groupIndex];
+      if (!parent) continue;
+      const nextEntry = ordered[i + 1];
+      const sibling =
+        nextEntry &&
+        cuts.filter((cut) => cut < nextEntry[0]).length === groupIndex
+          ? nextEntry[1].node
+          : null;
+      move(parent, block.node, sibling);
+    }
+    for (const [i, id] of cuts.entries()) {
+      const parent = ensureBlock(id).slots[blockSize],
+        group = groups[i + 1];
+      if (parent && group) move(parent, group);
+    }
+    connectedVersion = blockVersion;
   };
-  const paint = (tile: Tile, item: FilmstripItem) => {
-    size(tile, item.fullWidth);
-    tile.x = item.x - trackX - bandOrigin(tile);
-    const values = styles(item, trackX + bandOrigin(tile), item.fullWidth);
-    for (const [index, node] of [tile.node, tile.window, tile.image].entries())
-      writeStyle(node, values[index] ?? {});
+  const available = new Set<Animation>();
+  const release = (animation: Animation) => {
+    animation.onfinish = null;
+    animation.cancel();
+    const effect = animation.effect as KeyframeEffect | null;
+    if (effect) effect.target = null;
+    available.add(animation);
   };
-  const animate = (
-    frames: Frames,
+  const start = (
+    node: HTMLElement,
+    frames: Keyframe[],
     timing: OptionalEffectTiming,
-    finish: () => void,
-    itemAt?: (position: number, offset: number) => FilmstripItem,
+    time: number | CSSNumericValue | null,
   ) => {
-    if (!track || !rendered.size)
-      throw new Error("Filmstrip track is unavailable.");
-    const samples = frames.map((frame) => ({
-      offset: frame.offset,
-      items: new Map(frame.items.map((item) => [item.position, item])),
-    }));
-    const sample = (position: number, index: number) => {
-      const frame = samples[index];
-      return (
-        frame &&
-        (itemAt?.(position, frame.offset) ??
-          frame.items.get(position) ??
-          rendered.get(position))
-      );
-    };
-    // Keep the track's transform fixed throughout the transition. Ordinary
-    // thumbnails receive their shared movement through spacing bands, so the
-    // end-of-animation handoff does not drop an ancestor translation first.
-    const origins = samples.map(() => trackX);
-    const effects = new Map<number, Animation[]>();
-    const spacing: {
-      movement: number[];
-      positions: number[];
-      node: HTMLDivElement;
-      animation: Animation | null;
-    }[] = [];
-    const clock = startEffect(
-      track,
-      origins.map((x, index) => ({
-        transform: translate(x),
-        offset: samples[index]?.offset,
-      })),
-      timing,
-      track.ownerDocument.timeline?.currentTime ?? null,
-    );
-    const movementAt = (position: number) => {
-      const values = samples.map((_, index) => sample(position, index));
-      const x = (values[0]?.x ?? 0) - (origins[0] ?? trackX);
-      return values.map(
-        (item, index) => (item?.x ?? 0) - (origins[index] ?? trackX) - x,
-      );
-    };
-    const sameMovement = (a: number[], b: number[]) =>
-      a.every((value, index) => Math.abs(value - (b[index] ?? 0)) < 0.00001);
-    const shapeAt = (position: number) => {
-      const first = sample(position, 0);
-      return samples.some((_, index) => {
-        const item = sample(position, index);
-        return (
-          item?.width !== first?.width ||
-          item?.y !== first?.y ||
-          item?.opacity !== first?.opacity
-        );
-      });
-    };
-    const createBand = (movement: number[], positions: number[]) => {
-      if (!track) throw new Error("Filmstrip track is unavailable.");
-      const unused = [...bands.keys()].filter(
-        (node) => !spacing.some((band) => band.node === node),
-      );
-      const score = (node: HTMLDivElement) =>
-        positions.reduce(
-          (count, position) =>
-            count + Number(tiles.get(position)?.node.parentElement === node),
-          0,
-        );
-      const node =
-        unused.sort((a, b) => score(b) - score(a))[0] ??
-        track.ownerDocument.createElement("div");
-      node.className = "glide-filmstrip-spacing";
-      if (node.parentElement !== track) track.append(node);
-      // Preserve existing local coordinates. Only nodes crossing a shape boundary move.
-      const retained = positions
-        .map((position) => ({
-          tile: tiles.get(position),
-          item: sample(position, 0),
-        }))
-        .find(({ tile, item }) => tile?.node.parentElement === node && item);
-      const origin =
-        retained?.tile && retained.item
-          ? retained.item.x - (origins[0] ?? trackX) - retained.tile.x
-          : 0;
-      bands.set(node, { origin });
-      writeStyle(node, { transform: translate(origin) });
-      const band = {
-        movement,
-        positions,
-        node,
-        animation: null as Animation | null,
-      };
-      spacing.push(band);
-      if (movement.some((value) => Math.abs(value) > 0.00001))
-        band.animation = startEffect(
-          node,
-          movement.map((value, index) => ({
-            transform: translate(origin + value),
-            offset: samples[index]?.offset,
-          })),
-          timing,
-          clock.startTime,
-        );
-      return band;
-    };
-    const start = (position: number, tile: Tile) => {
-      const values = samples.map((_, index) => sample(position, index));
-      const fullWidth = Math.max(...values.map((item) => item?.fullWidth ?? 0));
-      size(tile, fullWidth);
-      const animations: Animation[] = [];
-      effects.set(position, animations);
-      const initial = values[0];
-      const shape = shapeAt(position);
-      let band = spacing.find((candidate) =>
-        candidate.positions.includes(position),
-      );
-      if (!shape && !band) {
-        const movement = movementAt(position);
-        band =
-          spacing.find(
-            (candidate) =>
-              sameMovement(candidate.movement, movement) &&
-              candidate.positions.some((at) => Math.abs(at - position) === 1),
-          ) ?? createBand(movement, []);
-        band.positions.push(position);
-      }
-      const parent = shape ? track : band?.node;
-      if (!parent) throw new Error("Filmstrip movement group is unavailable.");
-      move(tile.node, parent);
-      if (initial) paint(tile, { ...initial, fullWidth });
-      // Ordinary tiles inherit their entire trajectory from a spacing parent.
-      if (!shape) return animations;
-      for (const [part, node] of [
-        tile.node,
-        tile.window,
-        tile.image,
-      ].entries()) {
-        const keyframes: Keyframe[] = values.map((item, index) => ({
-          ...(item
-            ? part === 0
-              ? {
-                  transform: translate(
-                    item.x - (origins[index] ?? trackX),
-                    item.y,
-                  ),
-                  opacity: String(item.opacity),
-                }
-              : styles(item, origins[index] ?? trackX, fullWidth)[part]
-            : {}),
-          offset: samples[index]?.offset,
-        }));
-        const first = keyframes[0];
-        if (
-          first &&
-          keyframes.every(
-            (frame) =>
-              frame.transform === first.transform &&
-              frame.opacity === first.opacity,
-          )
-        )
-          continue;
-        const animation = startEffect(node, keyframes, timing, clock.startTime);
-        animations.push(animation);
-      }
-      return animations;
-    };
+    let animation = available.values().next().value;
+    if (animation) available.delete(animation);
     try {
-      const plans: { movement: number[]; positions: number[] }[] = [];
-      for (const position of [...rendered.keys()].sort((a, b) => a - b)) {
-        if (shapeAt(position)) continue;
-        const movement = movementAt(position);
-        const previous = plans.at(-1);
-        if (
-          previous &&
-          previous.positions.at(-1) === position - 1 &&
-          sameMovement(previous.movement, movement)
-        )
-          previous.positions.push(position);
-        else plans.push({ movement, positions: [position] });
-      }
-      // Assign large runs first, so a new one-tile band cannot steal a stable run.
-      for (const plan of [...plans].sort(
-        (a, b) => b.positions.length - a.positions.length,
-      ))
-        createBand(plan.movement, plan.positions);
-      for (const [position, tile] of [...tiles].sort(([a], [b]) => a - b))
-        start(position, tile);
-      order();
-      let cancelled = false;
-      let recover: ((elapsed: number) => void) | undefined;
-      const running = {
-        effects,
-        clock,
-        start,
-        fail() {
-          const elapsed =
-            typeof clock.currentTime === "number" ? clock.currentTime : 0;
-          const callback = recover;
-          running.cancel();
-          callback?.(elapsed);
-        },
-        cancel() {
-          if (cancelled) return;
-          cancelled = true;
-          recover = undefined;
-          release(clock);
-          for (const animations of effects.values())
-            for (const animation of animations) release(animation);
-          for (const band of spacing)
-            if (band.animation) release(band.animation);
-          effects.clear();
-          if (active === running) {
-            active = null;
-            display.render([...rendered.values()]);
-          }
-        },
-      };
-      active = running;
-      clock.onfinish = () => {
-        if (clock.playState === "finished") finish();
-      };
-      return {
-        currentTime: () =>
-          typeof clock.currentTime === "number" ? clock.currentTime : 0,
-        cancel: running.cancel,
-        onFailure(callback: (elapsed: number) => void) {
-          recover = callback;
-        },
-      };
+      if (animation) {
+        const effect = animation.effect as KeyframeEffect;
+        effect.target = node;
+        effect.setKeyframes(frames);
+        effect.updateTiming(timing);
+        animation.play();
+      } else animation = node.animate(frames, timing);
+      animation.startTime = time;
+      return animation;
     } catch (error) {
-      release(clock);
-      for (const animations of effects.values())
-        for (const animation of animations) release(animation);
-      for (const band of spacing) if (band.animation) release(band.animation);
+      if (animation) release(animation);
       throw error;
     }
   };
-  const display: FilmstripDisplayTarget = {
-    render(items) {
-      rendered = new Map(items.map((item) => [item.position, item]));
-      // Native effects own presentation until takeover or completion.
-      if (active) return;
-      if (track) writeStyle(track, { transform: translate(trackX) });
-      // Commit each inherited offset once; settled/takeover renders keep ordinary
-      // local transforms stable instead of rewriting every tile after cancellation.
-      for (const [node, band] of bands) {
-        const tile = [...tiles.values()].find(
-          (tile) =>
-            tile.node.parentElement === node &&
-            rendered.has(Number(tile.node.dataset.position)),
-        );
-        const item = tile && rendered.get(Number(tile.node.dataset.position));
-        if (tile && item) {
-          band.origin = item.x - trackX - tile.x;
-          writeStyle(node, { transform: translate(band.origin) });
-        }
-      }
-      for (const [position, tile] of tiles) {
-        const item = rendered.get(position);
-        if (item) paint(tile, item);
-      }
-    },
-    animate(from, to, finish) {
-      return animate(
-        [
-          { offset: 0, items: from },
-          { offset: 1, items: to },
-        ],
+  let active: {
+    plan: FilmstripTransition;
+    effects: Map<HTMLElement, Animation>;
+    keys: number[];
+    time: number | CSSNumericValue | null;
+    recover?: (elapsed: number) => void;
+    cancel(): void;
+    fail(): void;
+  } | null = null;
+  const shape = (pose: FilmstripPose, position: number) =>
+    pose.shapes.find((item) => item.position === position);
+  const rootStyle = (pose: FilmstripPose): Style => ({
+    transform: translateTrack(
+      (anchor - pose.position) *
+        ((frame?.layout.height ?? 0) * 0.75 + (frame?.layout.gap ?? 0)),
+    ),
+  });
+  const spacingStyle = (pose: FilmstripPose): Style => ({
+    transform: translate(
+      (frame?.layout.center ?? 0) -
+        ((frame?.layout.height ?? 0) * 0.75) / 2 -
+        pose.shapes.reduce((sum, item) => sum + item.expansion, 0) / 2,
+    ),
+  });
+  const tileStyles = (
+    position: number,
+    tile: Tile,
+    pose: FilmstripPose,
+  ): Style[] => {
+    const layout = frame?.layout;
+    if (!layout) return [];
+    const value = shape(pose, position);
+    const hidden = Math.max(
+      0,
+      tile.width - layout.height * 0.75 - (value?.expansion ?? 0),
+    );
+    return [
+      {
+        transform: translate(
+          (position - anchor) * (layout.height * 0.75 + layout.gap),
+          -layout.lift * (value?.weight ?? 0),
+        ),
+        opacity: String(pose.muted ? 0.65 : 0.65 + 0.35 * (value?.weight ?? 0)),
+      },
+      { transform: translate(-hidden) },
+      { transform: translate(hidden / 2) },
+    ];
+  };
+  const paintTile = (position: number, tile: Tile, pose: FilmstripPose) => {
+    const styles = tileStyles(position, tile, pose);
+    for (const [i, node] of [tile.node, tile.crop, tile.image].entries())
+      write(node, styles[i] ?? {});
+  };
+  const paint = (pose: FilmstripPose) => {
+    if (!track || !spacing) return;
+    write(track, rootStyle(pose));
+    write(spacing, spacingStyle(pose));
+    for (const position of new Set([
+      ...shaped,
+      ...pose.shapes.map((s) => s.position),
+    ])) {
+      const offset = tail(position);
+      if (offset)
+        write(offset, {
+          transform: translate(shape(pose, position)?.expansion ?? 0),
+        });
+      const tile = tiles.get(position);
+      if (tile) paintTile(position, tile, pose);
+    }
+    shaped = new Set(pose.shapes.map((s) => s.position));
+  };
+  const addEffect = (
+    node: HTMLElement,
+    styles: Style[],
+    offsets: readonly number[],
+  ) => {
+    const state = active;
+    if (!state || state.effects.has(node)) return;
+    const first = styles[0];
+    if (!first) return;
+    write(node, first);
+    if (
+      styles.every((style) =>
+        Object.keys(first).every((key) => style[key] === first[key]),
+      )
+    )
+      return;
+    const frames = styles.map((style, i) => ({ ...style, offset: offsets[i] }));
+    state.effects.set(
+      node,
+      start(
+        node,
+        frames,
         {
-          duration: 350,
-          easing: "cubic-bezier(0.25, 0.13, 0.26, 0.98)",
+          duration: state.plan.duration,
+          easing: state.plan.easing,
           fill: "both",
         },
-        finish,
+        state.time,
+      ),
+    );
+  };
+  const animateTile = (position: number, tile: Tile) => {
+    if (!active || !active.keys.includes(position)) return;
+    const frames = active.plan.frames;
+    const values = frames.map((f) => tileStyles(position, tile, f.pose));
+    for (const [i, node] of [tile.node, tile.crop, tile.image].entries())
+      addEffect(
+        node,
+        values.map((styles) => styles[i] ?? {}),
+        frames.map((f) => f.offset),
       );
+  };
+  const prepare = () => {
+    if (!frame || !track || prepared === frame.layout) return;
+    const layout = frame.layout;
+    if (!prepared || (!active && Math.abs(frame.pose.position - anchor) > 1024))
+      anchor = Math.floor(frame.pose.position / 256) * 256;
+    prepared = layout;
+    metadata = new Map(layout.items.map((item) => [item.position, item]));
+    const retained = new Set(
+      layout.items.map((item) => blockOf(item.position)),
+    );
+    const keys = active?.keys ?? frame.pose.shapes.map((s) => s.position);
+    for (const key of keys) retained.add(blockOf(key));
+    for (const id of retained) ensureBlock(id);
+    // Unhook inherited groups before retiring a block that previously owned one.
+    if (spacing)
+      for (const group of groups)
+        if (
+          group.parentElement &&
+          group.parentElement !== spacing &&
+          ![...retained].some((id) => blocks.get(id)?.node.contains(group))
+        )
+          move(spacing, group);
+    for (const [id, block] of blocks)
+      if (!retained.has(id)) {
+        block.node.remove();
+        blocks.delete(id);
+        blockVersion++;
+      }
+    connect(keys);
+    for (const item of layout.items) {
+      const tile = tiles.get(item.position);
+      if (!tile) continue;
+      tile.width = item.fullWidth;
+      write(tile.node, { width: `${tile.width}px` });
+      if (!active?.keys.includes(item.position))
+        paintTile(item.position, tile, frame.pose);
+    }
+  };
+  const updateTiles = () => {
+    if (!track || !frame) return;
+    const wanted = new Set(presentation.map((item) => item.position));
+    for (const [position, tile] of tiles)
+      if (!wanted.has(position)) {
+        for (const node of [tile.node, tile.crop, tile.image]) {
+          const effect = active?.effects.get(node);
+          if (effect) {
+            release(effect);
+            active?.effects.delete(node);
+          }
+        }
+        tile.node.remove();
+        tiles.delete(position);
+      }
+    for (const item of presentation) {
+      const geometry = metadata.get(item.position);
+      if (!geometry) continue;
+      let tile = tiles.get(item.position);
+      if (!tile) {
+        const node = track.ownerDocument.createElement("button");
+        node.type = "button";
+        node.className = "glide-filmstrip-item";
+        node.dataset.position = String(item.position);
+        const crop = track.ownerDocument.createElement("div");
+        crop.className = "glide-filmstrip-window";
+        const image = track.ownerDocument.createElement("img");
+        image.alt = "";
+        image.draggable = false;
+        image.decoding = "async";
+        crop.append(image);
+        node.append(crop);
+        node.addEventListener("click", () => select(item.position));
+        tile = { node, crop, image, width: geometry.fullWidth };
+        tiles.set(item.position, tile);
+        const parent = ensureBlock(blockOf(item.position)).slots[
+          slotOf(item.position)
+        ];
+        if (parent) move(parent, node, parent.firstElementChild);
+        write(node, { width: `${tile.width}px` });
+        paintTile(item.position, tile, frame.pose);
+        try {
+          animateTile(item.position, tile);
+        } catch {
+          active?.fail();
+        }
+      }
+      const previous = tile.presentation;
+      if (previous?.label !== item.label)
+        tile.node.setAttribute("aria-label", item.label);
+      if (previous?.title !== item.title) tile.node.title = item.title;
+      if (previous?.selected !== item.selected) {
+        if (item.selected) tile.node.setAttribute("aria-current", "true");
+        else tile.node.removeAttribute("aria-current");
+      }
+      if (previous?.url !== item.url) tile.image.src = item.url;
+      tile.presentation = item;
+    }
+  };
+  const display: FilmstripDisplayTarget = {
+    render(next) {
+      // Keep the last bounded window for the shell's hide/close transition.
+      // Unmount releases it; showing the strip supplies a fresh layout.
+      if (!next.layout.items.length) {
+        active?.cancel();
+        return;
+      }
+      frame = next;
+      prepare();
+      if (!active) {
+        connect(next.pose.shapes.map((s) => s.position));
+        paint(next.pose);
+      }
     },
-    animateProgress(frames, spring, finish, itemAt) {
+    animate(plan, finish): FilmstripAnimation {
+      if (!track || !spacing || !frame)
+        throw new Error("Filmstrip track is unavailable.");
       if (
-        !track?.ownerDocument.defaultView?.CSS.supports(
+        plan.easing.startsWith("linear(") &&
+        !track.ownerDocument.defaultView?.CSS?.supports(
           "animation-timing-function",
-          spring.easing,
+          plan.easing,
         )
       )
-        throw new Error("linear() is unavailable.");
-      return animate(
-        frames,
-        { duration: spring.duration, easing: spring.easing, fill: "both" },
-        finish,
-        itemAt,
-      );
+        throw new Error("Linear easing is unavailable.");
+      active?.cancel();
+      const keys = [
+        ...new Set(
+          plan.frames.flatMap((f) => f.pose.shapes.map((s) => s.position)),
+        ),
+      ].sort((a, b) => a - b);
+      connect(keys);
+      const state: NonNullable<typeof active> = {
+        plan,
+        keys,
+        effects: new Map(),
+        time: track.ownerDocument.timeline?.currentTime ?? null,
+        cancel() {
+          for (const effect of state.effects.values()) release(effect);
+          state.effects.clear();
+          if (active === state) active = null;
+        },
+        fail() {
+          const elapsed = currentTime();
+          state.cancel();
+          state.recover?.(elapsed);
+        },
+      };
+      const currentTime = () => {
+        const value = state.effects.values().next().value?.currentTime;
+        return typeof value === "number" ? value : 0;
+      };
+      active = state;
+      try {
+        const poses = plan.frames.map((f) => f.pose),
+          offsets = plan.frames.map((f) => f.offset);
+        addEffect(track, poses.map(rootStyle), offsets);
+        addEffect(spacing, poses.map(spacingStyle), offsets);
+        for (const position of new Set([...shaped, ...keys])) {
+          const offset = tail(position);
+          if (offset)
+            addEffect(
+              offset,
+              poses.map((pose) => ({
+                transform: translate(shape(pose, position)?.expansion ?? 0),
+              })),
+              offsets,
+            );
+          const tile = tiles.get(position);
+          if (tile) {
+            if (keys.includes(position)) animateTile(position, tile);
+            else paintTile(position, tile, poses[0] ?? frame.pose);
+          }
+        }
+        shaped = new Set(keys);
+        const clock = state.effects.values().next().value;
+        if (!clock)
+          throw new Error("Filmstrip trajectory has no changing properties.");
+        clock.onfinish = () => {
+          if (active === state) finish();
+        };
+      } catch (error) {
+        state.cancel();
+        throw error;
+      }
+      return {
+        currentTime,
+        cancel: state.cancel,
+        onFailure(recover) {
+          state.recover = recover;
+        },
+      };
     },
   };
-  type Presentation = readonly {
-    position: number;
-    label: string;
-    title: string;
-    url: string;
-    selected: boolean;
-  }[];
-  let latest: {
-    items: Presentation;
-    select: (position: number) => void;
-  } | null = null;
-  const adapter = {
+  return {
     display,
     track(node: HTMLDivElement | null) {
       if (track === node) return;
       active?.cancel();
-      // The host owns every child of the otherwise empty React track.
-      // Ref detach can precede layout-effect cleanup during StrictMode replay.
       track?.replaceChildren();
-      available.clear();
+      blocks.clear();
+      blockVersion++;
+      connectedVersion = -1;
+      metadata.clear();
       tiles.clear();
-      bands.clear();
+      groups.length = 0;
+      cuts = [];
+      shaped.clear();
+      prepared = null;
       track = node;
-      if (node) {
-        writeStyle(node, { transform: translate(trackX) });
-        if (latest) adapter.update(latest.items, latest.select);
+      spacing = node ? container() : null;
+      if (node && spacing) {
+        node.append(spacing);
+        prepare();
+        updateTiles();
+        if (frame) paint(frame.pose);
       }
     },
-    update(items: Presentation, select: (position: number) => void) {
-      latest = { items, select };
-      if (!track) return;
-      const positions = new Set(items.map((item) => item.position));
-      for (const [position, tile] of tiles) {
-        if (positions.has(position)) continue;
-        register(position, null);
-        tile.node.remove();
-      }
-      for (const item of items) {
-        let tile = tiles.get(item.position);
-        if (!tile) {
-          const node = track.ownerDocument.createElement("button");
-          node.type = "button";
-          node.dataset.position = String(item.position);
-          node.className = "glide-filmstrip-item";
-          const window = track.ownerDocument.createElement("span");
-          window.className = "glide-filmstrip-window";
-          const image = track.ownerDocument.createElement("img");
-          image.alt = "";
-          image.draggable = false;
-          window.append(image);
-          node.append(window);
-          node.onclick = () => select(item.position);
-          track.append(node);
-          register(item.position, node);
-          tile = tiles.get(item.position);
-        }
-        if (!tile) continue;
-        if (tile.node.getAttribute("aria-label") !== item.label)
-          tile.node.setAttribute("aria-label", item.label);
-        if (item.selected && tile.node.getAttribute("aria-current") !== "true")
-          tile.node.setAttribute("aria-current", "true");
-        else if (!item.selected && tile.node.hasAttribute("aria-current"))
-          tile.node.removeAttribute("aria-current");
-        if (tile.node.title !== item.title) tile.node.title = item.title;
-        if (tile.image.getAttribute("src") !== item.url)
-          tile.image.src = item.url;
-      }
-      order();
+    update(
+      items: readonly Presentation[],
+      onSelect: (position: number) => void,
+    ) {
+      presentation = items;
+      select = onSelect;
+      updateTiles();
     },
   };
-  return adapter;
-  function register(position: number, node: HTMLButtonElement | null) {
-    for (const animation of active?.effects.get(position) ?? [])
-      release(animation);
-    active?.effects.delete(position);
-    if (!node) {
-      tiles.delete(position);
-      return;
-    }
-    const window = node.querySelector<HTMLElement>(".glide-filmstrip-window");
-    const image = node.querySelector("img");
-    if (!window || !image)
-      throw new Error("Filmstrip windows are unavailable.");
-    const tile = { node, window, image, x: 0 };
-    tiles.set(position, tile);
-    const item = rendered.get(position);
-    if (item) paint(tile, item);
-    const running = active;
-    if (running) {
-      try {
-        running.start(position, tile);
-      } catch {
-        // The domain owner continues the same trajectory from the native sample.
-        running.fail();
-      }
-    }
-  }
 }

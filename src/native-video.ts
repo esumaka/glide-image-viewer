@@ -41,7 +41,7 @@ export function createNativeVideo(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
     generation++;
-    clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
     const previous = playback;
     playback = null;
@@ -78,8 +78,11 @@ export function createNativeVideo(
         changed();
       };
       const watch = () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => fail(), 30_000);
+        if (timer !== undefined) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = undefined;
+          fail();
+        }, 30_000);
       };
       try {
         playback = boundary.create(url, (event) => {
@@ -98,7 +101,7 @@ export function createNativeVideo(
             }
             return;
           } else if (event.type === "pause") {
-            clearTimeout(timer);
+            if (timer !== undefined) clearTimeout(timer);
             timer = undefined;
             snapshot = Object.freeze({
               active: true,

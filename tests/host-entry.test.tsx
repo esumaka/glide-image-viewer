@@ -1368,7 +1368,7 @@ it("shows real metadata, preserves original text and native modified links, and 
     document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
   );
   const panel = document.querySelector(".glide-information-panel");
-  expect(panel?.textContent).toContain("primary-file.jpg");
+  // JSDOM has no text layout; the native link keeps the complete accessible title.
   expect(
     panel?.querySelector(".glide-information-title")?.getAttribute("title"),
   ).toBe("primary-file.jpg");
@@ -1445,6 +1445,9 @@ it.each([
   await act(async () => toggle?.click());
   const panel = document.querySelector<HTMLElement>(".glide-information-panel");
   expect(panel?.hidden).toBe(false);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 210));
+  });
   expect(panel?.querySelector(".glide-rating")?.textContent).toContain(unrated);
   expect(
     panel?.querySelector(".glide-o-count")?.getAttribute("aria-label"),
@@ -2259,4 +2262,78 @@ it.each([
   expect(
     document.querySelector<HTMLElement>(".glide-information-panel")?.hidden,
   ).toBe(true);
+});
+
+it("keeps a ready preview beneath a deferred original and shares the displayed pose", async () => {
+  const host = createHost();
+  let finishOriginal!: () => void;
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    thumbnail: {
+      request: async () => new Response(new Uint8Array([1])),
+      decode: async () => ({
+        url: "data:preview",
+        width: 320,
+        height: 180,
+        release() {},
+      }),
+      prepareOriginal: async () => {
+        await new Promise<void>((resolve) => {
+          finishOriginal = resolve;
+        });
+        return {
+          url: "http://localhost/original.jpg",
+          width: 3840,
+          height: 2160,
+          decoding: "deferred",
+          release() {},
+        };
+      },
+    },
+  });
+  const page = hostPage(host, "layered", undefined, {
+    paths: { thumbnail: "/thumb", image: "/original" },
+    visual_files: [{ __typename: "ImageFile", width: 3840, height: 2160 }],
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  await vi.waitFor(() =>
+    expect(controller.getSession()?.getSnapshot().media.display).toBe(
+      "thumbnail",
+    ),
+  );
+  expect(document.querySelector(".glide-main-media")?.getAttribute("src")).toBe(
+    "data:preview",
+  );
+  await act(async () => {
+    finishOriginal();
+  });
+  await vi.waitFor(() =>
+    expect(controller.getSession()?.getSnapshot().media.display).toBe(
+      "original",
+    ),
+  );
+  await act(async () => {
+    controller.getSession()?.dispatch({
+      type: "measure-canvas",
+      source: "layout",
+      width: 960,
+      height: 540,
+    });
+  });
+  const foreground =
+    document.querySelector<HTMLImageElement>(".glide-main-media");
+  const preview = document.querySelector<HTMLImageElement>(
+    ".glide-main-preview",
+  );
+  expect(foreground?.getAttribute("src")).toBe("http://localhost/original.jpg");
+  expect(preview?.getAttribute("src")).toBe("data:preview");
+  expect(foreground?.getAttribute("decoding")).toBe("async");
+  expect(preview?.style.transform).toBe(foreground?.style.transform);
+  expect(preview?.style.width).toBe(foreground?.style.width);
+  expect(preview?.nextElementSibling).toBe(foreground);
+  await act(async () => controller.getSession()?.close("unmount"));
 });

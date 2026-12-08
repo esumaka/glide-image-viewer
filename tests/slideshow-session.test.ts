@@ -832,7 +832,7 @@ it("keeps automatic navigation and conflicting playback commands out of a settli
   });
   session.attachFilmstripDisplay({
     render() {},
-    animateProgress() {
+    animate() {
       return { currentTime: () => 0, cancel() {} };
     },
   });

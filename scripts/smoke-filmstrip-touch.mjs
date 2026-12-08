@@ -315,7 +315,7 @@ try {
 
   phase = "raf-and-reduced-motion";
   await evaluate(
-    "window.__savedAnimate=Element.prototype.animate; Element.prototype.animate=function(...args){if(this.closest?.('.glide-filmstrip'))throw new Error('Forced external animation failure');return window.__savedAnimate.apply(this,args)}",
+    "window.__savedAnimate=Element.prototype.animate; window.__savedSetKeyframes=KeyframeEffect.prototype.setKeyframes; Element.prototype.animate=function(...args){if(this.closest?.('.glide-filmstrip'))throw new Error('Forced external animation failure');return window.__savedAnimate.apply(this,args)}; KeyframeEffect.prototype.setKeyframes=function(...args){if(this.target?.closest?.('.glide-filmstrip'))throw new Error('Forced pooled animation failure');return window.__savedSetKeyframes.apply(this,args)}",
   );
   const fallbackRelease = await flick(5);
   await delay(80);
@@ -329,7 +329,7 @@ try {
   await pointer("pointercancel", 0, 6);
   await delay(380);
   await evaluate(
-    "Element.prototype.animate=window.__savedAnimate;delete window.__savedAnimate",
+    "Element.prototype.animate=window.__savedAnimate;delete window.__savedAnimate;KeyframeEffect.prototype.setKeyframes=window.__savedSetKeyframes;delete window.__savedSetKeyframes",
   );
   await evaluate(
     "void(window.__reducedMotionChanged=new Promise(resolve=>matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',resolve,{once:true})))",
@@ -358,7 +358,8 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  await delay(250);
+  // The shell's visibility transition lasts 280ms; wait for it as well as motion.
+  await settled();
   const hidden = await snapshot();
   assert.equal(hidden.visible, false);
   assert.equal(hidden.animations, 0);
@@ -435,7 +436,7 @@ try {
   try {
     await send("Fetch.disable");
     await evaluate(
-      "if(window.__savedAnimate){Element.prototype.animate=window.__savedAnimate;delete window.__savedAnimate}",
+      "if(window.__savedAnimate){Element.prototype.animate=window.__savedAnimate;delete window.__savedAnimate} if(window.__savedSetKeyframes){KeyframeEffect.prototype.setKeyframes=window.__savedSetKeyframes;delete window.__savedSetKeyframes}",
     );
   } catch {
     /* Cleanup remains recorded by the owner. */

@@ -24,6 +24,7 @@ export interface MetadataWriteBoundary {
   ): Promise<RatingFields>;
   rating(id: string, signal: AbortSignal): Promise<RatingFields>;
   synchronize(fields: RatingFields, invalidate?: boolean): void;
+  synchronizeMany?(fields: readonly MetadataFields[]): void;
   readonly oCount?: {
     write(
       id: string,
@@ -302,8 +303,10 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
       }
       return result;
     },
-    synchronizeRead(image: ViewerImage) {
-      synchronize(image);
+    synchronizeReads(images: readonly MetadataFields[]) {
+      if (!images.length) return;
+      if (boundary?.synchronizeMany) boundary.synchronizeMany(images);
+      else for (const image of images) synchronize(image);
     },
     getSnapshot(
       id?: string,

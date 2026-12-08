@@ -54,7 +54,7 @@ export function createSlideshow(
   };
   const cancel = () => {
     generation++;
-    clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
   };
   const stop = () => {

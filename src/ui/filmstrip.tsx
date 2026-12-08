@@ -7,125 +7,130 @@ import { messagesFor } from "./messages";
 
 const placeholder = `data:image/svg+xml,${encodeURIComponent(placeholderSvg)}`;
 
+/** React owns the shell; the strip owns its window, media patches and motion. */
 export function createFilmstripUI(React: typeof ReactRuntime) {
-  return function Filmstrip({
+  return React.memo(function Filmstrip({
     session,
     locale,
   }: {
     session: ViewerSession;
     locale: string;
   }) {
-    const snapshot = React.useSyncExternalStore(
-      session.subscribe,
-      session.getSnapshot,
-    );
-    const filmstrip = snapshot.filmstrip;
     const surface = React.useRef<HTMLElement>(null);
+    const track = React.useRef<HTMLDivElement>(null);
     React.useLayoutEffect(() => {
       const node = surface.current;
-      return node ? bindFilmstripInput(node, session) : undefined;
-    }, [session]);
-    const browser = React.useMemo(createBrowserFilmstripDisplay, [session]);
-    React.useLayoutEffect(
-      () => session.attachFilmstripDisplay(browser.display),
-      [session, browser],
-    );
-    const visibleIds = filmstrip.visible
-      ? filmstrip.items
-          .filter(
-            (item) => item.x < filmstrip.center * 2 && item.x + item.width > 0,
-          )
-          .flatMap((item) => (item.imageId ? [item.imageId] : []))
-      : [];
-    const visibleKey = JSON.stringify(visibleIds);
-    React.useLayoutEffect(() => {
-      session.dispatch({
-        type: "set-visible-media",
-        imageIds: JSON.parse(visibleKey),
-        source: "layout",
-      });
-    }, [session, visibleKey]);
-    React.useLayoutEffect(
-      () => () => {
+      if (!node || !track.current) return;
+      const browser = createBrowserFilmstripDisplay();
+      const messages = messagesFor(locale);
+      browser.track(track.current);
+      const detach = session.attachFilmstripDisplay(browser.display);
+      const unbind = bindFilmstripInput(node, session);
+      let lastFilmstrip = session.getSnapshot().filmstrip;
+      let lastMedia = session.getSnapshot().media.thumbnails;
+      let lastPosition = -1;
+      let wasVisible = false;
+      let visibleKey = "";
+      let shellKey = "";
+      const select = (position: number) =>
+        session.dispatch({
+          type: "select-filmstrip",
+          position,
+          source: "filmstrip",
+        });
+      const update = () => {
+        const snapshot = session.getSnapshot();
+        const filmstrip = snapshot.filmstrip;
+        if (filmstrip.visible) wasVisible = true;
+        else if (snapshot.status === "open") wasVisible = false;
+        const visible =
+          filmstrip.visible || (snapshot.status === "closing" && wasVisible);
+        const nextShellKey = `${visible}:${filmstrip.height}:${filmstrip.lift}:${filmstrip.bottom}`;
+        if (nextShellKey !== shellKey) {
+          shellKey = nextShellKey;
+          node.hidden = !visible;
+          node.inert = !visible;
+          node.setAttribute("aria-hidden", String(!visible));
+          node.classList.toggle("glide-filmstrip-hidden", !visible);
+          node.style.height = `${filmstrip.height + filmstrip.lift}px`;
+          node.style.bottom = `calc(${filmstrip.bottom}px + env(safe-area-inset-bottom, 0px))`;
+          node.style.setProperty(
+            "--glide-filmstrip-height",
+            `${filmstrip.height}px`,
+          );
+        }
+        if (
+          filmstrip.visible &&
+          (filmstrip !== lastFilmstrip ||
+            snapshot.media.thumbnails !== lastMedia ||
+            snapshot.position !== lastPosition)
+        ) {
+          lastFilmstrip = filmstrip;
+          lastMedia = snapshot.media.thumbnails;
+          lastPosition = snapshot.position;
+          const media = new Map(
+            lastMedia.map((item) => [item.imageId, item.url]),
+          );
+          browser.update(
+            filmstrip.items.map((item) => {
+              const label = messages.selectImage.replace(
+                "{position}",
+                String(item.position),
+              );
+              return {
+                position: item.position,
+                label,
+                title: item.title || label,
+                selected: item.position === snapshot.position,
+                url:
+                  (item.imageId ? media.get(item.imageId) : null) ??
+                  placeholder,
+              };
+            }),
+            select,
+          );
+        }
+        const ids = filmstrip.visible
+          ? filmstrip.items
+              .filter(
+                (item) =>
+                  item.x < filmstrip.center * 2 && item.x + item.width > 0,
+              )
+              .flatMap((item) => (item.imageId ? [item.imageId] : []))
+          : [];
+        const key = JSON.stringify(ids);
+        if (key !== visibleKey) {
+          // Set before dispatch: media updates may notify synchronously.
+          visibleKey = key;
+          session.dispatch({
+            type: "set-visible-media",
+            imageIds: ids,
+            source: "layout",
+          });
+        }
+      };
+      const unsubscribe = session.subscribe(update);
+      update();
+      return () => {
+        unsubscribe();
+        unbind();
+        detach();
+        browser.track(null);
         session.dispatch({
           type: "set-visible-media",
           imageIds: [],
           source: "layout",
         });
-      },
-      [session],
-    );
-    const messages = messagesFor(locale);
-    const media = new Map(
-      snapshot.media.thumbnails.map((item) => [item.imageId, item.url]),
-    );
-    // Keep the last bounded window painted while its visibility transition exits.
-    const previous = React.useRef({
-      filmstrip,
-      media,
-      visible: filmstrip.visible,
-    });
-    if (filmstrip.visible)
-      previous.current = { filmstrip, media, visible: true };
-    else if (snapshot.status === "open") previous.current.visible = false;
-    const presentation = filmstrip.visible
-      ? { filmstrip, media }
-      : previous.current;
-    const visible =
-      filmstrip.visible ||
-      (snapshot.status === "closing" && previous.current.visible);
-    React.useLayoutEffect(() => {
-      browser.update(
-        presentation.filmstrip.items.map((item) => {
-          const label = messages.selectImage.replace(
-            "{position}",
-            String(item.position),
-          );
-          return {
-            position: item.position,
-            label,
-            title: item.title || label,
-            selected: item.position === snapshot.position,
-            url:
-              (item.imageId ? presentation.media.get(item.imageId) : null) ??
-              placeholder,
-          };
-        }),
-        (position) =>
-          session.dispatch({
-            type: "select-filmstrip",
-            position,
-            source: "filmstrip",
-          }),
-      );
-    }, [
-      browser,
-      presentation.filmstrip,
-      presentation.media,
-      messages,
-      session,
-      snapshot.position,
-    ]);
-    React.useLayoutEffect(() => {
-      if (surface.current) surface.current.inert = !visible;
-    }, [visible]);
+      };
+    }, [session, locale]);
     return (
       <nav
         ref={surface}
-        className={`glide-filmstrip${visible ? "" : " glide-filmstrip-hidden"}`}
-        aria-label={messages.filmstrip}
-        aria-hidden={!visible}
-        hidden={!visible}
-        style={
-          {
-            height: filmstrip.height + filmstrip.lift,
-            bottom: `calc(${filmstrip.bottom}px + env(safe-area-inset-bottom, 0px))`,
-            "--glide-filmstrip-height": `${filmstrip.height}px`,
-          } as ReactRuntime.CSSProperties
-        }
+        className="glide-filmstrip"
+        aria-label={messagesFor(locale).filmstrip}
       >
-        <div className="glide-filmstrip-track" ref={browser.track} />
+        <div ref={track} className="glide-filmstrip-track" />
       </nav>
     );
-  };
+  });
 }

@@ -145,6 +145,7 @@ export interface ViewerSnapshot extends BrowsingSetSnapshot {
       readonly imageId: string | null;
       readonly title: string | null;
       readonly url: string | null;
+      readonly fallbackUrl: string | null | undefined;
       readonly pose: ImagePresentation | null;
     }[];
   };
@@ -339,7 +340,11 @@ export function createViewerController(
         active?.close("replaced");
         return { status: "accepted" };
       }
-      const media = createMediaResources(browser.thumbnail, browser.video);
+      const media = createMediaResources(
+        browser.thumbnail,
+        browser.video,
+        browser.motion,
+      );
       const preferences = loadViewerPreferences(browser.preferences);
       let extensionPreference = preferences.extensionOpen;
       const view = createImageView();
@@ -527,6 +532,10 @@ export function createViewerController(
                 imageId: image?.id ?? null,
                 title: image?.title ?? null,
                 url,
+                fallbackUrl:
+                  delta === 0
+                    ? snapshot.media.fallbackUrl
+                    : content?.fallbackUrl,
                 pose: pose && dimensions ? { ...pose, ...dimensions } : null,
               };
             });
@@ -571,16 +580,50 @@ export function createViewerController(
         for (const listener of listeners) listener();
       };
       let selectionChanged = false;
+      let notifiedMedia = snapshot.media;
       const onMedia = () => {
         if (snapshot.status !== "open") return;
+        const previous = notifiedMedia;
         snapshot = Object.freeze({ ...snapshot, media: media.getSnapshot() });
-        snapshot = Object.freeze({
-          ...snapshot,
-          view: view.update(snapshot, selectionChanged ? "selection" : "media"),
-        });
+        const next = snapshot.media;
+        notifiedMedia = next;
+        const geometryChanged =
+          selectionChanged ||
+          previous.imageOperationsEnabled !== next.imageOperationsEnabled ||
+          previous.dimensions?.width !== next.dimensions?.width ||
+          previous.dimensions?.height !== next.dimensions?.height;
+        if (geometryChanged) {
+          snapshot = Object.freeze({
+            ...snapshot,
+            view: view.update(
+              snapshot,
+              selectionChanged ? "selection" : "media",
+            ),
+          });
+          presentImage();
+        }
         selectionChanged = false;
-        presentImage();
-        publishSession();
+        const mainChanged =
+          geometryChanged ||
+          previous.url !== next.url ||
+          previous.fallbackUrl !== next.fallbackUrl ||
+          snapshot.mainSwipe.items.some((item) => {
+            const before = previous.mainImages.find(
+              (entry) => entry.imageId === item.imageId,
+            );
+            const after = next.mainImages.find(
+              (entry) => entry.imageId === item.imageId,
+            );
+            return (
+              before?.url !== after?.url ||
+              before?.fallbackUrl !== after?.fallbackUrl ||
+              before?.width !== after?.width ||
+              before?.height !== after?.height
+            );
+          });
+        if (mainChanged || transactionDepth || syncSlideshow())
+          publishSession();
+        else for (const listener of listeners) listener();
       };
       const unsubscribeMedia = media.subscribe(onMedia);
       const unsubscribeCollection = collection.subscribe(() =>
@@ -823,14 +866,17 @@ export function createViewerController(
         releaseTouch: (velocity, done) =>
           filmstrip.releaseTouch(velocity, done),
         width: () => snapshot.canvas?.width ?? 0,
-        pauseOriginals: (paused) => media.setOriginalsPaused(paused),
-        select: (direction) => {
+        pauseOriginals: (paused) => {
+          media.setFilmstripActive(paused);
+          media.setOriginalsPaused(paused);
+        },
+        select: (direction, steps) => {
           animateFilmstrip =
             animateFilmstrip &&
             (direction === "next"
-              ? snapshot.position < snapshot.totalCount
-              : snapshot.position > 1);
-          collection.select({ type: direction, source: "wheel" });
+              ? steps <= snapshot.totalCount - snapshot.position
+              : steps < snapshot.position);
+          collection.select({ type: direction, source: "wheel", steps });
           if (!publicationPending) animateFilmstrip = true;
         },
       });
@@ -891,7 +937,14 @@ export function createViewerController(
           if (syncSlideshow()) publishSession();
           return result;
         },
-        getSnapshot: () => snapshot,
+        getSnapshot: () => {
+          // Diagnostic reads remain current even while background presentation
+          // is waiting for its frame. Notification comparisons use notifiedMedia.
+          const currentMedia = media.getSnapshot();
+          if (currentMedia !== snapshot.media)
+            snapshot = Object.freeze({ ...snapshot, media: currentMedia });
+          return snapshot;
+        },
         attachInformationDisplay: (target) =>
           snapshot.status === "open" ? information.attach(target) : () => {},
         attachCloseDisplay: (target) =>
