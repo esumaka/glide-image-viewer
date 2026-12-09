@@ -167,6 +167,21 @@ describe("viewer history", () => {
     controller.getSession()?.close("unmount");
   });
 
+  it("opens when randomUUID is unavailable on an insecure origin", () => {
+    vi.stubGlobal("crypto", {
+      getRandomValues: window.crypto.getRandomValues.bind(window.crypto),
+    });
+    try {
+      const controller = createViewerController(
+        createBrowserLease(document, new EventTarget()),
+      );
+      expect(controller.open(entry, "a").status).toBe("accepted");
+      controller.getSession()?.close("unmount");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("closes on Back without another traversal and remains closed on Forward", async () => {
     const hostState = { key: "list", state: { page: 2 } };
     history.replaceState(hostState, "", location.href);

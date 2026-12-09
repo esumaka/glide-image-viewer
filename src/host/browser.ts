@@ -57,7 +57,11 @@ export function createBrowserLease(
       resize();
       const url = new URL(window.location.href);
       const previousState = window.history.state;
-      const token = window.crypto.randomUUID();
+      // getRandomValues also works when Stash is served over LAN HTTP.
+      const token = Array.from(
+        window.crypto.getRandomValues(new Uint8Array(16)),
+        (byte) => byte.toString(16).padStart(2, "0"),
+      ).join("");
       let ownedState: unknown;
       const isCurrent = () =>
         ownedState !== undefined && window.history.state === ownedState;
