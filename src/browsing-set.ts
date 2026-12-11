@@ -70,6 +70,7 @@ interface DataRequest {
   readonly imageId?: string;
   selection: number;
   started: boolean;
+  previewPending?: boolean;
   timer?: ReturnType<typeof setTimeout>;
   read?: MetadataRead;
 }
@@ -99,6 +100,8 @@ export function createBrowsingSet(
   let position =
     entry.targetPosition ?? (page - 1) * perPage + offset + index + 1;
   const explicitTarget = entry.targetPosition !== undefined;
+  let initialGalleryPage =
+    explicitTarget && !!entry.source?.galleryId && entry.intent !== "image";
   if (
     (!explicitTarget && (index < 0 || !imageId)) ||
     (explicitTarget && (!boundary || position < 1)) ||
@@ -164,7 +167,8 @@ export function createBrowsingSet(
   let refreshKey: string | undefined;
   let refreshEntry: EntrySnapshot | undefined;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  let awaitingInitialPage = explicitTarget && !records.get(position)?.image;
+  let awaitingInitialPage =
+    initialGalleryPage || (explicitTarget && !records.get(position)?.image);
   let snapshot: BrowsingSetSnapshot = Object.freeze({
     collectionVersion: 1,
     refreshing: false,
@@ -184,14 +188,16 @@ export function createBrowsingSet(
   });
 
   function counts() {
-    const running = [...requests.values()].filter(
-      (request) => request.started,
-    ).length;
+    const started = [...requests.values()].filter((request) => request.started);
+    const running = started.reduce(
+      (count, request) => count + 1 + Number(!!request.previewPending),
+      0,
+    );
     return Object.freeze({
       cachedRecords: records.size,
       dataRequests:
         running + Number(!!refreshRequest && !refreshRequest.signal.aborted),
-      queuedDataRequests: requests.size - running,
+      queuedDataRequests: requests.size - started.length,
       metadataVersions: writes?.versionCount() ?? 0,
     });
   }
@@ -214,6 +220,7 @@ export function createBrowsingSet(
     const record = records.get(position);
     if (record?.status === "failed" || record?.status === "unavailable")
       return record.status;
+    if (initialGalleryPage) return "loading";
     return !record?.image || (boundary && !complete(record.image))
       ? "loading"
       : "ready";
@@ -336,7 +343,7 @@ export function createBrowsingSet(
     const record = records.get(at);
     if (record?.image && complete(record.image))
       records.set(at, { ...record, metadataFailed: true });
-    if (!record?.image || !complete(record.image))
+    if (initialGalleryPage || !record?.image || !complete(record.image))
       records.set(at, {
         image: record?.image ?? null,
         status: "failed",
@@ -400,7 +407,9 @@ export function createBrowsingSet(
     const record = records.get(at);
     if (record?.status === "failed" || record?.status === "unavailable") return;
     const existing = record?.image;
+    const initialPage = initialGalleryPage && at === entry.targetPosition;
     if (
+      !initialPage &&
       existing &&
       (complete(existing) || !boundary) &&
       (at !== position ||
@@ -415,7 +424,8 @@ export function createBrowsingSet(
       return;
     }
     const requestedPage = Math.floor((at - 1) / 50) + 1;
-    const key = existing ? `image:${existing.id}` : `page:${requestedPage}`;
+    const fetchImage = initialPage ? undefined : existing;
+    const key = fetchImage ? `image:${fetchImage.id}` : `page:${requestedPage}`;
     const pending = requests.get(key);
     if (pending) {
       if (at === position) pending.selection = selection;
@@ -423,11 +433,11 @@ export function createBrowsingSet(
     }
     requests.set(key, {
       abort: new AbortController(),
-      first: existing ? at : (requestedPage - 1) * 50 + 1,
-      last: existing ? at : requestedPage * 50,
+      first: fetchImage ? at : (requestedPage - 1) * 50 + 1,
+      last: fetchImage ? at : requestedPage * 50,
       requestedAt: at,
       page: requestedPage,
-      imageId: existing?.id,
+      imageId: fetchImage?.id,
       selection,
       started: false,
     });
@@ -444,9 +454,7 @@ export function createBrowsingSet(
   }
   function pump() {
     if (stopped || disposed) return;
-    while (
-      [...requests.values()].filter((request) => request.started).length < 2
-    ) {
+    while (counts().dataRequests < 2) {
       const next = [...requests]
         .filter(([, request]) => !request.started)
         .sort(([, a], [, b]) => {
@@ -467,9 +475,19 @@ export function createBrowsingSet(
           return distance(a) - distance(b);
         })[0];
       if (!next) return;
+      if (counts().dataRequests + (needsPreview(next[1]) ? 2 : 1) > 2) return;
       next[1].started = true;
       void run(next[0], next[1]);
     }
+  }
+  function needsPreview(request: DataRequest) {
+    return (
+      initialGalleryPage &&
+      request.requestedAt === entry.targetPosition &&
+      !!context.source?.galleryId &&
+      !!boundary?.galleryImage &&
+      !records.get(request.requestedAt)?.image
+    );
   }
   function acceptTotal(count: number, order: number, request: DataRequest) {
     if (order <= acceptedTotal) return false;
@@ -544,6 +562,44 @@ export function createBrowsingSet(
             });
         }
       } else {
+        if (
+          needsPreview(request) &&
+          context.source?.galleryId &&
+          boundary.galleryImage
+        ) {
+          request.previewPending = true;
+          void boundary
+            .galleryImage(
+              context.source.galleryId,
+              request.requestedAt - 1,
+              request.abort.signal,
+            )
+            .then((image) => {
+              if (
+                !valid() ||
+                !initialGalleryPage ||
+                !image ||
+                records.get(request.requestedAt)?.image
+              )
+                return;
+              merge(request.requestedAt, image, order, request.read);
+              snapshot = Object.freeze({
+                ...snapshot,
+                image: records.get(position)?.image ?? null,
+              });
+              publish();
+            })
+            .catch(() => {
+              /* The effective page remains authoritative when preview lookup fails. */
+            })
+            .finally(() => {
+              request.previewPending = false;
+              if (valid()) {
+                pump();
+                publish();
+              }
+            });
+        }
         const response = await boundary.page(
           {
             ...context.variables,
@@ -563,6 +619,14 @@ export function createBrowsingSet(
         )
           throw new Error("The image page response is invalid.");
         const synchronized: MetadataFields[] = [];
+        if (
+          initialGalleryPage &&
+          request.requestedAt === entry.targetPosition
+        ) {
+          for (let at = request.first; at <= request.last; at++)
+            records.delete(at);
+          initialGalleryPage = false;
+        }
         response.images.forEach((value, index) => {
           const at = (request.page - 1) * 50 + index + 1;
           if (at <= response.totalCount)
@@ -599,6 +663,7 @@ export function createBrowsingSet(
       if (valid()) markFailed(request);
     } finally {
       if (requests.get(key) === request) {
+        if (request.previewPending) request.abort.abort();
         if (request.timer !== undefined) clearTimeout(request.timer);
         requests.delete(key);
         cancelOutsideRange();
@@ -640,6 +705,7 @@ export function createBrowsingSet(
       clearTimeout(refreshTimer);
       for (const [requestKey, request] of requests) cancel(requestKey, request);
       records.clear();
+      initialGalleryPage = false;
       const abort = new AbortController();
       refreshRequest = abort;
       const version = snapshot.collectionVersion + 1;

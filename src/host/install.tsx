@@ -23,6 +23,7 @@ import {
 } from "../viewer-session";
 import { createBrowserFullscreenTarget } from "./capabilities";
 import { createBrowserCloseDisplay } from "./close";
+import { installGalleryEntries } from "./gallery-entries";
 import { bindCanvasInput } from "./image-input";
 import { createBrowserImageDisplayTarget } from "./image-motion";
 import { createBrowserMainSwipeDisplay } from "./main-swipe";
@@ -1111,6 +1112,7 @@ export function installImageViewer(
   for (const [component, field, kind] of [
     ["GalleryImagesPanel", "gallery", "gallery_images"],
     ["PerformerImagesPanel", "performer", "performer_images"],
+    ["PerformerGalleriesPanel", "performer", "performer_galleries"],
     ["StudioPage", "studio", "studio_images"],
     ["TagPage", "tag", "tag_images"],
     ["GalleryAddPanel", "gallery", "gallery_add_images"],
@@ -1163,5 +1165,6 @@ export function installImageViewer(
       second={typeof second === "function" ? undefined : second}
     />
   ));
+  installGalleryEntries(api, controller, EntitySource);
   return controller;
 }

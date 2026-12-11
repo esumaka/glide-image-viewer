@@ -3094,3 +3094,328 @@ it.each([
   expect(page.native).toHaveBeenCalledTimes(1);
   expect(controller.getSession()).toBeNull();
 });
+
+function galleryPage(host: ReturnType<typeof createHost>, kind = "galleries") {
+  let mode = "grid";
+  let selecting = false;
+  let entityId =
+    kind === "performer_galleries"
+      ? "6"
+      : kind === "studio_galleries"
+        ? "4"
+        : "7";
+  let galleries = [
+    {
+      id: "15",
+      image_count: 1051,
+      paths: { cover: null, preview: "/preview" },
+    },
+  ];
+  const native = vi.fn();
+  const selected = vi.fn();
+  function Scrubber(props: {
+    imageCount: number;
+    previewPath: string;
+    onClick: (index: number) => void;
+  }) {
+    return (
+      <button
+        type="button"
+        data-wall-scrubber
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onClick(1050);
+        }}
+      >
+        Scrub
+      </button>
+    );
+  }
+  function Wall(props: {
+    gallery: (typeof galleries)[number];
+    selecting?: boolean;
+  }) {
+    React.useState(false);
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: Mirrors the selected host Wall component.
+      <section
+        // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: Mirrors the selected host Wall component.
+        role="button"
+        data-wall
+        tabIndex={0}
+        onClick={(event) => (selecting ? selected(event.shiftKey) : native(0))}
+        onKeyPress={() => native(0)}
+      >
+        <img alt="" />
+        <a
+          data-detail
+          href={`/galleries/${props.gallery.id}`}
+          onClick={(event) => event.stopPropagation()}
+        >
+          Detail
+        </a>
+        <Scrubber
+          imageCount={props.gallery.image_count}
+          previewPath={props.gallery.paths.preview}
+          onClick={native}
+        />
+      </section>
+    );
+  }
+  function Preview(props: {
+    gallery: (typeof galleries)[number];
+    onPreview?: React.MouseEventHandler;
+    onScrubberClick?: (index: number) => void;
+  }) {
+    return (
+      <>
+        <button data-gallery-button type="button" onClick={props.onPreview}>
+          Preview
+        </button>
+        <button
+          data-gallery-scrubber
+          type="button"
+          onClick={() => props.onScrubberClick?.(1050)}
+        >
+          Scrub
+        </button>
+      </>
+    );
+  }
+  const Card = host.patched<{
+    gallery: (typeof galleries)[number];
+    selecting?: boolean;
+    onPreview?: (index: number, event?: React.MouseEvent) => void;
+  }>("GalleryCard.Image", (props) => (
+    <>
+      <Preview
+        gallery={props.gallery}
+        onPreview={props.selecting ? undefined : (e) => props.onPreview?.(0, e)}
+        onScrubberClick={
+          props.selecting ? undefined : (i) => props.onPreview?.(i)
+        }
+      />
+      <span />
+    </>
+  ));
+  const List = host.patched<{ galleries: typeof galleries }>(
+    "GalleryList",
+    (props) => (
+      <div>
+        {props.galleries.map((gallery) =>
+          mode === "wall" ? (
+            <Wall key={gallery.id} gallery={gallery} selecting={selecting} />
+          ) : mode === "list" ? (
+            <a
+              key={gallery.id}
+              data-list-link
+              href={`/galleries/${gallery.id}`}
+            >
+              Gallery
+            </a>
+          ) : (
+            <Card
+              key={gallery.id}
+              gallery={gallery}
+              selecting={selecting}
+              onPreview={native}
+            />
+          ),
+        )}
+      </div>
+    ),
+  );
+  const Filtered = host.patched<{ view: string }>("FilteredGalleryList", () => (
+    <List galleries={galleries} />
+  ));
+  const Panel = host.patched<{
+    performer?: { id: string };
+    studio?: { id: string };
+    tag?: { id: string };
+  }>(
+    kind === "performer_galleries"
+      ? "PerformerGalleriesPanel"
+      : kind === "studio_galleries"
+        ? "StudioPage"
+        : "TagPage",
+    () => <Filtered view={kind} />,
+  );
+  return {
+    native,
+    selected,
+    element: () =>
+      kind === "galleries" ? (
+        <Filtered view={kind} />
+      ) : (
+        <Panel
+          performer={{ id: entityId }}
+          studio={{ id: entityId }}
+          tag={{ id: entityId }}
+        />
+      ),
+    remove() {
+      galleries = [];
+    },
+    mode(value: string) {
+      mode = value;
+    },
+    selecting(value: boolean) {
+      selecting = value;
+    },
+    entity(value: string) {
+      entityId = value;
+    },
+    count(value: number) {
+      galleries = [
+        {
+          id: "15",
+          image_count: value,
+          paths: { cover: null, preview: "/preview" },
+        },
+      ];
+    },
+  };
+}
+
+it.each([
+  "galleries",
+  "performer_galleries",
+  "studio_galleries",
+  "tag_galleries",
+])("opens %s from the actual button and scrubber with a fixed gallery query", async (kind) => {
+  const host = createHost("en");
+  const pageRequest = vi.fn(
+    async (
+      _variables: import("../src/viewer-session").EntrySnapshot["variables"],
+    ) => new Promise<never>(() => {}),
+  );
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: { page: pageRequest, image: async () => null },
+  });
+  const page = galleryPage(host, kind);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element()));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-gallery-button]")?.click(),
+  );
+  expect(controller.getSession()?.getSnapshot()).toMatchObject({
+    position: 1,
+    entry: { source: { kind, galleryId: "15" }, intent: "gallery-button" },
+  });
+  expect(pageRequest.mock.calls[0]?.[0]).toEqual({
+    filter: { page: 1, per_page: 50, sort: "path", direction: "ASC" },
+    image_filter: { galleries: { value: ["15"], modifier: "INCLUDES" } },
+  });
+  await act(async () => controller.getSession()?.close("button"));
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>("[data-gallery-scrubber]")
+      ?.click(),
+  );
+  expect(controller.getSession()?.getSnapshot()).toMatchObject({
+    position: 1051,
+    entry: { intent: "gallery-scrubber", source: { kind, galleryId: "15" } },
+  });
+  expect(page.native).not.toHaveBeenCalled();
+  const session = controller.getSession();
+  page.remove();
+  await act(async () => root?.render(page.element()));
+  expect(controller.getSession()).toBe(session);
+  await act(async () => root?.render(null));
+  expect(controller.getSession()).toBeNull();
+});
+
+it.each([
+  "galleries",
+  "performer_galleries",
+  "studio_galleries",
+  "tag_galleries",
+])("submits one actual Wall gesture in %s and keeps selection and List navigation", async (kind) => {
+  const host = createHost("en");
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: { page: () => new Promise(() => {}), image: async () => null },
+  });
+  const open = vi.spyOn(controller, "open");
+  const page = galleryPage(host, kind);
+  page.mode("wall");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element()));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-wall-scrubber]")?.click(),
+  );
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(controller.getSession()?.getSnapshot()).toMatchObject({
+    position: 1051,
+    entry: { intent: "gallery-scrubber", source: { kind } },
+  });
+  expect(page.native).not.toHaveBeenCalled();
+  await act(async () => controller.getSession()?.close("button"));
+  await act(async () =>
+    document.querySelector<HTMLElement>("[data-wall] img")?.click(),
+  );
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(controller.getSession()?.getSnapshot()).toMatchObject({
+    position: 1,
+    entry: { intent: "gallery-cover" },
+  });
+  await act(async () => controller.getSession()?.close("button"));
+  await act(async () =>
+    document.querySelector("[data-wall]")?.dispatchEvent(
+      new KeyboardEvent("keypress", {
+        key: "Enter",
+        charCode: 13,
+        bubbles: true,
+      }),
+    ),
+  );
+  expect(open).toHaveBeenCalledTimes(3);
+  await act(async () => controller.getSession()?.close("button"));
+  page.selecting(true);
+  await act(async () => root?.render(page.element()));
+  await act(async () =>
+    document
+      .querySelector("[data-wall] img")
+      ?.dispatchEvent(
+        new MouseEvent("click", { shiftKey: true, bubbles: true }),
+      ),
+  );
+  expect(page.selected).toHaveBeenCalledWith(true);
+  expect(open).toHaveBeenCalledTimes(3);
+  page.mode("list");
+  await act(async () => root?.render(page.element()));
+  expect(document.querySelector("[data-list-link]")?.getAttribute("href")).toBe(
+    "/galleries/15",
+  );
+  expect(document.querySelector("[data-gallery-button]")).toBeNull();
+});
+
+it("refreshes a gallery count change after card removal but closes on a changed source entity", async () => {
+  const host = createHost("en");
+  const pageRequest = vi.fn(async () => new Promise<never>(() => {}));
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: { page: pageRequest, image: async () => null },
+  });
+  const page = galleryPage(host, "performer_galleries");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element()));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-gallery-button]")?.click(),
+  );
+  const session = controller.getSession();
+  page.remove();
+  await act(async () => root?.render(page.element()));
+  expect(controller.getSession()).toBe(session);
+  page.count(2);
+  await act(async () => root?.render(page.element()));
+  expect(session?.getSnapshot()).toMatchObject({
+    refreshing: true,
+    collectionVersion: 2,
+  });
+  expect(pageRequest).toHaveBeenCalledTimes(2);
+  page.entity("another-performer");
+  await act(async () => root?.render(page.element()));
+  expect(controller.getSession()).toBeNull();
+});

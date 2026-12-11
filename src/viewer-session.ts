@@ -146,7 +146,14 @@ export interface EntrySnapshot {
   readonly images: readonly ViewerImage[];
   readonly imageOffset?: number;
   readonly targetPosition?: number;
-  readonly intent?: "image" | "gallery-start" | "gallery-position" | "chapter";
+  readonly intent?:
+    | "image"
+    | "gallery-start"
+    | "gallery-position"
+    | "gallery-button"
+    | "gallery-cover"
+    | "gallery-scrubber"
+    | "chapter";
 }
 
 export type CloseReason =
@@ -280,6 +287,11 @@ export type ViewerCommand =
 
 export interface ImageDataBoundary {
   readonly mediaFields?: boolean;
+  galleryImage?(
+    galleryId: string,
+    index: number,
+    signal: AbortSignal,
+  ): Promise<ViewerImage | null>;
   page(
     variables: EntrySnapshot["variables"],
     signal: AbortSignal,

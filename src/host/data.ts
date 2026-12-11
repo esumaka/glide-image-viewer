@@ -66,6 +66,23 @@ interface FindImageData {
   readonly findImage: ViewerImage | null;
 }
 
+const galleryImageDocument = gql`
+  query GlideGalleryPreview($id: ID!, $index: Int!) {
+    findGallery(id: $id) {
+      id
+      image(index: $index) {
+        id title
+        paths { thumbnail preview image }
+        visual_files {
+          __typename
+          ... on ImageFile { id basename path width height size }
+          ... on VideoFile { id basename path width height size video_codec }
+        }
+      }
+    }
+  }
+`;
+
 export function createHostDataBoundary(
   api: HostDataApi,
 ): ImageDataBoundary | undefined {
@@ -79,6 +96,20 @@ export function createHostDataBoundary(
     return undefined;
   return {
     mediaFields: true,
+    async galleryImage(id, index, signal) {
+      const result = await service.getClient().query<{
+        findGallery: { image: ViewerImage } | null;
+      }>({
+        query: galleryImageDocument,
+        variables: { id, index },
+        fetchPolicy: "no-cache",
+        errorPolicy: "none",
+        context: { fetchOptions: { signal }, queryDeduplication: false },
+      });
+      if (signal.aborted)
+        throw new Error("The gallery preview request was cancelled.");
+      return result.data.findGallery?.image ?? null;
+    },
     async page(variables, signal) {
       const result = await service
         .getClient()

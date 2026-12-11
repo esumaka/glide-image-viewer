@@ -32,6 +32,205 @@ afterEach(() => {
     controller.getSession()?.close("unmount");
 });
 
+it("counts the gallery preview against the shared request budget and ignores it after close", async () => {
+  let resolvePreview!: (image: {
+    id: string;
+    paths: { thumbnail: null };
+  }) => void;
+  let previewSignal: AbortSignal | undefined;
+  const controller = viewer({
+    data: {
+      galleryImage: (_id, _index, signal) => {
+        previewSignal = signal;
+        return new Promise((resolve) => {
+          resolvePreview = resolve;
+        });
+      },
+      image: async () => null,
+      page: () => new Promise(() => {}),
+    },
+  });
+  controller.open(
+    {
+      ...entry,
+      source: { scopeId: "galleries", kind: "galleries", galleryId: "15" },
+      intent: "gallery-scrubber",
+      images: [],
+      totalCount: null,
+      targetPosition: 51,
+    },
+    "",
+  );
+  const session = controller.getSession();
+  expect(session?.getSnapshot().resources.dataRequests).toBe(2);
+  session?.close("button");
+  expect(previewSignal?.aborted).toBe(true);
+  resolvePreview({ id: "late-preview", paths: { thumbnail: null } });
+  await Promise.resolve();
+  expect(session?.getSnapshot()).toMatchObject({
+    status: "closed",
+    image: null,
+    resources: { dataRequests: 0 },
+  });
+});
+
+it("keeps a captured gallery preview on initial failure but allows only retry and close", async () => {
+  const page = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce({
+      totalCount: 2,
+      images: [
+        { id: "first", paths: { thumbnail: null } },
+        { id: "effective", paths: { thumbnail: null } },
+      ],
+    });
+  const controller = viewer({ data: { image: async () => null, page } });
+  controller.open(
+    {
+      ...entry,
+      source: { scopeId: "gallery-list", kind: "galleries", galleryId: "15" },
+      intent: "gallery-scrubber",
+      targetPosition: 2,
+      totalCount: 3,
+      variables: {
+        ...entry.variables,
+        filter: { page: 1, per_page: 50, sort: "path" },
+      },
+      imageOffset: 1,
+      images: [{ id: "captured", paths: { thumbnail: null } }],
+    },
+    "captured",
+  );
+  const session = controller.getSession();
+  await vi.waitFor(() =>
+    expect(session?.getSnapshot()).toMatchObject({
+      dataStatus: "failed",
+      initialLoadFailed: true,
+      image: { id: "captured" },
+    }),
+  );
+  expect(session?.dispatch({ type: "next", source: "button" })).toBe("ignored");
+  expect(session?.dispatch({ type: "retry-data", source: "button" })).toBe(
+    "accepted",
+  );
+  await vi.waitFor(() =>
+    expect(session?.getSnapshot()).toMatchObject({
+      dataStatus: "ready",
+      initialLoadFailed: false,
+      position: 2,
+      image: { id: "effective" },
+    }),
+  );
+});
+
+it("shows the gallery index preview until the effective page replaces it at the same position", async () => {
+  let finishPage!: (value: {
+    totalCount: number;
+    images: { id: string; paths: { thumbnail: null } }[];
+  }) => void;
+  const controller = viewer({
+    data: {
+      galleryImage: async () => ({
+        id: "preview-498",
+        paths: { thumbnail: null },
+      }),
+      image: async () => null,
+      page: () =>
+        new Promise((resolve) => {
+          finishPage = resolve;
+        }),
+    },
+  });
+  controller.open(
+    {
+      ...entry,
+      source: { scopeId: "galleries", kind: "galleries", galleryId: "15" },
+      intent: "gallery-scrubber",
+      images: [],
+      totalCount: null,
+      targetPosition: 1051,
+      variables: {
+        filter: { page: 1, per_page: 50, sort: "path", direction: "ASC" },
+        image_filter: { galleries: { value: ["15"], modifier: "INCLUDES" } },
+      },
+    },
+    "",
+  );
+  const session = controller.getSession();
+  await vi.waitFor(() =>
+    expect(session?.getSnapshot().image?.id).toBe("preview-498"),
+  );
+  finishPage({
+    totalCount: 1051,
+    images: [{ id: "effective-last", paths: { thumbnail: null } }],
+  });
+  await vi.waitFor(() =>
+    expect(session?.getSnapshot()).toMatchObject({
+      position: 1051,
+      image: { id: "effective-last" },
+      dataStatus: "ready",
+    }),
+  );
+  expect(session?.dispatch({ type: "previous", source: "keyboard" })).toBe(
+    "accepted",
+  );
+});
+
+it.each([
+  0, 1, 2,
+])("accepts a gallery page with %s results and rejects its late preview", async (totalCount) => {
+  let finishPreview!: (image: {
+    id: string;
+    paths: { thumbnail: null };
+  }) => void;
+  const controller = viewer({
+    data: {
+      galleryImage: () =>
+        new Promise((resolve) => {
+          finishPreview = resolve;
+        }),
+      image: async () => null,
+      page: async () => ({
+        totalCount,
+        images: Array.from({ length: totalCount }, (_, i) => ({
+          id: `effective-${i + 1}`,
+          paths: { thumbnail: null },
+        })),
+      }),
+    },
+  });
+  controller.open(
+    {
+      ...entry,
+      source: { scopeId: "galleries", kind: "galleries", galleryId: "15" },
+      intent: "gallery-scrubber",
+      images: [],
+      totalCount: null,
+      targetPosition: 2,
+      variables: {
+        filter: { page: 1, per_page: 50, sort: "path" },
+        image_filter: {},
+      },
+    },
+    "",
+  );
+  const session = controller.getSession();
+  await vi.waitFor(() =>
+    expect(session?.getSnapshot()).toMatchObject({
+      totalCount,
+      position: totalCount,
+      dataStatus: totalCount ? "ready" : "empty",
+    }),
+  );
+  finishPreview({ id: "late-preview", paths: { thumbnail: null } });
+  await Promise.resolve();
+  expect(session?.getSnapshot().image?.id ?? null).toBe(
+    totalCount ? `effective-${totalCount}` : null,
+  );
+  expect(session?.getSnapshot().resources.dataRequests).toBe(0);
+});
+
 it("refreshes an empty browsing set from the first page when images become available", async () => {
   const page = vi.fn().mockResolvedValueOnce({ totalCount: 0, images: [] });
   const controller = viewer({ data: { page, image: async () => null } });
@@ -656,4 +855,48 @@ it("clamps a refreshed position to the new last image and keeps failed refreshes
       position: 0,
     }),
   );
+});
+
+it("replaces a captured gallery preview with the effective page and latest count", async () => {
+  const controller = viewer({
+    data: {
+      image: async () => null,
+      page: async () => ({
+        totalCount: 2,
+        images: [
+          { id: "page-first", paths: { thumbnail: null } },
+          { id: "page-second", paths: { thumbnail: null } },
+        ],
+      }),
+    },
+  });
+  controller.open(
+    {
+      ...entry,
+      source: { scopeId: "gallery-list", kind: "galleries", galleryId: "15" },
+      intent: "gallery-scrubber",
+      targetPosition: 2,
+      totalCount: 3,
+      variables: {
+        ...entry.variables,
+        filter: { page: 1, per_page: 50, sort: "path" },
+      },
+      imageOffset: 0,
+      images: [
+        { id: "captured-first", paths: { thumbnail: null } },
+        { id: "captured", paths: { thumbnail: null } },
+      ],
+    },
+    "captured",
+  );
+  expect(controller.getSession()?.getSnapshot().image?.id).toBe("captured");
+  await vi.waitFor(() =>
+    expect(controller.getSession()?.getSnapshot()).toMatchObject({
+      position: 2,
+      totalCount: 2,
+      image: { id: "page-second" },
+    }),
+  );
+  controller.getSession()?.dispatch({ type: "previous", source: "button" });
+  expect(controller.getSession()?.getSnapshot().image?.id).toBe("page-first");
 });
