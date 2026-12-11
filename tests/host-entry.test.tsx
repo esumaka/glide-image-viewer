@@ -365,6 +365,373 @@ function createHost(locale = "zh-CN") {
   return { api, patched, notices };
 }
 
+function chapterPage(host: ReturnType<typeof createHost>) {
+  const native = vi.fn();
+  let captured: (() => void) | undefined;
+  let count = 323;
+  let id = "10";
+  function ChapterPanel(props: {
+    gallery: { chapters: { id: string; image_index: number }[] };
+    onClickChapter(index: number): void;
+  }) {
+    captured = () => props.onClickChapter(86);
+    return (
+      <button
+        data-chapter
+        type="button"
+        onClick={() => props.onClickChapter(86)}
+      >
+        Chapter
+      </button>
+    );
+  }
+  function Page(props: {
+    gallery: {
+      id: string;
+      image_count: number;
+      chapters: { id: string; image_index: number }[];
+    };
+  }) {
+    return (
+      <div data-filter="unrelated-search">
+        <ChapterPanel gallery={props.gallery} onClickChapter={native} />
+      </div>
+    );
+  }
+  function Loader() {
+    return (
+      <Page
+        gallery={{
+          id,
+          image_count: count,
+          chapters: [{ id: "13", image_index: 86 }],
+        }}
+      />
+    );
+  }
+  function Route(props: { component: React.ElementType; path: string }) {
+    const Component = props.component;
+    return <Component />;
+  }
+  function Routes() {
+    return <Route path="/galleries/:id/:tab?" component={Loader} />;
+  }
+  Object.assign(host.api, {
+    loadableComponents: { Galleries: async () => ({ default: Routes }) },
+  });
+  const App = host.patched<{ children: React.ReactNode }>(
+    "App",
+    ({ children }) => <>{children}</>,
+  );
+  return {
+    native,
+    callback: () => captured,
+    element: () => (
+      <App>
+        <React.Suspense fallback={null}>
+          <Route path="/galleries" component={Routes} />
+        </React.Suspense>
+      </App>
+    ),
+    count(value: number) {
+      count = value;
+    },
+    id(value: string) {
+      id = value;
+    },
+  };
+}
+
+function sceneGalleryPage(
+  host: ReturnType<typeof createHost>,
+  size = 1601,
+  index = 1255,
+) {
+  const native = vi.fn();
+  let captured: (() => void) | undefined;
+  let sceneId = "1";
+  let galleries = [{ id: "15" }];
+  let photos = Array.from({ length: size }, (_, at) => ({
+    key: `photo-${at}`,
+    src: `/thumb-${at}`,
+    width: 640,
+    height: 480,
+  }));
+  function PhotoGrid(props: {
+    photos: typeof photos;
+    onClick(event: unknown, value: { index: number }): void;
+  }) {
+    captured = () => props.onClick(new MouseEvent("click"), { index });
+    return (
+      <button
+        data-scene-photo
+        type="button"
+        onClick={(event) => props.onClick(event, { index })}
+      >
+        Photo
+      </button>
+    );
+  }
+  function GalleryViewer(_props: { galleryId: string }) {
+    return (
+      <div className="gallery">
+        <PhotoGrid photos={photos} onClick={native} />
+      </div>
+    );
+  }
+  Object.assign(host.api, {
+    loadableComponents: {
+      GalleryViewer: async () => ({ default: GalleryViewer }),
+    },
+  });
+  const Tab = host.patched<{
+    scene: { id: string; galleries: typeof galleries };
+    children: React.ReactNode;
+  }>("ScenePage.TabContent", (props) => <>{props.children}</>);
+  const App = host.patched<{ children: React.ReactNode }>("App", (props) => (
+    <>{props.children}</>
+  ));
+  return {
+    native,
+    callback: () => captured,
+    element: () => (
+      <App>
+        <React.Suspense fallback={null}>
+          <Tab scene={{ id: sceneId, galleries }}>
+            <a data-scene-card href="/galleries/15">
+              Gallery
+            </a>
+            <GalleryViewer galleryId="15" />
+          </Tab>
+        </React.Suspense>
+      </App>
+    ),
+    scene(value: string) {
+      sceneId = value;
+    },
+    galleries(value: typeof galleries) {
+      galleries = value;
+    },
+    reorder() {
+      photos = photos.map((photo, at) =>
+        at === 0 ? { ...photo, key: "replacement" } : photo,
+      );
+    },
+  };
+}
+
+it.each([
+  "chapter",
+  "scene",
+])("ignores a late %s host callback after the source has unmounted", async (kind) => {
+  const host = createHost("en");
+  const page =
+    kind === "chapter" ? chapterPage(host) : sceneGalleryPage(host, 40, 12);
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: { page: () => new Promise(() => {}), image: async () => null },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element()));
+  const callback = page.callback();
+  expect(callback).toBeTypeOf("function");
+  await act(async () => root?.render(null));
+  await act(async () => callback?.());
+  expect(controller.getSession()).toBeNull();
+  expect(page.native).not.toHaveBeenCalled();
+});
+
+it.each([
+  "chapter",
+  "scene",
+])("keeps %s request ownership across close, reopen, late results and retry", async (kind) => {
+  const host = createHost("en");
+  const page =
+    kind === "chapter" ? chapterPage(host) : sceneGalleryPage(host, 140, 85);
+  const requests: Array<{
+    signal: AbortSignal;
+    resolve(value: { totalCount: number; images: ViewerImage[] }): void;
+    reject(error: Error): void;
+  }> = [];
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: {
+      page: (_variables, signal) =>
+        new Promise((resolve, reject) =>
+          requests.push({ signal, resolve, reject }),
+        ),
+      image: async () => null,
+    },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element()));
+  await act(async () => page.callback()?.());
+  const first = controller.getSession();
+  await act(async () => first?.close("button"));
+  expect(requests[0]?.signal.aborted).toBe(true);
+  await act(async () => page.callback()?.());
+  const second = controller.getSession();
+  expect(second).not.toBe(first);
+  await act(async () =>
+    requests[0]?.resolve({
+      totalCount: 1,
+      images: [{ id: "late", paths: { thumbnail: null } }],
+    }),
+  );
+  expect(second?.getSnapshot().position).toBe(86);
+  await act(async () => requests[1]?.reject(new Error("Page unavailable")));
+  expect(second?.getSnapshot().initialLoadFailed).toBe(true);
+  expect(page.native).not.toHaveBeenCalled();
+  await act(async () =>
+    second?.dispatch({ type: "retry-data", source: "button" }),
+  );
+  await act(async () =>
+    requests[2]?.resolve({
+      totalCount: 140,
+      images: Array.from({ length: 50 }, (_, at) => ({
+        id: `valid-${51 + at}`,
+        paths: { thumbnail: null },
+      })),
+    }),
+  );
+  expect(second?.getSnapshot()).toMatchObject({
+    position: 86,
+    image: { id: "valid-86" },
+    initialLoadFailed: false,
+  });
+});
+
+it.each([
+  { galleries: [] },
+  { galleries: [{ id: "15" }, { id: "7" }] },
+])("retains the native scene operation outside an exactly single gallery: %j", async ({
+  galleries,
+}) => {
+  const host = createHost("en");
+  const page = sceneGalleryPage(host, 40, 12);
+  page.galleries(galleries);
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: { page: () => new Promise(() => {}), image: async () => null },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element()));
+  await act(async () => page.callback()?.());
+  expect(controller.getSession()).toBeNull();
+  expect(page.native).toHaveBeenCalledTimes(1);
+});
+
+it("opens a scene photo from a bounded continuous seed and accepts the independently ordered target page", async () => {
+  const host = createHost("en");
+  const page = sceneGalleryPage(host);
+  const pending: Array<{
+    variables: import("../src/viewer-session").EntrySnapshot["variables"];
+    resolve(value: { totalCount: number; images: ViewerImage[] }): void;
+  }> = [];
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: {
+      page: (variables) =>
+        new Promise((resolve) => pending.push({ variables, resolve })),
+      image: async () => null,
+    },
+  });
+  const open = vi.spyOn(controller, "open");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element()));
+  expect(
+    document.querySelector("[data-scene-card]")?.getAttribute("href"),
+  ).toBe("/galleries/15");
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-scene-photo]")?.click(),
+  );
+  expect(controller.getSession()?.getSnapshot()).toMatchObject({
+    position: 1256,
+    image: { id: "photo-1255", paths: { thumbnail: "/thumb-1255" } },
+    entry: {
+      source: { kind: "scene_gallery", entityId: "1", galleryId: "15" },
+    },
+  });
+  const seed = open.mock.calls[0]?.[0];
+  expect(seed?.images.length).toBeLessThanOrEqual(1000);
+  expect(seed?.images.some((image) => image.id === "photo-1255")).toBe(true);
+  expect(
+    controller.getSession()?.getSnapshot().resources.cachedRecords,
+  ).toBeLessThanOrEqual(1000);
+  expect(pending[0]?.variables).toEqual({
+    filter: { page: 26, per_page: 50, sort: "path", direction: "ASC" },
+    image_filter: { galleries: { value: ["15"], modifier: "INCLUDES" } },
+  });
+  await act(async () =>
+    pending[0]?.resolve({
+      totalCount: 1601,
+      images: Array.from({ length: 50 }, (_, at) => ({
+        id: `effective-${1251 + at}`,
+        paths: { thumbnail: null },
+      })),
+    }),
+  );
+  expect(controller.getSession()?.getSnapshot()).toMatchObject({
+    position: 1256,
+    image: { id: "effective-1256" },
+    dataStatus: "ready",
+  });
+  await act(async () =>
+    controller.getSession()?.dispatch({ type: "next", source: "button" }),
+  );
+  expect(controller.getSession()?.getSnapshot()).toMatchObject({
+    position: 1257,
+    image: { id: "effective-1257" },
+  });
+  expect(page.native).not.toHaveBeenCalled();
+  const session = controller.getSession();
+  page.reorder();
+  await act(async () => root?.render(page.element()));
+  expect(session?.getSnapshot().refreshing).toBe(true);
+  page.scene("2");
+  await act(async () => root?.render(page.element()));
+  expect(controller.getSession()).toBeNull();
+});
+
+it("opens a chapter at its one-based index in the complete gallery and closes with its page", async () => {
+  const host = createHost("en");
+  const page = chapterPage(host);
+  const request = vi.fn(
+    async (
+      _variables: import("../src/viewer-session").EntrySnapshot["variables"],
+    ) => new Promise<never>(() => {}),
+  );
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: { page: request, image: async () => null },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page.element()));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-chapter]")?.click(),
+  );
+  expect(controller.getSession()?.getSnapshot()).toMatchObject({
+    position: 86,
+    entry: {
+      intent: "chapter",
+      source: { kind: "gallery_chapter", galleryId: "10", chapterId: "13" },
+    },
+  });
+  expect(request.mock.calls[0]?.[0]).toEqual({
+    filter: { page: 2, per_page: 50, sort: "path", direction: "ASC" },
+    image_filter: { galleries: { value: ["10"], modifier: "INCLUDES" } },
+  });
+  expect(page.native).not.toHaveBeenCalled();
+  const session = controller.getSession();
+  page.count(324);
+  await act(async () => root?.render(page.element()));
+  expect(controller.getSession()).toBe(session);
+  expect(session?.getSnapshot().refreshing).toBe(true);
+  page.id("15");
+  await act(async () => root?.render(page.element()));
+  expect(controller.getSession()).toBeNull();
+});
+
 function hostPage(
   host: ReturnType<typeof createHost>,
   id = "images-1",

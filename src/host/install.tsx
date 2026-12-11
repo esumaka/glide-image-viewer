@@ -23,6 +23,7 @@ import {
 } from "../viewer-session";
 import { createBrowserFullscreenTarget } from "./capabilities";
 import { createBrowserCloseDisplay } from "./close";
+import { installGalleryDetailEntries } from "./gallery-detail-entries";
 import { installGalleryEntries } from "./gallery-entries";
 import { bindCanvasInput } from "./image-input";
 import { createBrowserImageDisplayTarget } from "./image-motion";
@@ -1166,5 +1167,6 @@ export function installImageViewer(
     />
   ));
   installGalleryEntries(api, controller, EntitySource);
+  installGalleryDetailEntries(api, controller);
   return controller;
 }

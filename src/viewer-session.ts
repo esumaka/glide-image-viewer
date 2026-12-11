@@ -121,6 +121,7 @@ export interface EntrySnapshot {
       | "scene_gallery";
     readonly entityId?: string;
     readonly galleryId?: string;
+    readonly chapterId?: string;
     readonly excludedGalleryId?: string;
   };
   readonly listId: string;

@@ -62,6 +62,14 @@ export interface StashPluginApi extends HostDataApi {
     };
   };
   readonly components?: Record<string, unknown>;
+  readonly loadableComponents?: Partial<
+    Record<
+      "Galleries" | "GalleryViewer",
+      () => Promise<{
+        default: ReactTypes.FunctionComponent<Record<string, unknown>>;
+      }>
+    >
+  >;
   readonly Event: EventTarget;
   readonly patch: { instead(name: string, callback: HostPatch): void };
 }
