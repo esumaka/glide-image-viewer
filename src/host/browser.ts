@@ -83,6 +83,17 @@ export function createBrowserLease(
           event instanceof window.CustomEvent
         ) {
           const location = event.detail?.data?.location;
+          // Stash replaces the query string when a mounted source changes its
+          // page, display mode, or filters. The source owns collection refresh;
+          // its replacement history entry remains owned by the host.
+          const currentUrl = new URL(window.location.href);
+          if (
+            !released &&
+            location?.pathname === currentUrl.pathname &&
+            currentUrl.pathname === url.pathname &&
+            currentUrl.hash === url.hash
+          )
+            return;
           if (location && window.location.href === url.href) {
             if (isCurrent()) return;
             if (

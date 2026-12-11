@@ -22,6 +22,54 @@ afterEach(() => {
 });
 
 describe("viewer history", () => {
+  it("keeps a source query replacement in the same session without reclaiming host history", () => {
+    history.replaceState({ key: "source-query" }, "", "/images?q=before");
+    const events = new EventTarget();
+    const controller = createViewerController(
+      createBrowserLease(document, events),
+    );
+    controller.open(entry, "a");
+    const session = controller.getSession();
+    const hostState = { key: "updated-query", state: { retained: true } };
+    history.replaceState(hostState, "", "/images?q=after&p=2");
+    events.dispatchEvent(
+      new CustomEvent("stash:location", {
+        detail: {
+          data: {
+            location: { pathname: "/images", search: "?q=after&p=2", hash: "" },
+          },
+        },
+      }),
+    );
+    expect(controller.getSession()).toBe(session);
+    expect(session?.getSnapshot().collectionVersion).toBe(1);
+    const nextHostState = { key: "updated-sort", state: { retained: true } };
+    history.replaceState(
+      nextHostState,
+      "",
+      "/images?q=after&p=2&sort=created_at",
+    );
+    events.dispatchEvent(
+      new CustomEvent("stash:location", {
+        detail: {
+          data: {
+            location: {
+              pathname: "/images",
+              search: "?q=after&p=2&sort=created_at",
+              hash: "",
+            },
+          },
+        },
+      }),
+    );
+    expect(controller.getSession()).toBe(session);
+    const back = vi.spyOn(history, "back").mockImplementation(() => {});
+    session?.close("button");
+    expect(controller.getSession()).toBeNull();
+    expect(history.state).toEqual(nextHostState);
+    expect(back).not.toHaveBeenCalled();
+  });
+
   it("reclaims its own history entry exactly once after a pull-down close", async () => {
     const hostState = { key: "list-before-pull-down", state: { page: 4 } };
     history.replaceState(hostState, "", location.href);
