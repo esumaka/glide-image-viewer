@@ -44,6 +44,7 @@ import type { VideoBoundary } from "./native-video";
 import type { ProgressDisplayTarget } from "./progress-motion";
 import { createPullDown } from "./pull-down";
 import { createSlideshow, type SlideshowSnapshot } from "./slideshow";
+import { browsingIdentity, writeChangesBrowsingSet } from "./viewer-entry";
 import {
   loadViewerPreferences,
   type PreferenceStorage,
@@ -103,6 +104,25 @@ export interface ViewerImage {
 }
 
 export interface EntrySnapshot {
+  readonly source?: {
+    readonly scopeId: string;
+    readonly kind:
+      | "images"
+      | "gallery_images"
+      | "performer_images"
+      | "studio_images"
+      | "tag_images"
+      | "gallery_add_images"
+      | "galleries"
+      | "performer_galleries"
+      | "studio_galleries"
+      | "tag_galleries"
+      | "gallery_chapter"
+      | "scene_gallery";
+    readonly entityId?: string;
+    readonly galleryId?: string;
+    readonly excludedGalleryId?: string;
+  };
   readonly listId: string;
   readonly generation: number;
   readonly kind: "images" | "gallery" | "performer";
@@ -116,9 +136,11 @@ export interface EntrySnapshot {
     };
     readonly image_filter: { readonly [key: string]: JsonValue };
   };
-  readonly totalCount: number;
+  readonly totalCount: number | null;
   readonly images: readonly ViewerImage[];
   readonly imageOffset?: number;
+  readonly targetPosition?: number;
+  readonly intent?: "image" | "gallery-start" | "gallery-position" | "chapter";
 }
 
 export type CloseReason =
@@ -294,6 +316,10 @@ export function createViewerController(
   let settling = false;
   let settlingSession: ViewerSession | null = null;
   let pending: { entry: EntrySnapshot; imageId: string } | null = null;
+  const refreshers = new WeakMap<
+    ViewerSession,
+    NonNullable<ReturnType<typeof createBrowsingSet>>["refresh"]
+  >();
   const subscribers = new Set<() => void>();
   const publish = () => {
     for (const listener of subscribers) listener();
@@ -301,6 +327,14 @@ export function createViewerController(
 
   const controller = {
     getSession: () => active,
+    refresh(
+      entry: EntrySnapshot,
+      changeKey: string,
+    ): "accepted" | "ignored" | "invalid" {
+      return active
+        ? (refreshers.get(active)?.(entry, changeKey) ?? "invalid")
+        : "invalid";
+    },
     closeEntry(listId: string) {
       if (pending?.entry.listId === listId) pending = null;
       if (active?.getSnapshot().entry.listId === listId)
@@ -328,14 +362,36 @@ export function createViewerController(
       if (
         current?.status === "open" &&
         current?.entry.listId === entry.listId &&
-        current.entry.generation === entry.generation &&
-        current.image?.id === imageId
+        browsingIdentity(current.entry) === browsingIdentity(entry) &&
+        (entry.targetPosition !== undefined
+          ? current.position === entry.targetPosition &&
+            (!imageId || current.image?.id === imageId)
+          : current.image?.id === imageId)
       ) {
         collection.dispose();
         return { status: "ignored", session: active ?? undefined };
       }
       if (active || settling) {
-        pending = { entry: collection.getSnapshot().entry, imageId };
+        const index =
+          entry.targetPosition === undefined
+            ? entry.images.findIndex((image) => image.id === imageId)
+            : entry.targetPosition -
+              (entry.variables.filter.page - 1) *
+                entry.variables.filter.per_page -
+              (entry.imageOffset ?? 0) -
+              1;
+        const start = Math.max(
+          0,
+          Math.min(index - 500, entry.images.length - 1000),
+        );
+        pending = {
+          entry: {
+            ...entry,
+            images: entry.images.slice(start, start + 1000),
+            imageOffset: (entry.imageOffset ?? 0) + start,
+          },
+          imageId,
+        };
         collection.dispose();
         active?.close("replaced");
         return { status: "accepted" };
@@ -393,14 +449,16 @@ export function createViewerController(
           items: Object.freeze([]),
         }),
         controlsVisible: true,
-        informationOpen: (browser.viewport?.().width ?? 0) >= 1024,
+        informationOpen: false,
         information: {
-          visible: (browser.viewport?.().width ?? 0) >= 1024,
+          visible: false,
           dragging: false,
           settling: false,
         },
-        ratingEditable: writes.enabled,
-        oCountEditable: writes.oCountEnabled,
+        ratingEditable:
+          writes.enabled && collection.getSnapshot().totalCountKnown,
+        oCountEditable:
+          writes.oCountEnabled && collection.getSnapshot().totalCountKnown,
         oCountWrite: writes.getSnapshot(
           collection.getSnapshot().image?.id,
           "o_counter",
@@ -439,6 +497,7 @@ export function createViewerController(
       };
       let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
       const syncSlideshow = () => {
+        if (snapshot.refreshFailed) slideshow.stop();
         if (
           snapshot.media.thumbnail.status === "failed" &&
           snapshot.media.original.status === "failed"
@@ -448,7 +507,9 @@ export function createViewerController(
           snapshot.position,
           snapshot.totalCount,
           snapshot.media.display !== "placeholder",
-          interactionBusy() ||
+          snapshot.refreshing ||
+            !snapshot.totalCountKnown ||
+            interactionBusy() ||
             imageMotion.busy() ||
             browser.visibility?.visible() === false,
         );
@@ -630,31 +691,53 @@ export function createViewerController(
         transaction(() => {
           if (snapshot.status !== "open") return;
           const next = collection.getSnapshot();
+          if (
+            (snapshot.refreshing && !next.refreshing) ||
+            next.collectionVersion !== snapshot.collectionVersion
+          ) {
+            input.interrupt();
+            filmstripInput.discard();
+            media.stopVideo();
+            slideshow.resetRound();
+          }
           selectionChanged = next.image?.id !== snapshot.image?.id;
           snapshot = Object.freeze({
             ...snapshot,
             ...next,
+            ratingEditable:
+              writes.enabled && !next.refreshing && next.totalCountKnown,
+            oCountEditable:
+              writes.oCountEnabled && !next.refreshing && next.totalCountKnown,
             ratingWrite: writes.getSnapshot(next.image?.id),
             oCountWrite: writes.getSnapshot(next.image?.id, "o_counter"),
           });
-          media.setDemand(collection.getMediaDemand());
+          if (!next.refreshing) media.setDemand(collection.getMediaDemand());
           publishSession();
         }),
       );
-      const unsubscribeWrites = writes.subscribe((_id, fields) => {
-        if (snapshot.status !== "open") return;
-        if (fields) collection.acceptMetadata(fields);
-        snapshot = Object.freeze({
-          ...snapshot,
-          ratingWrite: writes.getSnapshot(snapshot.image?.id),
-          oCountWrite: writes.getSnapshot(snapshot.image?.id, "o_counter"),
-          resources: Object.freeze({
-            ...snapshot.resources,
-            metadataVersions: writes.versionCount(),
-          }),
-        });
-        publishSession();
-      });
+      let writeRevision = 0;
+      const unsubscribeWrites = writes.subscribe(
+        (_id, fields, committedField) => {
+          if (snapshot.status !== "open") return;
+          if (fields) collection.acceptMetadata(fields);
+          if (
+            committedField &&
+            writeChangesBrowsingSet(snapshot.entry, committedField)
+          ) {
+            collection.refresh(snapshot.entry, `write:${++writeRevision}`);
+          }
+          snapshot = Object.freeze({
+            ...snapshot,
+            ratingWrite: writes.getSnapshot(snapshot.image?.id),
+            oCountWrite: writes.getSnapshot(snapshot.image?.id, "o_counter"),
+            resources: Object.freeze({
+              ...snapshot.resources,
+              metadataVersions: writes.versionCount(),
+            }),
+          });
+          publishSession();
+        },
+      );
       let release: (reason: CloseReason) => void | Promise<void> = () => {};
       let releaseVisibility = () => {};
       const exitAbort = new AbortController();
@@ -758,7 +841,7 @@ export function createViewerController(
                   : state.visible,
             },
           });
-          collection.requireMetadata(state.visible);
+          collection.requireMetadata(state.open || state.visible);
           publishSession();
         },
       });
@@ -802,8 +885,16 @@ export function createViewerController(
           const edges = view.gestureEligibility(snapshot);
           return {
             width: edges.width,
-            previous: snapshot.totalCount > 1 && edges.previous,
-            next: snapshot.totalCount > 1 && edges.next,
+            previous:
+              !snapshot.refreshing &&
+              snapshot.totalCountKnown &&
+              snapshot.totalCount > 1 &&
+              edges.previous,
+            next:
+              !snapshot.refreshing &&
+              snapshot.totalCountKnown &&
+              snapshot.totalCount > 1 &&
+              edges.next,
           };
         },
         pose: () =>
@@ -891,6 +982,8 @@ export function createViewerController(
           transaction<ReturnType<ViewerSession["handleFilmstripInput"]>>(() => {
             if (
               snapshot.status !== "open" ||
+              snapshot.refreshing ||
+              !snapshot.totalCountKnown ||
               !snapshot.filmstrip.visible ||
               !input.allowCommand() ||
               information.handling()
@@ -973,6 +1066,37 @@ export function createViewerController(
         dispatch(command) {
           return transaction<ReturnType<ViewerSession["dispatch"]>>(() => {
             if (snapshot.status !== "open") return "ignored";
+            if (
+              (snapshot.refreshFailed ||
+                snapshot.initialLoadFailed ||
+                !snapshot.totalCountKnown) &&
+              snapshot.dataStatus === "failed" &&
+              ![
+                "close",
+                "retry-data",
+                "measure-canvas",
+                "set-visible-media",
+                "set-originals-paused",
+              ].includes(command.type)
+            )
+              return "ignored";
+            if (
+              (snapshot.refreshing || !snapshot.totalCountKnown) &&
+              [
+                "next",
+                "previous",
+                "jump",
+                "select-filmstrip",
+                "set-rating",
+                "retry-o-count",
+                "increment-o-count",
+                "decrement-o-count",
+                "reset-o-count",
+                "play-video",
+                "toggle-slideshow",
+              ].includes(command.type)
+            )
+              return "ignored";
             if (
               ["play-video", "retry-media", "retry-data"].includes(
                 command.type,
@@ -1335,6 +1459,7 @@ export function createViewerController(
           } else finish();
         },
       };
+      refreshers.set(session, collection.refresh.bind(collection));
       active = session;
       releaseVisibility =
         browser.visibility?.subscribe(() => publishSession()) ?? (() => {});

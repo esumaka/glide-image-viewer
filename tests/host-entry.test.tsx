@@ -66,6 +66,12 @@ it.each([
   await act(async () =>
     document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
   );
+
+  await act(async () => {
+    controller
+      .getSession()
+      ?.dispatch({ type: "toggle-information", source: "button" });
+  });
   const session = controller.getSession();
   if (!session) throw new Error("Session did not open");
   await act(async () => {
@@ -403,6 +409,189 @@ function hostPage(
     previews: () => previews,
   };
 }
+
+it.each([
+  "grid",
+  "wall",
+])("opens root %s through the list callback under a stable App owner and refreshes only observed changes", async (mode) => {
+  const host = createHost("en");
+  const pages: Array<{
+    resolve(value: {
+      totalCount: number;
+      images: readonly ViewerImage[];
+    }): void;
+  }> = [];
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: {
+      page: () => new Promise((resolve) => pages.push({ resolve })),
+      image: async () => null,
+    },
+  });
+  const App = host.patched<{ children?: React.ReactNode }>(
+    "App",
+    ({ children }) => <>{children}</>,
+  );
+  const native = vi.fn();
+  let filter = makeFilter();
+  let display = mode;
+  let images: ViewerImage[] = [
+    { id: "root-first", paths: { thumbnail: null } },
+  ];
+  function Grid(props: {
+    images: readonly ViewerImage[];
+    onPreview(index: number, event: React.MouseEvent): void;
+  }) {
+    return (
+      <button
+        type="button"
+        data-root
+        onClick={(event) => props.onPreview(0, event)}
+      >
+        Preview
+      </button>
+    );
+  }
+  function Wall(props: {
+    images: readonly ViewerImage[];
+    handleImageOpen(index: number): void;
+  }) {
+    return (
+      <button type="button" data-root onClick={() => props.handleImageOpen(0)}>
+        Preview
+      </button>
+    );
+  }
+  const List = host.patched<import("../src/host/types").ImageListProps>(
+    "ImageList",
+    (props) =>
+      display === "grid" ? (
+        <Grid images={props.images} onPreview={native} />
+      ) : (
+        <Wall images={props.images} handleImageOpen={native} />
+      ),
+  );
+  const Filtered = host.patched<{ view: string }>("FilteredImageList", () => (
+    <List filter={filter} images={images} totalCount={72} />
+  ));
+  const page = (visible = true) => (
+    <App>{visible ? <Filtered view="images" /> : null}</App>
+  );
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(page()));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-root]")?.click(),
+  );
+  const session = controller.getSession();
+  expect(session?.getSnapshot()).toMatchObject({
+    image: { id: "root-first" },
+    position: 26,
+  });
+  expect(document.querySelector(".glide-image-viewer")).not.toBeNull();
+  expect(native).not.toHaveBeenCalled();
+  images = [...images];
+  await act(async () => root?.render(page()));
+  expect(pages).toHaveLength(0);
+  const initialFilter = filter;
+  filter = {
+    ...makeFilter(),
+    currentPage: 3,
+    makeFindFilter: () => ({ ...makeFilter().makeFindFilter(), page: 3 }),
+  };
+  images = [{ id: "next-host-page", paths: { thumbnail: null } }];
+  await act(async () => root?.render(page()));
+  display = display === "grid" ? "wall" : "grid";
+  await act(async () => root?.render(page()));
+  expect(pages).toHaveLength(0);
+  filter = initialFilter;
+  images = [{ id: "root-first", paths: { thumbnail: null } }];
+  await act(async () => root?.render(page()));
+  expect(pages).toHaveLength(0);
+  images = [{ id: "changed", paths: { thumbnail: null } }];
+  await act(async () => root?.render(page()));
+  expect(controller.getSession()).toBe(session);
+  expect(session?.getSnapshot().refreshing).toBe(true);
+  expect(
+    document.querySelector<HTMLButtonElement>(".glide-nav-right")?.disabled,
+  ).toBe(true);
+  expect(
+    document.querySelector<HTMLButtonElement>(".glide-counter")?.disabled,
+  ).toBe(true);
+  expect(
+    document.querySelector(".glide-media-feedback")?.textContent,
+  ).toContain("Loading image data");
+  expect(pages).toHaveLength(1);
+  images = [...images];
+  await act(async () => root?.render(page()));
+  expect(pages).toHaveLength(1);
+  filter = {
+    ...makeFilter(),
+    searchTerm: "changed",
+    makeFindFilter: () => ({ ...makeFilter().makeFindFilter(), q: "changed" }),
+  };
+  await act(async () => root?.render(page()));
+  expect(pages).toHaveLength(2);
+  expect(controller.getSession()).toBe(session);
+  expect(session?.getSnapshot().entry.variables.filter.q).toBe("changed");
+  await act(async () => root?.render(page(false)));
+  expect(controller.getSession()).toBeNull();
+  expect(document.querySelector(".glide-image-viewer")).toBeNull();
+});
+
+it("preserves exactly one native preview when the root list structure cannot be verified", async () => {
+  const host = createHost("en");
+  const controller = installImageViewer(host.api, { acquire: () => () => {} });
+  const App = host.patched<{ children?: React.ReactNode }>(
+    "App",
+    ({ children }) => children,
+  );
+  const page = hostPage(host);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(<App>{page.element}</App>));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
+  );
+  expect(page.previews()).toBe(1);
+  expect(controller.getSession()).toBeNull();
+});
+
+it("disables position controls when a known-count initial request fails", async () => {
+  const host = createHost("en");
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: {
+      page: async () => {
+        throw new Error("Offline");
+      },
+      image: async () => null,
+    },
+  });
+  const App = host.patched("App", () => null);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(<App />));
+  await act(async () =>
+    controller.open(
+      {
+        listId: "initial",
+        generation: 1,
+        kind: "images",
+        targetPosition: 26,
+        totalCount: 72,
+        images: [],
+        variables: { filter: { page: 2, per_page: 25 }, image_filter: {} },
+      },
+      "",
+    ),
+  );
+  expect(controller.getSession()?.getSnapshot().initialLoadFailed).toBe(true);
+  expect(
+    document.querySelector<HTMLButtonElement>(".glide-counter")?.disabled,
+  ).toBe(true);
+  expect(
+    document.querySelector<HTMLButtonElement>(".glide-nav-right")?.disabled,
+  ).toBe(true);
+  expect(document.querySelector(".glide-image-controls")).toBeNull();
+});
 
 describe("host entry", () => {
   it("changes the fullscreen button only after native confirmation and keeps a foreign fullscreen owner when closing", async () => {
@@ -1088,7 +1277,7 @@ describe("host entry", () => {
     expect(leases).toBe(0);
   });
 
-  it("cleans a portal render failure and invokes the original preview even when the notice fails", async () => {
+  it("cleans a portal render failure without invoking the original preview after takeover", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const host = createHost();
@@ -1110,7 +1299,7 @@ describe("host entry", () => {
       document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
     );
     expect(controller.getSession()).toBeNull();
-    expect(page.previews()).toBe(1);
+    expect(page.previews()).toBe(0);
     expect(document.querySelector("button[data-image]")).not.toBeNull();
   });
 
@@ -1367,6 +1556,15 @@ it("shows real metadata, preserves original text and native modified links, and 
   await act(async () =>
     document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
   );
+
+  await act(async () => {
+    controller
+      .getSession()
+      ?.dispatch({ type: "toggle-information", source: "button" });
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 220));
+  });
   const panel = document.querySelector(".glide-information-panel");
   // JSDOM has no text layout; the native link keeps the complete accessible title.
   expect(
@@ -1513,6 +1711,12 @@ it("follows the public host rating configuration without changing stored metadat
   await act(async () =>
     document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
   );
+
+  await act(async () => {
+    controller
+      .getSession()
+      ?.dispatch({ type: "toggle-information", source: "button" });
+  });
   expect(document.querySelector(".glide-rating-number")?.textContent).toBe(
     "4.25",
   );
@@ -1560,6 +1764,12 @@ it("edits ratings with preserved invalid input, cancellation and real star comma
   await act(async () =>
     document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
   );
+
+  await act(async () => {
+    controller
+      .getSession()
+      ?.dispatch({ type: "toggle-information", source: "button" });
+  });
   expect(document.querySelectorAll(".glide-rating-stars .rated")).toHaveLength(
     4,
   );
@@ -1699,6 +1909,12 @@ it("shows the latest queued star rating immediately and clears an already select
   await act(async () =>
     document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
   );
+
+  await act(async () => {
+    controller
+      .getSession()
+      ?.dispatch({ type: "toggle-information", source: "button" });
+  });
   const select = async (star: number) =>
     act(async () => {
       document
@@ -1769,6 +1985,12 @@ it("restores the server rating when a pending star write fails", async () => {
   await act(async () =>
     document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
   );
+
+  await act(async () => {
+    controller
+      .getSession()
+      ?.dispatch({ type: "toggle-information", source: "button" });
+  });
   await act(async () =>
     document
       .querySelector<HTMLButtonElement>(".glide-rating-star:nth-child(2)")
@@ -2006,6 +2228,12 @@ it("routes native canvas wheel and pointer taps to the session while preserving 
   await act(async () =>
     document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
   );
+
+  await act(async () => {
+    controller
+      .getSession()
+      ?.dispatch({ type: "toggle-information", source: "button" });
+  });
   const session = controller.getSession();
   if (!session) throw new Error("Session did not open");
   const canvas = document.querySelector<HTMLDivElement>(".glide-main-canvas");
@@ -2171,6 +2399,12 @@ it.each([
   await act(async () =>
     document.querySelector<HTMLButtonElement>("button[data-image]")?.click(),
   );
+
+  await act(async () => {
+    controller
+      .getSession()
+      ?.dispatch({ type: "toggle-information", source: "button" });
+  });
   const button = (label: string) =>
     Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
       (node) => node.getAttribute("aria-label") === label,

@@ -86,6 +86,7 @@ export interface MediaSnapshot {
 }
 
 interface MediaDemand {
+  readonly collectionVersion?: number;
   readonly current: ViewerImage | null;
   readonly thumbnails: readonly { image: ViewerImage; distance: number }[];
   readonly originals: readonly { image: ViewerImage; distance: number }[];
@@ -94,6 +95,7 @@ interface MediaDemand {
 
 function sameDemand(previous: MediaDemand | undefined, next: MediaDemand) {
   return (
+    previous?.collectionVersion === next.collectionVersion &&
     previous?.current === next.current &&
     (["thumbnails", "originals"] as const).every(
       (type) =>
@@ -112,6 +114,8 @@ function sameDemand(previous: MediaDemand | undefined, next: MediaDemand) {
 }
 
 interface Resource {
+  retainedAcrossRefresh?: boolean;
+  fileId?: string;
   readonly key: string;
   readonly type: "thumbnail" | "original";
   imageIds: Set<string>;
@@ -782,6 +786,13 @@ export function createMediaResources(
     },
     setDemand(demand: MediaDemand) {
       if (disposed || stopped || sameDemand(lastDemand, demand)) return;
+      if (
+        lastDemand &&
+        lastDemand.collectionVersion !== demand.collectionVersion
+      ) {
+        for (const r of resources.values())
+          if (r.content) r.retainedAcrossRefresh = true;
+      }
       // Store before notifying: observers can synchronously reenter the manager.
       lastDemand = demand;
       const changed = image?.id !== demand.current?.id;
@@ -819,10 +830,11 @@ export function createMediaResources(
         for (const id of r.imageIds) {
           const owner = cached.get(id);
           if (
-            !owner ||
-            (r.type === "thumbnail"
-              ? owner.paths.thumbnail
-              : owner.paths.image) !== r.url
+            (!owner && !r.retainedAcrossRefresh) ||
+            (owner &&
+              (r.type === "thumbnail"
+                ? owner.paths.thumbnail
+                : owner.paths.image) !== r.url)
           )
             r.imageIds.delete(id);
         }
@@ -848,6 +860,11 @@ export function createMediaResources(
           if (!url) continue;
           const key = JSON.stringify([type, url]);
           let r = resources.get(key);
+          if (r && main?.id && r.fileId && r.fileId !== main.id) {
+            release(r);
+            resources.delete(key);
+            r = undefined;
+          }
           if (!r) {
             r = resource(key, type);
             r.url = url;
@@ -861,6 +878,7 @@ export function createMediaResources(
           )
             r.phase = "queued";
           if (!r.demanded) r.distance = distance;
+          if (main?.id) r.fileId = main.id;
           r.demanded = true;
           r.imageIds.add(candidate.id);
           prioritize(r);
@@ -880,12 +898,26 @@ export function createMediaResources(
           !r.imageIds.has(image?.id ?? "");
         if (oversizedNeighbor) release(r);
         if (
-          (!r.demanded && (r.type === "original" || !r.content)) ||
+          (!r.demanded &&
+            ((!r.retainedAcrossRefresh && r.type === "original") ||
+              !r.content)) ||
           r.imageIds.size === 0
         ) {
           release(r);
           resources.delete(key);
         }
+      }
+      const originalResources = [...resources.values()].filter(
+        (r) => r.type === "original",
+      );
+      const victims = originalResources
+        .filter((r) => !r.demanded)
+        .sort((a, b) => a.lastUsed - b.lastUsed);
+      let excess = originalResources.length - 3;
+      for (const victim of victims) {
+        if (excess-- <= 0) break;
+        release(victim);
+        resources.delete(victim.key);
       }
       pump();
       publish();

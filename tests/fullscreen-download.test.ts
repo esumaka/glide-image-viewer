@@ -712,6 +712,7 @@ it("keeps filmstrip selection and geometry through native fullscreen, downloads 
   expect(
     session.dispatch({ type: "toggle-fullscreen", source: "button" }),
   ).toBe("accepted");
+  session.dispatch({ type: "toggle-information", source: "button" });
   width = 1023;
   session.dispatch({
     type: "measure-canvas",

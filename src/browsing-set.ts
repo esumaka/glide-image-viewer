@@ -11,10 +11,15 @@ import type {
 } from "./viewer-session";
 
 export interface BrowsingSetSnapshot {
+  readonly collectionVersion: number;
+  readonly refreshing: boolean;
+  readonly refreshFailed: boolean;
+  readonly initialLoadFailed: boolean;
   readonly entry: EntrySnapshot;
   readonly image: ViewerImage | null;
   readonly position: number;
   readonly totalCount: number;
+  readonly totalCountKnown: boolean;
   readonly dataStatus: "ready" | "loading" | "failed" | "unavailable" | "empty";
   readonly metadataStatus: BrowsingSetSnapshot["dataStatus"];
   readonly dataRetrying: boolean;
@@ -91,10 +96,12 @@ export function createBrowsingSet(
   const index = entry.images.findIndex((image) => image.id === imageId);
   const { page, per_page: perPage, sort } = entry.variables.filter;
   const offset = entry.imageOffset ?? 0;
-  let position = (page - 1) * perPage + offset + index + 1;
+  let position =
+    entry.targetPosition ?? (page - 1) * perPage + offset + index + 1;
+  const explicitTarget = entry.targetPosition !== undefined;
   if (
-    index < 0 ||
-    !imageId ||
+    (!explicitTarget && (index < 0 || !imageId)) ||
+    (explicitTarget && (!boundary || position < 1)) ||
     !entry.listId ||
     !Number.isSafeInteger(entry.generation) ||
     !Number.isSafeInteger(page) ||
@@ -103,18 +110,29 @@ export function createBrowsingSet(
     perPage < 1 ||
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
-    !Number.isSafeInteger(entry.totalCount) ||
+    (entry.totalCount !== null &&
+      (!Number.isSafeInteger(entry.totalCount) || entry.totalCount < 0)) ||
     !Number.isSafeInteger(position) ||
-    position > entry.totalCount ||
+    (entry.totalCount !== null &&
+      position > entry.totalCount &&
+      entry.totalCount !== 0) ||
     entry.images.length + offset > perPage ||
-    entry.images.filter((candidate) => candidate.id === imageId).length !== 1 ||
+    (!explicitTarget &&
+      entry.images.filter((candidate) => candidate.id === imageId).length !==
+        1) ||
     sort === "random" ||
     sort === "random_-1"
   )
     return null;
 
-  const start = Math.max(0, Math.min(index - 500, entry.images.length - 1000));
-  const context = readonlyCopy({
+  const targetIndex = explicitTarget
+    ? position - (page - 1) * perPage - offset - 1
+    : index;
+  const start = Math.max(
+    0,
+    Math.min(targetIndex - 500, entry.images.length - 1000),
+  );
+  let context = readonlyCopy({
     ...entry,
     images: [],
     imageOffset: offset + start,
@@ -138,19 +156,30 @@ export function createBrowsingSet(
   let stopped = false;
   let sequence = 0;
   let selection = 0;
-  let selectionKind: "jump" | "step" = "step";
+  let selectionKind: "jump" | "step" = explicitTarget ? "jump" : "step";
   let acceptedTotal = 0;
+  let refreshRequest: AbortController | undefined;
+  let refreshRead: MetadataRead | undefined;
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let refreshKey: string | undefined;
+  let refreshEntry: EntrySnapshot | undefined;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let awaitingInitialPage = explicitTarget && !records.get(position)?.image;
   let snapshot: BrowsingSetSnapshot = Object.freeze({
+    collectionVersion: 1,
+    refreshing: false,
+    refreshFailed: false,
+    initialLoadFailed: false,
     entry: context,
     image: records.get(position)?.image ?? null,
-    dataStatus: "ready",
+    dataStatus: records.get(position)?.image ? "ready" : "loading",
     metadataStatus: "ready",
     dataRetrying: false,
     positionValid: true,
     notice: null,
     position,
-    totalCount: entry.totalCount,
+    totalCount: entry.totalCount ?? position,
+    totalCountKnown: entry.totalCount !== null,
     resources: counts(),
   });
 
@@ -160,7 +189,8 @@ export function createBrowsingSet(
     ).length;
     return Object.freeze({
       cachedRecords: records.size,
-      dataRequests: running,
+      dataRequests:
+        running + Number(!!refreshRequest && !refreshRequest.signal.aborted),
       queuedDataRequests: requests.size - running,
       metadataVersions: writes?.versionCount() ?? 0,
     });
@@ -178,7 +208,9 @@ export function createBrowsingSet(
     }
   }
   function dataStatus(): BrowsingSetSnapshot["dataStatus"] {
-    if (snapshot.totalCount === 0) return "empty";
+    if (snapshot.refreshFailed) return "failed";
+    if (snapshot.refreshing) return "loading";
+    if (snapshot.totalCountKnown && snapshot.totalCount === 0) return "empty";
     const record = records.get(position);
     if (record?.status === "failed" || record?.status === "unavailable")
       return record.status;
@@ -212,6 +244,8 @@ export function createBrowsingSet(
     ].every((key) => key in image);
   }
   function metadataStatus(): BrowsingSetSnapshot["metadataStatus"] {
+    if (snapshot.refreshing)
+      return snapshot.refreshFailed ? "failed" : "loading";
     if (snapshot.totalCount === 0) return "empty";
     const record = records.get(position);
     if (record?.status === "unavailable") return "unavailable";
@@ -224,6 +258,8 @@ export function createBrowsingSet(
   }
   function publish() {
     trim();
+    const status = dataStatus();
+    if (status === "ready" || status === "empty") awaitingInitialPage = false;
     retained?.update(
       [...records.values()].flatMap((record) =>
         record.image ? [record.image.id] : [],
@@ -232,8 +268,12 @@ export function createBrowsingSet(
     snapshot = Object.freeze({
       ...snapshot,
       position,
-      positionValid: snapshot.totalCount > 0 && position <= snapshot.totalCount,
-      dataStatus: dataStatus(),
+      positionValid:
+        snapshot.totalCountKnown &&
+        snapshot.totalCount > 0 &&
+        position <= snapshot.totalCount,
+      dataStatus: status,
+      initialLoadFailed: awaitingInitialPage && status === "failed",
       metadataStatus: metadataStatus(),
       dataRetrying: !stopped && records.get(position)?.status === "retrying",
       entry: Object.freeze({
@@ -393,6 +433,7 @@ export function createBrowsingSet(
     });
   }
   function ensure() {
+    if (snapshot.refreshing) return;
     const required =
       prefetch && boundary
         ? browsingWindow(position, snapshot.totalCount, 25)
@@ -433,7 +474,11 @@ export function createBrowsingSet(
   function acceptTotal(count: number, order: number, request: DataRequest) {
     if (order <= acceptedTotal) return false;
     acceptedTotal = order;
-    snapshot = Object.freeze({ ...snapshot, totalCount: count });
+    snapshot = Object.freeze({
+      ...snapshot,
+      totalCount: count,
+      totalCountKnown: true,
+    });
     if (position > count) {
       notify("list-changed");
       if (
@@ -444,6 +489,7 @@ export function createBrowsingSet(
         position = count;
     }
     if (count === 0) {
+      if (explicitTarget) position = 0;
       records.clear();
       for (const [key, other] of requests)
         if (other !== request) cancel(key, other);
@@ -571,11 +617,119 @@ export function createBrowsingSet(
   function stop() {
     if (stopped) return;
     stopped = true;
+    refreshRequest?.abort();
+    refreshRead?.release();
+    clearTimeout(refreshTimer);
     clearTimeout(noticeTimer);
     for (const [key, request] of requests) cancel(key, request);
     publish();
   }
   return {
+    refresh(
+      next: EntrySnapshot,
+      key: string,
+      retry = false,
+    ): "accepted" | "ignored" | "invalid" {
+      if (disposed || stopped || !boundary || next.listId !== context.listId)
+        return "invalid";
+      if (!retry && key === refreshKey) return "ignored";
+      refreshKey = key;
+      refreshEntry = readonlyCopy({ ...next, images: [] });
+      refreshRequest?.abort();
+      refreshRead?.release();
+      clearTimeout(refreshTimer);
+      for (const [requestKey, request] of requests) cancel(requestKey, request);
+      records.clear();
+      const abort = new AbortController();
+      refreshRequest = abort;
+      const version = snapshot.collectionVersion + 1;
+      context = readonlyCopy({ ...next, images: [], imageOffset: 0 });
+      snapshot = Object.freeze({
+        ...snapshot,
+        collectionVersion: version,
+        refreshing: true,
+        refreshFailed: false,
+      });
+      publish();
+      const read = writes?.beginRead();
+      refreshRead = read;
+      const valid = () =>
+        !disposed &&
+        !stopped &&
+        !abort.signal.aborted &&
+        refreshRequest === abort;
+      const fail = () => {
+        if (!valid()) return;
+        abort.abort();
+        clearTimeout(refreshTimer);
+        read?.release();
+        records.clear();
+        snapshot = Object.freeze({ ...snapshot, refreshFailed: true });
+        publish();
+      };
+      refreshTimer = setTimeout(fail, 30_000);
+      void (async () => {
+        try {
+          let target = Math.max(1, position);
+          let page = Math.floor((target - 1) / 50) + 1;
+          let response: Awaited<ReturnType<ImageDataBoundary["page"]>>;
+          // Each follow-up moves to a strictly lower page, bounded by the timeout.
+          for (;;) {
+            response = await boundary.page(
+              {
+                ...context.variables,
+                filter: { ...context.variables.filter, page, per_page: 50 },
+              },
+              abort.signal,
+            );
+            if (!valid()) return;
+            if (
+              !Number.isSafeInteger(response.totalCount) ||
+              response.totalCount < 0 ||
+              response.images.length > 50
+            )
+              throw new Error("The refreshed image page is invalid.");
+            target =
+              response.totalCount === 0
+                ? 0
+                : Math.min(target, response.totalCount);
+            const finalPage = Math.floor((Math.max(1, target) - 1) / 50) + 1;
+            if (!target || finalPage === page) break;
+            page = finalPage;
+          }
+          const order = ++sequence;
+          const synchronized: MetadataFields[] = [];
+          response.images.forEach((image, index) => {
+            const at = (page - 1) * 50 + index + 1;
+            if (at <= response.totalCount)
+              merge(at, image, order, read, synchronized);
+          });
+          if (target && !records.get(target)?.image)
+            throw new Error("The refreshed position is missing.");
+          writes?.synchronizeReads(synchronized);
+          position = target;
+          acceptedTotal = order;
+          snapshot = Object.freeze({
+            ...snapshot,
+            totalCount: response.totalCount,
+            totalCountKnown: true,
+            refreshing: false,
+            refreshFailed: false,
+            image: records.get(position)?.image ?? null,
+            notice: null,
+          });
+          clearTimeout(refreshTimer);
+          refreshRequest = undefined;
+          publish();
+          ensure();
+        } catch {
+          fail();
+        } finally {
+          read?.release();
+        }
+      })();
+      return "accepted";
+    },
     getSnapshot: () => snapshot,
     imageAt: (at: number) => records.get(at)?.image ?? null,
     setVisiblePositions(positions: readonly number[]) {
@@ -608,6 +762,7 @@ export function createBrowsingSet(
             : [];
         });
       return {
+        collectionVersion: snapshot.collectionVersion,
         current:
           snapshot.dataStatus === "empty" ||
           snapshot.dataStatus === "unavailable"
@@ -643,7 +798,11 @@ export function createBrowsingSet(
       }
       snapshot = Object.freeze({
         ...snapshot,
-        image: records.get(position)?.image ?? null,
+        image: snapshot.refreshing
+          ? snapshot.image?.id === fields.id
+            ? readonlyCopy({ ...snapshot.image, ...fields })
+            : snapshot.image
+          : (records.get(position)?.image ?? null),
       });
       publish();
     },
@@ -662,6 +821,18 @@ export function createBrowsingSet(
     },
     select(command: BrowsingSetCommand): "accepted" | "ignored" | "invalid" {
       if (stopped || disposed) return "ignored";
+      if (snapshot.refreshing) {
+        if (
+          command.type === "retry-data" &&
+          snapshot.refreshFailed &&
+          refreshEntry &&
+          refreshKey
+        )
+          return this.refresh(refreshEntry, refreshKey, true);
+        return "ignored";
+      }
+      if (!snapshot.totalCountKnown && command.type !== "retry-data")
+        return "ignored";
       if (command.type === "retry-metadata") {
         const failed = records.get(position);
         if (!failed?.metadataFailed && failed?.status !== "failed")

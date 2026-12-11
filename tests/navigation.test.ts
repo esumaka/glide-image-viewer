@@ -450,7 +450,7 @@ it("completes missing entry fields by ID and reuses the prefetched next thumbnai
     acquire: () => () => {},
     data: {
       page: async (variables) => ({
-        totalCount: entry.totalCount,
+        totalCount: entry.totalCount ?? 0,
         images: Array.from({ length: 50 }, (_, index) =>
           image((variables.filter.page - 1) * 50 + index + 1),
         ),

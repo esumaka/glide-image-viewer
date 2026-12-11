@@ -118,6 +118,7 @@ it("limits changing panel content to five updates per second and delivers the fi
   ).session;
   if (!opened) throw new Error("Session did not open");
   const session = opened;
+  session.dispatch({ type: "toggle-information", source: "button" });
   const Panel = createInformationPanel({
     React,
     ReactDOM: { createPortal },
@@ -227,6 +228,7 @@ it("never sends a rating to the current image through a stale panel", async () =
   ).session;
   if (!opened) throw new Error("Session did not open");
   const session = opened;
+  session.dispatch({ type: "toggle-information", source: "button" });
   const Panel = createInformationPanel({
     React,
     ReactDOM: { createPortal },

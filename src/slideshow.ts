@@ -147,6 +147,10 @@ export function createSlideshow(
       cancel();
       schedule();
     },
+    resetRound() {
+      cancel();
+      startRound();
+    },
     stop,
   };
 }

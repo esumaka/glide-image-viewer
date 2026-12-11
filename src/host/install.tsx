@@ -14,6 +14,7 @@ import { createImageControls, imageViewFeedback } from "../ui/image-controls";
 import { createInformationPanel } from "../ui/information-panel";
 import { messagesFor } from "../ui/messages";
 import { createPresentationSnapshot } from "../ui/session-snapshot";
+import { browsingIdentity } from "../viewer-entry";
 import {
   type BrowserLease,
   createViewerController,
@@ -45,6 +46,14 @@ interface ListScope {
   readonly kind: EntrySnapshot["kind"] | null;
   readonly descriptor: ImageListProps | null;
   readonly variables: EntrySnapshot["variables"] | null;
+  readonly observed: {
+    current: {
+      query: string;
+      count: number | null;
+      pages: Map<string, string>;
+      revision: number;
+    } | null;
+  };
 }
 
 function sourceKey(filter: HostFilterModel): string | null {
@@ -115,7 +124,7 @@ export function installImageViewer(
   const BrowserActionDialog = createBrowserActionDialog(api);
   const Scope = React.createContext<ListScope | null>(null);
   const Entry = React.createContext<EntrySnapshot | null>(null);
-  const recoveries = new WeakMap<ViewerSession, () => void>();
+  const CommonOwner = React.createContext(false);
   let nextListId = 0;
 
   class ViewerBoundary extends React.Component<
@@ -127,9 +136,7 @@ export function installImageViewer(
       return { failed: true };
     }
     componentDidCatch() {
-      const recover = recoveries.get(this.props.session);
       this.props.session.close("error");
-      recover?.();
     }
     render() {
       return this.state.failed ? null : this.props.children;
@@ -160,6 +167,12 @@ export function installImageViewer(
     second: unknown;
   }) {
     const [listId] = React.useState(() => `glide-list-${++nextListId}`);
+    const commonOwner = React.useContext(CommonOwner);
+    const observed = React.useRef<ListScope["observed"]["current"]>(null);
+    React.useEffect(
+      () => () => controller.closeEntry(listId),
+      [listId, props.view],
+    );
     const captured = React.useRef<{
       ordinal: number;
       model: HostFilterModel;
@@ -245,21 +258,50 @@ export function installImageViewer(
     }
     return (
       <Scope.Provider
-        value={{ listId, kind: entryKind(props.view), descriptor, variables }}
+        value={{
+          listId,
+          kind: entryKind(props.view),
+          descriptor,
+          variables,
+          observed,
+        }}
       >
         {content}
-        <ViewerOwner listId={listId} kind={entryKind(props.view)} />
+        {commonOwner ? null : <ViewerOwner listId={listId} />}
       </Scope.Provider>
     );
   }
 
-  function ViewerOwner({ listId, kind }: Pick<ListScope, "listId" | "kind">) {
+  function useNotifications() {
+    const { locale } = api.libraries.Intl.useIntl();
+    const toast = api.hooks.useToast();
+    const showToast = toast.toast;
+    notifyFailure = (image, recovered, field) => {
+      const messages = messagesFor(locale);
+      showToast({
+        content: (field === "o_counter"
+          ? recovered
+            ? messages.oCountFailure
+            : messages.oCountRecoveryFailure
+          : recovered
+            ? messages.ratingFailure
+            : messages.ratingRecoveryFailure
+        ).replace("{image}", `${image.title || image.id} (#${image.id})`),
+        variant: "danger",
+        priority: 100,
+        delay: 5000,
+      });
+    };
+    return { locale, toast };
+  }
+
+  function ViewerOwner({ listId }: { listId?: string }) {
+    useNotifications();
     const session = React.useSyncExternalStore(
       controller.subscribe,
       controller.getSession,
     );
-    React.useEffect(() => () => controller.closeEntry(listId), [listId, kind]);
-    if (!kind || !session || session.getSnapshot().entry.listId !== listId)
+    if (!session || (listId && session.getSnapshot().entry.listId !== listId))
       return null;
     return (
       <ViewerBoundary session={session}>
@@ -403,10 +445,15 @@ export function installImageViewer(
     );
     const retries =
       mediaIssues.length === 2 ? ["failed" as const] : mediaIssues;
+    const failedCollection =
+      snapshot.refreshFailed ||
+      snapshot.initialLoadFailed ||
+      (!snapshot.totalCountKnown && snapshot.dataStatus === "failed");
     const showMedia =
       snapshot.dataStatus !== "empty" &&
       snapshot.dataStatus !== "unavailable" &&
-      snapshot.media.kind !== "no-file";
+      snapshot.media.kind !== "no-file" &&
+      !failedCollection;
     if (snapshot.status === "closed") return null;
     return api.ReactDOM.createPortal(
       <div
@@ -427,11 +474,13 @@ export function installImageViewer(
             locale={locale}
           />
         ) : null}
-        <InformationPanel
-          session={session}
-          snapshot={snapshot}
-          locale={locale}
-        />
+        {failedCollection ? null : (
+          <InformationPanel
+            session={session}
+            snapshot={snapshot}
+            locale={locale}
+          />
+        )}
         <div className="glide-viewer-main-area">
           <div className="glide-main-canvas" ref={canvas}>
             {snapshot.dataStatus === "empty" ? (
@@ -588,11 +637,11 @@ export function installImageViewer(
                     );
                   })
                 : null}
-              {showMedia &&
-              !retries.length &&
-              snapshot.dataStatus !== "failed" &&
-              !snapshot.dataRetrying &&
-              snapshot.media.status !== "ready" ? (
+              {(snapshot.refreshing && !snapshot.refreshFailed) ||
+              (showMedia &&
+                !retries.length &&
+                !snapshot.dataRetrying &&
+                snapshot.media.status !== "ready") ? (
                 <output className="glide-media-message">
                   {snapshot.dataStatus === "loading"
                     ? messages.loadingData
@@ -641,7 +690,12 @@ export function installImageViewer(
                 className="glide-nav-zone glide-nav-left"
                 type="button"
                 aria-label={messages.previous}
-                disabled={snapshot.status !== "open"}
+                disabled={
+                  snapshot.status !== "open" ||
+                  snapshot.refreshing ||
+                  failedCollection ||
+                  !snapshot.totalCountKnown
+                }
                 title={messages.previous}
                 onClick={() =>
                   session.dispatch({ type: "previous", source: "button" })
@@ -655,7 +709,12 @@ export function installImageViewer(
                 className="glide-nav-zone glide-nav-right"
                 type="button"
                 aria-label={messages.next}
-                disabled={snapshot.status !== "open"}
+                disabled={
+                  snapshot.status !== "open" ||
+                  snapshot.refreshing ||
+                  failedCollection ||
+                  !snapshot.totalCountKnown
+                }
                 title={messages.next}
                 onClick={() =>
                   session.dispatch({ type: "next", source: "button" })
@@ -675,7 +734,11 @@ export function installImageViewer(
                   className={`glide-counter${jumpOpen ? " active" : ""}`}
                   type="button"
                   disabled={
-                    snapshot.totalCount === 0 || snapshot.status !== "open"
+                    snapshot.totalCount === 0 ||
+                    snapshot.status !== "open" ||
+                    snapshot.refreshing ||
+                    failedCollection ||
+                    !snapshot.totalCountKnown
                   }
                   aria-label={messages.jump}
                   title={messages.jump}
@@ -692,7 +755,7 @@ export function installImageViewer(
                   </span>
                   <span className="glide-counter-divider">/</span>
                   <span className="glide-counter-total">
-                    {snapshot.totalCount}
+                    {snapshot.totalCountKnown ? snapshot.totalCount : "—"}
                   </span>
                   <IconChevronDown size={11} stroke={1.8} aria-hidden="true" />
                 </button>
@@ -714,7 +777,12 @@ export function installImageViewer(
                   >
                     <input
                       ref={jumpInput}
-                      disabled={snapshot.status !== "open"}
+                      disabled={
+                        snapshot.status !== "open" ||
+                        snapshot.refreshing ||
+                        failedCollection ||
+                        !snapshot.totalCountKnown
+                      }
                       className="glide-jump-input"
                       type="number"
                       inputMode="numeric"
@@ -734,7 +802,12 @@ export function installImageViewer(
                     <button
                       className="glide-jump-button"
                       type="submit"
-                      disabled={snapshot.status !== "open"}
+                      disabled={
+                        snapshot.status !== "open" ||
+                        snapshot.refreshing ||
+                        failedCollection ||
+                        !snapshot.totalCountKnown
+                      }
                       aria-label={messages.go}
                       title={messages.go}
                     >
@@ -753,7 +826,7 @@ export function installImageViewer(
                 aria-label={messages.information}
                 title={messages.information}
                 aria-expanded={snapshot.informationOpen}
-                disabled={snapshot.status !== "open"}
+                disabled={snapshot.status !== "open" || failedCollection}
                 onClick={() =>
                   session.dispatch({
                     type: "toggle-information",
@@ -763,11 +836,13 @@ export function installImageViewer(
               >
                 <IconInfoCircle size={20} stroke={1.8} aria-hidden="true" />
               </button>
-              <ImageControls
-                session={session}
-                snapshot={snapshot}
-                locale={locale}
-              />
+              {failedCollection ? null : (
+                <ImageControls
+                  session={session}
+                  snapshot={snapshot}
+                  locale={locale}
+                />
+              )}
               <button
                 className="glide-tool-btn glide-close-btn"
                 type="button"
@@ -805,6 +880,7 @@ export function installImageViewer(
     second: unknown;
   }) {
     const scope = React.useContext(Scope);
+    const commonOwner = React.useContext(CommonOwner);
     const signature = JSON.stringify([
       scope?.kind,
       scope?.variables,
@@ -838,12 +914,89 @@ export function installImageViewer(
             listId: scope.listId,
             generation: generation.current.value,
             kind: scope.kind,
+            source:
+              scope.kind === "images"
+                ? { scopeId: scope.listId, kind: "images" }
+                : undefined,
+            intent: "image",
             variables: scope.variables,
             totalCount: props.totalCount,
             images: props.images,
           } satisfies EntrySnapshot)
         : null;
-    return <Entry.Provider value={entry}>{next(props, second)}</Entry.Provider>;
+    React.useEffect(() => {
+      if (!entry || entry.kind !== "images" || !scope) return;
+      const query = browsingIdentity(entry);
+      const page = `${entry.variables.filter.page}/${entry.variables.filter.per_page}`;
+      // Retain bounded page fingerprints, not a second index of image IDs.
+      let hash = 2166136261;
+      for (const image of entry.images)
+        for (const character of `${image.id}\0`)
+          hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
+      const fingerprint = `${entry.images.length}:${hash >>> 0}`;
+      const previous = scope.observed.current;
+      const changed =
+        previous &&
+        (previous.query !== query ||
+          previous.count !== entry.totalCount ||
+          (previous.pages.has(page) &&
+            previous.pages.get(page) !== fingerprint));
+      const pages =
+        previous?.query === query ? previous.pages : new Map<string, string>();
+      pages.delete(page);
+      pages.set(page, fingerprint);
+      if (pages.size > 20) pages.delete(pages.keys().next().value ?? "");
+      const revision = (previous?.revision ?? 0) + (changed ? 1 : 0);
+      scope.observed.current = {
+        query,
+        count: entry.totalCount,
+        pages,
+        revision,
+      };
+      if (changed) controller.refresh(entry, `host:${revision}`);
+    });
+    const content = next(props, second);
+    if (
+      entry?.kind === "images" &&
+      React.isValidElement<{
+        images?: unknown;
+        onPreview?: (index: number, event: React.MouseEvent) => void;
+        handleImageOpen?: (index: number) => void;
+      }>(content) &&
+      content.props.images === props.images
+    ) {
+      const preview = content.props.onPreview;
+      const wall = content.props.handleImageOpen;
+      if (typeof preview === "function" || typeof wall === "function") {
+        const open = (index: number, event?: React.MouseEvent) => {
+          const image = entry.images[index];
+          if (image && typeof api.ReactDOM?.createPortal === "function") {
+            const result = controller.open(entry, image.id);
+            if (result.status !== "invalid") {
+              event?.preventDefault();
+              return;
+            }
+          }
+          if (preview && event) preview(index, event);
+          else wall?.(index);
+        };
+        return (
+          <Entry.Provider value={null}>
+            {React.cloneElement(
+              content,
+              preview ? { onPreview: open } : { handleImageOpen: open },
+            )}
+          </Entry.Provider>
+        );
+      }
+    }
+    return (
+      <Entry.Provider
+        value={commonOwner && scope?.kind === "images" ? null : entry}
+      >
+        {content}
+      </Entry.Provider>
+    );
   }
 
   function CardEntry({
@@ -856,25 +1009,9 @@ export function installImageViewer(
     second: unknown;
   }) {
     const entry = React.useContext(Entry);
-    const { locale } = api.libraries.Intl.useIntl();
-    const toast = api.hooks.useToast();
-    const showToast = toast.toast;
-    notifyFailure = (image, recovered, field) => {
-      const messages = messagesFor(locale);
-      showToast({
-        content: (field === "o_counter"
-          ? recovered
-            ? messages.oCountFailure
-            : messages.oCountRecoveryFailure
-          : recovered
-            ? messages.ratingFailure
-            : messages.ratingRecoveryFailure
-        ).replace("{image}", `${image.title || image.id} (#${image.id})`),
-        variant: "danger",
-        priority: 100,
-        delay: 5000,
-      });
-    };
+    const { locale, toast } = useNotifications();
+    const commonOwner = React.useContext(CommonOwner);
+    if (commonOwner && !entry) return next(props, second);
     const preview = props.onPreview;
     const onPreview: ImageCardProps["onPreview"] = preview
       ? (event) => {
@@ -897,7 +1034,6 @@ export function installImageViewer(
             try {
               const result = controller.open(entry, props.image.id);
               accepted = result.status !== "invalid";
-              if (result.session) recoveries.set(result.session, fallback);
             } catch {
               accepted = false;
             }
@@ -912,6 +1048,15 @@ export function installImageViewer(
     return next({ ...props, onPreview }, second);
   }
 
+  api.patch.instead("App", (props, second, third) => (
+    <CommonOwner.Provider value={true}>
+      {nextInChain(second, third)(
+        props,
+        typeof second === "function" ? undefined : second,
+      )}
+      <ViewerOwner />
+    </CommonOwner.Provider>
+  ));
   api.patch.instead("FilteredImageList", (props, second, third) => (
     <FilteredEntry
       props={props as FilteredListProps}

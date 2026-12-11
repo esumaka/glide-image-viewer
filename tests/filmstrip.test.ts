@@ -108,6 +108,7 @@ it("centers the selected filmstrip item on the measured main canvas with exact r
   expect(
     session.getSnapshot().filmstrip.items.find((item) => item.position === 50),
   ).toMatchObject({ x: 297.22222222222223, y: -8 });
+  session.dispatch({ type: "toggle-information", source: "button" });
   width = 1023;
   session.dispatch({
     type: "measure-canvas",

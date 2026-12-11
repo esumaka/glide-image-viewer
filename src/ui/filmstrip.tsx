@@ -45,11 +45,16 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
         else if (snapshot.status === "open") wasVisible = false;
         const visible =
           filmstrip.visible || (snapshot.status === "closing" && wasVisible);
-        const nextShellKey = `${visible}:${filmstrip.height}:${filmstrip.lift}:${filmstrip.bottom}`;
+        const disabled =
+          snapshot.refreshing ||
+          snapshot.initialLoadFailed ||
+          !snapshot.totalCountKnown;
+        const nextShellKey = `${visible}:${disabled}:${filmstrip.height}:${filmstrip.lift}:${filmstrip.bottom}`;
         if (nextShellKey !== shellKey) {
           shellKey = nextShellKey;
           node.hidden = !visible;
-          node.inert = !visible;
+          node.inert = !visible || disabled;
+          node.setAttribute("aria-disabled", String(disabled));
           node.setAttribute("aria-hidden", String(!visible));
           node.classList.toggle("glide-filmstrip-hidden", !visible);
           node.style.height = `${filmstrip.height + filmstrip.lift}px`;

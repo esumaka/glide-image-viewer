@@ -69,7 +69,12 @@ export interface MetadataRead {
 }
 
 export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
-  const listeners = new Set<(id: string, fields?: MetadataFields) => void>();
+  type Listener = (
+    id: string,
+    fields?: MetadataFields,
+    committedField?: MetadataField,
+  ) => void;
+  const listeners = new Set<Listener>();
   const images = new Map<string, ImageWrites>();
   let version = 0;
   const reads = new Set<MetadataRead>();
@@ -88,8 +93,12 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
       images.delete(id);
     }
   }
-  const publish = (id: string, fields?: MetadataFields) => {
-    for (const listener of listeners) listener(id, fields);
+  const publish = (
+    id: string,
+    fields?: MetadataFields,
+    committedField?: MetadataField,
+  ) => {
+    for (const listener of listeners) listener(id, fields, committedField);
   };
   async function request(
     operation: (signal: AbortSignal) => Promise<MetadataFields>,
@@ -115,6 +124,7 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
     state: ImageWrites,
     operation: MetadataOperation,
     fields: MetadataFields,
+    committedField?: MetadataField,
   ) {
     if (fields.id !== id)
       throw new Error("The metadata response has an unexpected image ID.");
@@ -122,7 +132,7 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
     state.versions[operation.field] = ++version;
     state.fields = { ...state.fields, ...fields };
     synchronize(fields, true);
-    publish(id, fields);
+    publish(id, fields, committedField);
   }
   function synchronize(fields: MetadataFields, invalidate = false) {
     if (fields.rating100 !== undefined)
@@ -143,7 +153,7 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
     publish(id);
     try {
       const fields = await request(operation.execute);
-      accept(id, state, operation, fields);
+      accept(id, state, operation, fields, operation.field);
     } catch {
       state.status = "recovering";
       publish(id);
@@ -328,7 +338,7 @@ export function createMetadataWrites(boundary?: MetadataWriteBoundary) {
         targetRating100: operations?.at(-1)?.targetRating100,
       });
     },
-    subscribe(listener: (id: string, fields?: MetadataFields) => void) {
+    subscribe(listener: Listener) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);

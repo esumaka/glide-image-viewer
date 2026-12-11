@@ -87,7 +87,7 @@ it("reports the measured canvas once and rejects invalid measurements after clos
   });
   controller.open(entry, "a");
   const session = controller.getSession();
-  expect(session?.getSnapshot().informationOpen).toBe(true);
+  expect(session?.getSnapshot().informationOpen).toBe(false);
   session?.dispatch({
     type: "measure-canvas",
     source: "layout",
