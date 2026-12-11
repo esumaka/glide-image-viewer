@@ -400,7 +400,10 @@ it("plays each double zoom for its full duration when the document timeline resu
     createBrowserImageMotionBoundary(document),
   );
   const node = document.createElement("img");
-  const previousTimeline = Object.getOwnPropertyDescriptor(document, "timeline");
+  const previousTimeline = Object.getOwnPropertyDescriptor(
+    document,
+    "timeline",
+  );
   const timeline = { currentTime: 100 };
   const effects: Array<{
     startTime: number | null;

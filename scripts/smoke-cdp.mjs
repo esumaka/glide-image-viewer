@@ -3,7 +3,11 @@ import { writeFile } from "node:fs/promises";
 export const delay = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-export function createSmokeInput(send, evaluate, { checkObscured = false, includeVirtualKeyCodes = false } = {}) {
+export function createSmokeInput(
+  send,
+  evaluate,
+  { checkObscured = false, includeVirtualKeyCodes = false } = {},
+) {
   async function point(selector) {
     return evaluate(
       `(() => {const n=document.querySelector(${JSON.stringify(selector)});if(!n || n.disabled)throw new Error('Control unavailable: '+${JSON.stringify(selector)});const r=n.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;${checkObscured ? `if(!r.width||!r.height||!n.contains(document.elementFromPoint(x,y)))throw new Error('Control obscured: '+${JSON.stringify(selector)});` : ""}return {x,y}})()`,

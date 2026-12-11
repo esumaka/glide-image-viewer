@@ -180,7 +180,9 @@ export function createImageInput(options: {
     };
     if (Math.hypot(vx, vy) >= 2) inertiaFrame = boundary.requestFrame(step);
   };
-  const interrupt = (interruptOptions: { settleImageMotion?: boolean } = {}) => {
+  const interrupt = (
+    interruptOptions: { settleImageMotion?: boolean } = {},
+  ) => {
     flush();
     stopInertia();
     clearTap();
