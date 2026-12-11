@@ -555,6 +555,115 @@ it("preserves exactly one native preview when the root list structure cannot be 
   expect(controller.getSession()).toBeNull();
 });
 
+it.each([
+  "studio",
+  "tag",
+  "gallery_add",
+] as const)("preserves the complete effective %s constraints across independent pages and collection refresh", async (kind) => {
+  const host = createHost("en");
+  const requests: import("../src/viewer-session").EntrySnapshot["variables"][] =
+    [];
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: {
+      page: async (variables) => {
+        requests.push(variables);
+        return {
+          totalCount: 1200,
+          images: Array.from({ length: 50 }, (_, index) => ({
+            id: `page-${variables.filter.page}-${index}`,
+            paths: { thumbnail: null },
+          })),
+        };
+      },
+      image: async () => null,
+    },
+  });
+  const App = host.patched<{ children?: React.ReactNode }>(
+    "App",
+    ({ children }) => children,
+  );
+  const page = entityPage(host, kind);
+  const extra = {
+    AND: { rating100: { value: 50, modifier: "GREATER_THAN" } },
+    OR: {
+      organized: false,
+      NOT: { o_counter: { value: 0, modifier: "EQUALS" } },
+    },
+  };
+  page.filter({
+    ...makeFilter(),
+    makeFilter: () => ({ organized: true, ...extra }),
+  });
+  page.constraint(
+    kind === "gallery_add"
+      ? { value: ["19", "additional-exclusion"] }
+      : kind === "tag"
+        ? { value: ["7", "additional-tag"], excludes: ["8"], depth: 2 }
+        : { excludes: ["5"], depth: 2 },
+  );
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = () => root?.render(<App>{page.element()}</App>);
+  await act(async () => render());
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-entity]")?.click(),
+  );
+  const session = controller.getSession();
+  expect(session).not.toBeNull();
+  const initial = session?.getSnapshot().entry.variables.image_filter;
+  expect(initial).toMatchObject(extra);
+  expect(session?.getSnapshot().entry.source?.galleryId).toBeUndefined();
+  await act(async () =>
+    session?.dispatch({ type: "jump", position: 151, source: "position" }),
+  );
+  expect(
+    requests.some(
+      (request) => request.filter.page === 4 && request.filter.per_page === 50,
+    ),
+  ).toBe(true);
+  expect(
+    requests.every(
+      (request) =>
+        JSON.stringify(request.image_filter) === JSON.stringify(initial),
+    ),
+  ).toBe(true);
+  const beforeRefresh = requests.length;
+  page.constraint(
+    kind === "gallery_add"
+      ? { value: ["19", "changed-exclusion"] }
+      : { depth: 0 },
+  );
+  await act(async () => render());
+  expect(controller.getSession()).toBe(session);
+  expect(session?.getSnapshot()).toMatchObject({
+    position: 151,
+    refreshing: false,
+  });
+  expect(requests.slice(beforeRefresh)).toContainEqual(
+    expect.objectContaining({
+      filter: expect.objectContaining({
+        page: 4,
+        per_page: 50,
+        sort: "random_12345",
+        direction: "DESC",
+        q: "portrait",
+      }),
+      image_filter: expect.objectContaining({
+        ...extra,
+        [kind === "gallery_add"
+          ? "galleries"
+          : kind === "studio"
+            ? "studios"
+            : "tags"]: expect.objectContaining(
+          kind === "gallery_add"
+            ? { value: ["19", "changed-exclusion"], modifier: "EXCLUDES" }
+            : { depth: 0 },
+        ),
+      }),
+    }),
+  );
+});
+
 it("disables position controls when a known-count initial request fails", async () => {
   const host = createHost("en");
   const controller = installImageViewer(host.api, {
@@ -2574,11 +2683,34 @@ it("keeps a ready preview beneath a deferred original and shares the displayed p
 
 function entityPage(
   host: ReturnType<typeof createHost>,
-  kind: "gallery" | "performer",
+  kind: "gallery" | "performer" | "studio" | "tag" | "gallery_add",
 ) {
-  let entityId = kind === "gallery" ? "15" : "6";
+  let entityId = {
+    gallery: "15",
+    performer: "6",
+    studio: "4",
+    tag: "7",
+    gallery_add: "19",
+  }[kind];
+  const field = {
+    gallery: "galleries",
+    performer: "performers",
+    studio: "studios",
+    tag: "tags",
+    gallery_add: "galleries",
+  }[kind];
+  const entityField = kind === "gallery_add" ? "gallery" : kind;
+  const component = {
+    gallery: "GalleryImagesPanel",
+    performer: "PerformerImagesPanel",
+    studio: "StudioPage",
+    tag: "TagPage",
+    gallery_add: "GalleryAddPanel",
+  }[kind];
   let mode = "grid";
   let scoped = true;
+  let constraint: Record<string, import("../src/viewer-session").JsonValue> =
+    {};
   let filter = makeFilter();
   let images: ViewerImage[] = [
     { id: `${kind}-first`, paths: { thumbnail: null } },
@@ -2623,7 +2755,7 @@ function entityPage(
       ),
   );
   const Filtered = host.patched<{
-    view: string;
+    view?: string;
     filterHook: (filter: HostFilterModel) => HostFilterModel;
   }>("FilteredImageList", (props) => {
     props.filterHook(filter);
@@ -2632,30 +2764,43 @@ function entityPage(
   const Panel = host.patched<{
     gallery?: { id: string };
     performer?: { id: string };
-  }>(
-    kind === "gallery" ? "GalleryImagesPanel" : "PerformerImagesPanel",
-    (props) => (
-      <Filtered
-        view={`${kind}_images`}
-        filterHook={(model) => ({
-          ...model,
-          makeFilter: () => ({
-            ...model.makeFilter(),
-            [kind === "gallery" ? "galleries" : "performers"]: {
-              value: [
-                scoped
-                  ? ((props.gallery ?? props.performer)?.id ?? "")
-                  : "other",
-              ],
-              modifier: "INCLUDES_ALL",
-            },
-          }),
-        })}
-      />
-    ),
-  );
+    studio?: { id: string };
+    tag?: { id: string };
+  }>(component, (props) => (
+    <Filtered
+      view={kind === "gallery_add" ? undefined : `${kind}_images`}
+      filterHook={(model) => ({
+        ...model,
+        makeFilter: () => ({
+          ...model.makeFilter(),
+          [field]: {
+            value: [
+              scoped
+                ? ((
+                    props.gallery ??
+                    props.performer ??
+                    props.studio ??
+                    props.tag
+                  )?.id ?? "")
+                : "other",
+            ],
+            modifier:
+              kind === "studio"
+                ? "INCLUDES"
+                : kind === "gallery_add"
+                  ? "EXCLUDES"
+                  : "INCLUDES_ALL",
+            ...(kind === "studio" || kind === "tag"
+              ? { depth: -1, excludes: ["excluded-child"] }
+              : {}),
+            ...constraint,
+          },
+        }),
+      })}
+    />
+  ));
   return {
-    element: (id = entityId) => <Panel {...{ [kind]: { id } }} />,
+    element: (id = entityId) => <Panel {...{ [entityField]: { id } }} />,
     native,
     mode(value: string) {
       mode = value;
@@ -2665,6 +2810,9 @@ function entityPage(
     },
     scoped(value: boolean) {
       scoped = value;
+    },
+    constraint(value: typeof constraint) {
+      constraint = value;
     },
     filter(value: HostFilterModel) {
       filter = value;
@@ -2678,6 +2826,9 @@ function entityPage(
 it.each([
   "gallery",
   "performer",
+  "studio",
+  "tag",
+  "gallery_add",
 ] as const)("binds %s Grid and Wall to the actual entity, effective query and clicked position", async (kind) => {
   const host = createHost("en");
   const controller = installImageViewer(host.api, { acquire: () => () => {} });
@@ -2701,7 +2852,17 @@ it.each([
         source:
           kind === "gallery"
             ? { kind: "gallery_images", entityId: "15", galleryId: "15" }
-            : { kind: "performer_images", entityId: "6" },
+            : kind === "gallery_add"
+              ? {
+                  kind: "gallery_add_images",
+                  entityId: "19",
+                  excludedGalleryId: "19",
+                }
+              : {
+                  kind: `${kind}_images`,
+                  entityId:
+                    kind === "studio" ? "4" : kind === "tag" ? "7" : "6",
+                },
         variables: {
           filter: {
             q: "portrait",
@@ -2712,9 +2873,33 @@ it.each([
           },
           image_filter: {
             organized: true,
-            [kind === "gallery" ? "galleries" : "performers"]: {
-              value: [kind === "gallery" ? "15" : "6"],
-              modifier: "INCLUDES_ALL",
+            [kind === "gallery" || kind === "gallery_add"
+              ? "galleries"
+              : kind === "studio"
+                ? "studios"
+                : kind === "tag"
+                  ? "tags"
+                  : "performers"]: {
+              value: [
+                kind === "gallery"
+                  ? "15"
+                  : kind === "gallery_add"
+                    ? "19"
+                    : kind === "studio"
+                      ? "4"
+                      : kind === "tag"
+                        ? "7"
+                        : "6",
+              ],
+              modifier:
+                kind === "studio"
+                  ? "INCLUDES"
+                  : kind === "gallery_add"
+                    ? "EXCLUDES"
+                    : "INCLUDES_ALL",
+              ...(kind === "studio" || kind === "tag"
+                ? { depth: -1, excludes: ["excluded-child"] }
+                : {}),
             },
           },
         },
@@ -2744,6 +2929,9 @@ it.each([
 it.each([
   "gallery",
   "performer",
+  "studio",
+  "tag",
+  "gallery_add",
 ] as const)("isolates simultaneous %s lists and refreshes only the owning observed collection", async (kind) => {
   const host = createHost("en");
   const requests: Array<{
@@ -2813,7 +3001,13 @@ it.each([
   expect(requests[0]?.variables).toMatchObject({
     filter: { q: "new query", page: 1, per_page: 50, sort: "random_12345" },
     image_filter: {
-      [kind === "gallery" ? "galleries" : "performers"]: { value: ["second"] },
+      [kind === "gallery" || kind === "gallery_add"
+        ? "galleries"
+        : kind === "studio"
+          ? "studios"
+          : kind === "tag"
+            ? "tags"
+            : "performers"]: { value: ["second"] },
     },
   });
   expect(session?.getSnapshot()).toMatchObject({
@@ -2856,6 +3050,9 @@ it.each([
 it.each([
   "gallery",
   "performer",
+  "studio",
+  "tag",
+  "gallery_add",
 ] as const)("retains one native %s preview when entity identity is unavailable", async (kind) => {
   const host = createHost("en");
   const controller = installImageViewer(host.api, { acquire: () => () => {} });
@@ -2877,6 +3074,9 @@ it.each([
 it.each([
   "gallery",
   "performer",
+  "studio",
+  "tag",
+  "gallery_add",
 ] as const)("keeps native %s preview when its effective query does not contain the entity scope", async (kind) => {
   const host = createHost("en");
   const controller = installImageViewer(host.api, { acquire: () => () => {} });

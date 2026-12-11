@@ -125,7 +125,13 @@ export interface EntrySnapshot {
   };
   readonly listId: string;
   readonly generation: number;
-  readonly kind: "images" | "gallery" | "performer";
+  readonly kind:
+    | "images"
+    | "gallery"
+    | "performer"
+    | "studio"
+    | "tag"
+    | "gallery_add";
   readonly variables: {
     readonly filter: {
       readonly q?: string;

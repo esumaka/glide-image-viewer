@@ -99,6 +99,9 @@ function entryKind(view?: string): EntrySnapshot["kind"] | null {
   if (view === "images") return "images";
   if (view === "gallery_images") return "gallery";
   if (view === "performer_images") return "performer";
+  if (view === "studio_images") return "studio";
+  if (view === "tag_images") return "tag";
+  if (view === "gallery_add_images") return "gallery_add";
   return null;
 }
 
@@ -177,11 +180,14 @@ export function installImageViewer(
       [props.view, entity?.kind, entity?.entityId],
     );
     const source =
-      props.view === "images"
-        ? { scopeId: listId, kind: "images" as const }
-        : entity && entity.kind === props.view
-          ? { ...entity, scopeId: listId }
-          : null;
+      entity?.kind === "gallery_add_images" &&
+      (!props.view || props.view === "images")
+        ? { ...entity, scopeId: listId }
+        : props.view === "images"
+          ? { scopeId: listId, kind: "images" as const }
+          : entity && entity.kind === props.view
+            ? { ...entity, scopeId: listId }
+            : null;
     const commonOwner = React.useContext(CommonOwner);
     const observed = React.useMemo<ListScope["observed"]>(
       () => ({ current: null }),
@@ -276,7 +282,13 @@ export function installImageViewer(
     }
     if (source && source.kind !== "images") {
       const field =
-        source.kind === "gallery_images" ? "galleries" : "performers";
+        source.kind === "gallery_images" || source.kind === "gallery_add_images"
+          ? "galleries"
+          : source.kind === "studio_images"
+            ? "studios"
+            : source.kind === "tag_images"
+              ? "tags"
+              : "performers";
       const constraint = variables?.image_filter[field];
       const scoped =
         constraint &&
@@ -288,7 +300,12 @@ export function installImageViewer(
             })
           : null;
       if (
-        scoped?.modifier !== "INCLUDES_ALL" ||
+        scoped?.modifier !==
+          (source.kind === "studio_images"
+            ? "INCLUDES"
+            : source.kind === "gallery_add_images"
+              ? "EXCLUDES"
+              : "INCLUDES_ALL") ||
         !Array.isArray(scoped.value) ||
         !scoped.value.includes(source.entityId)
       )
@@ -298,7 +315,7 @@ export function installImageViewer(
       <Scope.Provider
         value={{
           listId,
-          kind: entryKind(props.view),
+          kind: entryKind(source?.kind ?? props.view),
           source,
           descriptor,
           variables,
@@ -1094,6 +1111,9 @@ export function installImageViewer(
   for (const [component, field, kind] of [
     ["GalleryImagesPanel", "gallery", "gallery_images"],
     ["PerformerImagesPanel", "performer", "performer_images"],
+    ["StudioPage", "studio", "studio_images"],
+    ["TagPage", "tag", "tag_images"],
+    ["GalleryAddPanel", "gallery", "gallery_add_images"],
   ] as const) {
     api.patch.instead(component, (props, second, third) => {
       const id = (props as Partial<Record<typeof field, { id?: unknown }>>)[
@@ -1106,7 +1126,10 @@ export function installImageViewer(
               ? {
                   kind,
                   entityId: id,
-                  ...(field === "gallery" ? { galleryId: id } : {}),
+                  ...(kind === "gallery_images" ? { galleryId: id } : {}),
+                  ...(kind === "gallery_add_images"
+                    ? { excludedGalleryId: id }
+                    : {}),
                 }
               : null
           }
