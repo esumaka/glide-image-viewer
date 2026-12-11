@@ -2571,3 +2571,326 @@ it("keeps a ready preview beneath a deferred original and shares the displayed p
   expect(preview?.nextElementSibling).toBe(foreground);
   await act(async () => controller.getSession()?.close("unmount"));
 });
+
+function entityPage(
+  host: ReturnType<typeof createHost>,
+  kind: "gallery" | "performer",
+) {
+  let entityId = kind === "gallery" ? "15" : "6";
+  let mode = "grid";
+  let scoped = true;
+  let filter = makeFilter();
+  let images: ViewerImage[] = [
+    { id: `${kind}-first`, paths: { thumbnail: null } },
+    { id: `${kind}-second`, paths: { thumbnail: null } },
+  ];
+  const native = vi.fn();
+  function Grid(props: {
+    images: readonly ViewerImage[];
+    onPreview(index: number, event: React.MouseEvent): void;
+  }) {
+    return (
+      <button
+        data-entity={kind}
+        type="button"
+        onClick={(event) => props.onPreview(1, event)}
+      >
+        Preview
+      </button>
+    );
+  }
+  function Wall(props: {
+    images: readonly ViewerImage[];
+    handleImageOpen(index: number): void;
+  }) {
+    return (
+      <button
+        data-entity={kind}
+        type="button"
+        onClick={() => props.handleImageOpen(1)}
+      >
+        Preview
+      </button>
+    );
+  }
+  const List = host.patched<import("../src/host/types").ImageListProps>(
+    "ImageList",
+    (props) =>
+      mode === "grid" ? (
+        <Grid images={props.images} onPreview={native} />
+      ) : (
+        <Wall images={props.images} handleImageOpen={native} />
+      ),
+  );
+  const Filtered = host.patched<{
+    view: string;
+    filterHook: (filter: HostFilterModel) => HostFilterModel;
+  }>("FilteredImageList", (props) => {
+    props.filterHook(filter);
+    return <List filter={filter} images={images} totalCount={175} />;
+  });
+  const Panel = host.patched<{
+    gallery?: { id: string };
+    performer?: { id: string };
+  }>(
+    kind === "gallery" ? "GalleryImagesPanel" : "PerformerImagesPanel",
+    (props) => (
+      <Filtered
+        view={`${kind}_images`}
+        filterHook={(model) => ({
+          ...model,
+          makeFilter: () => ({
+            ...model.makeFilter(),
+            [kind === "gallery" ? "galleries" : "performers"]: {
+              value: [
+                scoped
+                  ? ((props.gallery ?? props.performer)?.id ?? "")
+                  : "other",
+              ],
+              modifier: "INCLUDES_ALL",
+            },
+          }),
+        })}
+      />
+    ),
+  );
+  return {
+    element: (id = entityId) => <Panel {...{ [kind]: { id } }} />,
+    native,
+    mode(value: string) {
+      mode = value;
+    },
+    entity(value: string) {
+      entityId = value;
+    },
+    scoped(value: boolean) {
+      scoped = value;
+    },
+    filter(value: HostFilterModel) {
+      filter = value;
+    },
+    images(value: ViewerImage[]) {
+      images = value;
+    },
+  };
+}
+
+it.each([
+  "gallery",
+  "performer",
+] as const)("binds %s Grid and Wall to the actual entity, effective query and clicked position", async (kind) => {
+  const host = createHost("en");
+  const controller = installImageViewer(host.api, { acquire: () => () => {} });
+  const App = host.patched<{ children?: React.ReactNode }>(
+    "App",
+    ({ children }) => children,
+  );
+  const page = entityPage(host, kind);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  for (const mode of ["grid", "wall"]) {
+    page.mode(mode);
+    await act(async () => root?.render(<App>{page.element()}</App>));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-entity]")?.click(),
+    );
+    expect(controller.getSession()?.getSnapshot()).toMatchObject({
+      image: { id: `${kind}-second` },
+      position: 27,
+      entry: {
+        intent: "image",
+        source:
+          kind === "gallery"
+            ? { kind: "gallery_images", entityId: "15", galleryId: "15" }
+            : { kind: "performer_images", entityId: "6" },
+        variables: {
+          filter: {
+            q: "portrait",
+            page: 2,
+            per_page: 25,
+            sort: "random_12345",
+            direction: "DESC",
+          },
+          image_filter: {
+            organized: true,
+            [kind === "gallery" ? "galleries" : "performers"]: {
+              value: [kind === "gallery" ? "15" : "6"],
+              modifier: "INCLUDES_ALL",
+            },
+          },
+        },
+      },
+    });
+    expect(page.native).not.toHaveBeenCalled();
+    await act(async () => controller.getSession()?.close("button"));
+  }
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-entity]")?.click(),
+  );
+  const previousList = controller.getSession()?.getSnapshot().entry.listId;
+  page.entity("replacement");
+  await act(async () => root?.render(<App>{page.element()}</App>));
+  expect(controller.getSession()).toBeNull();
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-entity]")?.click(),
+  );
+  expect(controller.getSession()?.getSnapshot().entry.source?.entityId).toBe(
+    "replacement",
+  );
+  expect(controller.getSession()?.getSnapshot().entry.listId).not.toBe(
+    previousList,
+  );
+});
+
+it.each([
+  "gallery",
+  "performer",
+] as const)("isolates simultaneous %s lists and refreshes only the owning observed collection", async (kind) => {
+  const host = createHost("en");
+  const requests: Array<{
+    variables: import("../src/viewer-session").EntrySnapshot["variables"];
+    resolve(value: {
+      totalCount: number;
+      images: readonly ViewerImage[];
+    }): void;
+  }> = [];
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: {
+      page: (variables) =>
+        new Promise((resolve) => requests.push({ variables, resolve })),
+      image: async () => null,
+    },
+  });
+  const App = host.patched<{ children?: React.ReactNode }>(
+    "App",
+    ({ children }) => children,
+  );
+  const page = entityPage(host, kind);
+  const render = () => (
+    <App>
+      <section data-list="first">{page.element("first")}</section>
+      <section data-list="second">{page.element("second")}</section>
+    </App>
+  );
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(render()));
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('[data-list="second"] button')
+      ?.click(),
+  );
+  const session = controller.getSession();
+  const listId = session?.getSnapshot().entry.listId;
+  expect(session?.getSnapshot().entry.source?.entityId).toBe("second");
+  page.mode("wall");
+  page.images([
+    { id: `${kind}-first`, paths: { thumbnail: null } },
+    { id: `${kind}-second`, paths: { thumbnail: null } },
+  ]);
+  await act(async () => root?.render(render()));
+  expect(requests).toHaveLength(0);
+  page.filter({
+    ...makeFilter(),
+    currentPage: 3,
+    makeFindFilter: () => ({ ...makeFilter().makeFindFilter(), page: 3 }),
+  });
+  page.images([
+    { id: "page3-first", paths: { thumbnail: null } },
+    { id: "page3-second", paths: { thumbnail: null } },
+  ]);
+  await act(async () => root?.render(render()));
+  expect(requests).toHaveLength(0);
+  page.filter({
+    ...makeFilter(),
+    searchTerm: "new query",
+    makeFindFilter: () => ({
+      ...makeFilter().makeFindFilter(),
+      q: "new query",
+    }),
+  });
+  await act(async () => root?.render(render()));
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.variables).toMatchObject({
+    filter: { q: "new query", page: 1, per_page: 50, sort: "random_12345" },
+    image_filter: {
+      [kind === "gallery" ? "galleries" : "performers"]: { value: ["second"] },
+    },
+  });
+  expect(session?.getSnapshot()).toMatchObject({
+    refreshing: true,
+    position: 27,
+    entry: { listId },
+  });
+  await act(async () =>
+    requests[0]?.resolve({
+      totalCount: 175,
+      images: Array.from({ length: 50 }, (_, index) => ({
+        id: `fresh-${index}`,
+        paths: { thumbnail: null },
+      })),
+    }),
+  );
+  expect(session?.getSnapshot()).toMatchObject({
+    refreshing: false,
+    image: { id: "fresh-26" },
+    position: 27,
+  });
+  page.images([
+    { id: "changed-first", paths: { thumbnail: null } },
+    { id: "changed-second", paths: { thumbnail: null } },
+  ]);
+  await act(async () => root?.render(render()));
+  expect(requests).toHaveLength(2);
+  await act(async () => root?.render(<App>{page.element("third")}</App>));
+  expect(controller.getSession()).toBeNull();
+  await act(async () =>
+    requests[1]?.resolve({
+      totalCount: 175,
+      images: [{ id: "late", paths: { thumbnail: null } }],
+    }),
+  );
+  expect(controller.getSession()).toBeNull();
+  expect(page.native).not.toHaveBeenCalled();
+});
+
+it.each([
+  "gallery",
+  "performer",
+] as const)("retains one native %s preview when entity identity is unavailable", async (kind) => {
+  const host = createHost("en");
+  const controller = installImageViewer(host.api, { acquire: () => () => {} });
+  const App = host.patched<{ children?: React.ReactNode }>(
+    "App",
+    ({ children }) => children,
+  );
+  const page = entityPage(host, kind);
+  page.entity("");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(<App>{page.element()}</App>));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-entity]")?.click(),
+  );
+  expect(page.native).toHaveBeenCalledTimes(1);
+  expect(controller.getSession()).toBeNull();
+});
+
+it.each([
+  "gallery",
+  "performer",
+] as const)("keeps native %s preview when its effective query does not contain the entity scope", async (kind) => {
+  const host = createHost("en");
+  const controller = installImageViewer(host.api, { acquire: () => () => {} });
+  const App = host.patched<{ children?: React.ReactNode }>(
+    "App",
+    ({ children }) => children,
+  );
+  const page = entityPage(host, kind);
+  page.scoped(false);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(<App>{page.element()}</App>));
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-entity]")?.click(),
+  );
+  expect(page.native).toHaveBeenCalledTimes(1);
+  expect(controller.getSession()).toBeNull();
+});

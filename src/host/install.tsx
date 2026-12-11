@@ -44,6 +44,7 @@ type InstalledApi = StashPluginApi & { [installation]?: Controller };
 interface ListScope {
   readonly listId: string;
   readonly kind: EntrySnapshot["kind"] | null;
+  readonly source: EntrySnapshot["source"] | null;
   readonly descriptor: ImageListProps | null;
   readonly variables: EntrySnapshot["variables"] | null;
   readonly observed: {
@@ -125,6 +126,10 @@ export function installImageViewer(
   const Scope = React.createContext<ListScope | null>(null);
   const Entry = React.createContext<EntrySnapshot | null>(null);
   const CommonOwner = React.createContext(false);
+  const EntitySource = React.createContext<Omit<
+    NonNullable<EntrySnapshot["source"]>,
+    "scopeId"
+  > | null>(null);
   let nextListId = 0;
 
   class ViewerBoundary extends React.Component<
@@ -166,9 +171,22 @@ export function installImageViewer(
     next: HostNext;
     second: unknown;
   }) {
-    const [listId] = React.useState(() => `glide-list-${++nextListId}`);
+    const entity = React.useContext(EntitySource);
+    const listId = React.useMemo(
+      () => `glide-list-${++nextListId}`,
+      [props.view, entity?.kind, entity?.entityId],
+    );
+    const source =
+      props.view === "images"
+        ? { scopeId: listId, kind: "images" as const }
+        : entity && entity.kind === props.view
+          ? { ...entity, scopeId: listId }
+          : null;
     const commonOwner = React.useContext(CommonOwner);
-    const observed = React.useRef<ListScope["observed"]["current"]>(null);
+    const observed = React.useMemo<ListScope["observed"]>(
+      () => ({ current: null }),
+      [listId],
+    );
     React.useEffect(
       () => () => controller.closeEntry(listId),
       [listId, props.view],
@@ -256,11 +274,32 @@ export function installImageViewer(
         pendingQuery.current = null;
       }
     }
+    if (source && source.kind !== "images") {
+      const field =
+        source.kind === "gallery_images" ? "galleries" : "performers";
+      const constraint = variables?.image_filter[field];
+      const scoped =
+        constraint &&
+        typeof constraint === "object" &&
+        !Array.isArray(constraint)
+          ? (constraint as {
+              readonly modifier?: unknown;
+              readonly value?: unknown;
+            })
+          : null;
+      if (
+        scoped?.modifier !== "INCLUDES_ALL" ||
+        !Array.isArray(scoped.value) ||
+        !scoped.value.includes(source.entityId)
+      )
+        variables = null;
+    }
     return (
       <Scope.Provider
         value={{
           listId,
           kind: entryKind(props.view),
+          source,
           descriptor,
           variables,
           observed,
@@ -914,10 +953,7 @@ export function installImageViewer(
             listId: scope.listId,
             generation: generation.current.value,
             kind: scope.kind,
-            source:
-              scope.kind === "images"
-                ? { scopeId: scope.listId, kind: "images" }
-                : undefined,
+            source: scope.source ?? undefined,
             intent: "image",
             variables: scope.variables,
             totalCount: props.totalCount,
@@ -925,7 +961,7 @@ export function installImageViewer(
           } satisfies EntrySnapshot)
         : null;
     React.useEffect(() => {
-      if (!entry || entry.kind !== "images" || !scope) return;
+      if (!entry?.source || !scope) return;
       const query = browsingIdentity(entry);
       const page = `${entry.variables.filter.page}/${entry.variables.filter.per_page}`;
       // Retain bounded page fingerprints, not a second index of image IDs.
@@ -957,7 +993,7 @@ export function installImageViewer(
     });
     const content = next(props, second);
     if (
-      entry?.kind === "images" &&
+      entry?.source &&
       React.isValidElement<{
         images?: unknown;
         onPreview?: (index: number, event: React.MouseEvent) => void;
@@ -991,9 +1027,7 @@ export function installImageViewer(
       }
     }
     return (
-      <Entry.Provider
-        value={commonOwner && scope?.kind === "images" ? null : entry}
-      >
+      <Entry.Provider value={commonOwner && scope?.kind ? null : entry}>
         {content}
       </Entry.Provider>
     );
@@ -1057,6 +1091,34 @@ export function installImageViewer(
       <ViewerOwner />
     </CommonOwner.Provider>
   ));
+  for (const [component, field, kind] of [
+    ["GalleryImagesPanel", "gallery", "gallery_images"],
+    ["PerformerImagesPanel", "performer", "performer_images"],
+  ] as const) {
+    api.patch.instead(component, (props, second, third) => {
+      const id = (props as Partial<Record<typeof field, { id?: unknown }>>)[
+        field
+      ]?.id;
+      return (
+        <EntitySource.Provider
+          value={
+            typeof id === "string" && id.length > 0
+              ? {
+                  kind,
+                  entityId: id,
+                  ...(field === "gallery" ? { galleryId: id } : {}),
+                }
+              : null
+          }
+        >
+          {nextInChain(second, third)(
+            props,
+            typeof second === "function" ? undefined : second,
+          )}
+        </EntitySource.Provider>
+      );
+    });
+  }
   api.patch.instead("FilteredImageList", (props, second, third) => (
     <FilteredEntry
       props={props as FilteredListProps}
