@@ -26,6 +26,150 @@ afterEach(async () => {
 });
 
 it.each([
+  "grid",
+  "wall",
+])("ignores a captured %s image callback after its source unmounts", async (mode) => {
+  const host = createHost("en");
+  const controller = installImageViewer(host.api, { acquire: () => () => {} });
+  const App = host.patched<{ children?: React.ReactNode }>(
+    "App",
+    ({ children }) => children,
+  );
+  const native = vi.fn();
+  let captured: React.MouseEventHandler | undefined;
+  function Content(props: {
+    onPreview?: (index: number, event: React.MouseEvent) => void;
+    handleImageOpen?: (index: number) => void;
+  }) {
+    captured = (event) =>
+      mode === "grid"
+        ? props.onPreview?.(0, event)
+        : props.handleImageOpen?.(0);
+    return <button type="button" data-late-image onClick={captured} />;
+  }
+  const filter = makeFilter();
+  const images = [{ id: "late-image", paths: { thumbnail: null } }];
+  const List = host.patched<import("../src/host/types").ImageListProps>(
+    "ImageList",
+    (props) => (
+      <Content
+        {...props}
+        {...(mode === "grid"
+          ? { onPreview: native }
+          : { handleImageOpen: native })}
+      />
+    ),
+  );
+  const Filtered = host.patched<{ view: string }>("FilteredImageList", () => (
+    <List filter={filter} images={images} totalCount={72} />
+  ));
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root?.render(
+      <App>
+        <Filtered view="images" />
+      </App>,
+    ),
+  );
+  const late = captured;
+  if (!late) throw new Error("The image callback was not captured.");
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-late-image]")?.click(),
+  );
+  expect(controller.getSession()).not.toBeNull();
+  await act(async () => root?.render(<App />));
+  expect(controller.getSession()).toBeNull();
+  await act(async () =>
+    root?.render(
+      <App>
+        <button type="button" data-late-replay onClick={late} />
+      </App>,
+    ),
+  );
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-late-replay]")?.click(),
+  );
+  expect(controller.getSession()).toBeNull();
+  expect(native).not.toHaveBeenCalled();
+});
+
+it.each([
+  "button",
+  "scrubber",
+])("ignores a captured gallery %s callback after its source unmounts", async (mode) => {
+  const host = createHost("en");
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: { page: () => new Promise(() => {}), image: async () => null },
+  });
+  const App = host.patched<{ children?: React.ReactNode }>(
+    "App",
+    ({ children }) => children,
+  );
+  const native = vi.fn();
+  let captured: React.MouseEventHandler | undefined;
+  function Preview(props: {
+    gallery: { id: string };
+    onPreview: React.MouseEventHandler;
+    onScrubberClick(index: number): void;
+  }) {
+    captured = (event) =>
+      mode === "button" ? props.onPreview(event) : props.onScrubberClick(1);
+    return <button type="button" data-late-gallery onClick={captured} />;
+  }
+  const gallery = {
+    id: "late-gallery",
+    image_count: 3,
+    paths: { cover: null, preview: "/preview" },
+  };
+  const Card = host.patched<{ gallery: typeof gallery; selecting: boolean }>(
+    "GalleryCard.Image",
+    (props) => (
+      <Preview
+        gallery={props.gallery}
+        onPreview={native}
+        onScrubberClick={native}
+      />
+    ),
+  );
+  const List = host.patched<{ galleries: readonly (typeof gallery)[] }>(
+    "GalleryList",
+    () => <Card gallery={gallery} selecting={false} />,
+  );
+  const Filtered = host.patched<{ view: string }>("FilteredGalleryList", () => (
+    <List galleries={[gallery]} />
+  ));
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root?.render(
+      <App>
+        <Filtered view="galleries" />
+      </App>,
+    ),
+  );
+  const late = captured;
+  if (!late) throw new Error("The gallery callback was not captured.");
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-late-gallery]")?.click(),
+  );
+  expect(controller.getSession()).not.toBeNull();
+  await act(async () => root?.render(<App />));
+  expect(controller.getSession()).toBeNull();
+  await act(async () =>
+    root?.render(
+      <App>
+        <button type="button" data-late-replay onClick={late} />
+      </App>,
+    ),
+  );
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-late-replay]")?.click(),
+  );
+  expect(controller.getSession()).toBeNull();
+  expect(native).not.toHaveBeenCalled();
+});
+
+it.each([
   false,
   true,
 ])("presents a shared pull-down across the real viewer with reduced motion %s", async (reduced) => {
@@ -649,6 +793,7 @@ it("opens a scene photo from a bounded continuous seed and accepts the independe
     position: 1256,
     image: { id: "photo-1255", paths: { thumbnail: "/thumb-1255" } },
     entry: {
+      intent: "scene-image",
       source: { kind: "scene_gallery", entityId: "1", galleryId: "15" },
     },
   });
@@ -852,6 +997,7 @@ it.each([
   const session = controller.getSession();
   expect(session?.getSnapshot()).toMatchObject({
     image: { id: "root-first" },
+    entry: { intent: mode === "grid" ? "image-preview" : "image-wall" },
     position: 26,
   });
   expect(document.querySelector(".glide-image-viewer")).not.toBeNull();
@@ -3215,7 +3361,7 @@ it.each([
       image: { id: `${kind}-second` },
       position: 27,
       entry: {
-        intent: "image",
+        intent: mode === "grid" ? "image-preview" : "image-wall",
         source:
           kind === "gallery"
             ? { kind: "gallery_images", entityId: "15", galleryId: "15" }

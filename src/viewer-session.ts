@@ -149,6 +149,9 @@ export interface EntrySnapshot {
   readonly targetPosition?: number;
   readonly intent?:
     | "image"
+    | "image-preview"
+    | "image-wall"
+    | "scene-image"
     | "gallery-start"
     | "gallery-position"
     | "gallery-button"

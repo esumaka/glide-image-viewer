@@ -45,6 +45,7 @@ type InstalledApi = StashPluginApi & { [installation]?: Controller };
 
 interface ListScope {
   readonly listId: string;
+  readonly lifetime: { active: boolean };
   readonly kind: EntrySnapshot["kind"] | null;
   readonly source: EntrySnapshot["source"] | null;
   readonly descriptor: ImageListProps | null;
@@ -195,10 +196,14 @@ export function installImageViewer(
       () => ({ current: null }),
       [listId],
     );
-    React.useEffect(
-      () => () => controller.closeEntry(listId),
-      [listId, props.view],
-    );
+    const lifetime = React.useMemo(() => ({ active: true }), [listId]);
+    React.useEffect(() => {
+      lifetime.active = true;
+      return () => {
+        lifetime.active = false;
+        controller.closeEntry(listId);
+      };
+    }, [listId, lifetime]);
     const captured = React.useRef<{
       ordinal: number;
       model: HostFilterModel;
@@ -317,6 +322,7 @@ export function installImageViewer(
       <Scope.Provider
         value={{
           listId,
+          lifetime,
           kind: entryKind(source?.kind ?? props.view),
           source,
           descriptor,
@@ -973,7 +979,6 @@ export function installImageViewer(
             generation: generation.current.value,
             kind: scope.kind,
             source: scope.source ?? undefined,
-            intent: "image",
             variables: scope.variables,
             totalCount: props.totalCount,
             images: props.images,
@@ -1022,11 +1027,27 @@ export function installImageViewer(
     ) {
       const preview = content.props.onPreview;
       const wall = content.props.handleImageOpen;
+      let lastWallPosition: number | null = null;
       if (typeof preview === "function" || typeof wall === "function") {
         const open = (index: number, event?: React.MouseEvent) => {
+          if (scope && !scope.lifetime.active) return;
+          if (!scope && entry.listId.startsWith("glide-list-")) return;
+          if (!preview) {
+            if (lastWallPosition === index) return;
+            lastWallPosition = index;
+            queueMicrotask(() => {
+              if (lastWallPosition === index) lastWallPosition = null;
+            });
+          }
           const image = entry.images[index];
           if (image && typeof api.ReactDOM?.createPortal === "function") {
-            const result = controller.open(entry, image.id);
+            const result = controller.open(
+              {
+                ...entry,
+                intent: preview ? "image-preview" : "image-wall",
+              },
+              image.id,
+            );
             if (result.status !== "invalid") {
               event?.preventDefault();
               return;
@@ -1062,12 +1083,14 @@ export function installImageViewer(
     second: unknown;
   }) {
     const entry = React.useContext(Entry);
+    const scope = React.useContext(Scope);
     const { locale, toast } = useNotifications();
     const commonOwner = React.useContext(CommonOwner);
     if (commonOwner && !entry) return next(props, second);
     const preview = props.onPreview;
     const onPreview: ImageCardProps["onPreview"] = preview
       ? (event) => {
+          if (scope && !scope.lifetime.active) return;
           const fallback = () => {
             try {
               toast.toast({
@@ -1085,7 +1108,10 @@ export function installImageViewer(
           let accepted = false;
           if (entry && typeof api.ReactDOM?.createPortal === "function") {
             try {
-              const result = controller.open(entry, props.image.id);
+              const result = controller.open(
+                { ...entry, intent: "image-preview" },
+                props.image.id,
+              );
               accepted = result.status !== "invalid";
             } catch {
               accepted = false;

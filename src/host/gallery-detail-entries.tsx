@@ -1,5 +1,6 @@
 import type * as ReactTypes from "react";
 import type { createViewerController, EntrySnapshot } from "../viewer-session";
+import { createChildMapper } from "./children";
 import type { HostNext, StashPluginApi } from "./types";
 
 type Source = NonNullable<EntrySnapshot["source"]>;
@@ -30,6 +31,7 @@ export function installGalleryDetailEntries(
   controller: ReturnType<typeof createViewerController>,
 ) {
   const React = api.React;
+  const map = createChildMapper(React);
   let sequence = 0;
   const ChapterScope = React.createContext<SourceLifetime | null>(null);
 
@@ -47,25 +49,6 @@ export function installGalleryDetailEntries(
       };
     }, [lifetime]);
     return lifetime;
-  }
-
-  function map(
-    node: ReactTypes.ReactNode,
-    transform: (element: Element) => ReactTypes.ReactNode,
-  ): ReactTypes.ReactNode {
-    return React.Children.map(node, (child) => {
-      if (!React.isValidElement<Record<string, unknown>>(child)) return child;
-      const element =
-        child.props.children === undefined
-          ? child
-          : React.cloneElement(child, {
-              children: map(
-                child.props.children as ReactTypes.ReactNode,
-                transform,
-              ),
-            });
-      return transform(element);
-    });
   }
 
   function useRevision(source: Source | null, revision: string) {
@@ -271,7 +254,7 @@ export function installGalleryDetailEntries(
             listId: source.scopeId,
             generation: 1,
             kind: "gallery",
-            intent: "gallery-position",
+            intent: "scene-image",
             targetPosition: index + 1,
             totalCount: photos.length,
             images,

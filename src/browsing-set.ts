@@ -97,11 +97,15 @@ export function createBrowsingSet(
   const index = entry.images.findIndex((image) => image.id === imageId);
   const { page, per_page: perPage, sort } = entry.variables.filter;
   const offset = entry.imageOffset ?? 0;
-  let position =
-    entry.targetPosition ?? (page - 1) * perPage + offset + index + 1;
-  const explicitTarget = entry.targetPosition !== undefined;
+  const targetPosition = entry.targetPosition;
+  let position = targetPosition ?? (page - 1) * perPage + offset + index + 1;
+  const explicitTarget = targetPosition !== undefined;
   let initialGalleryPage =
-    explicitTarget && !!entry.source?.galleryId && entry.intent !== "image";
+    explicitTarget &&
+    !!entry.source?.galleryId &&
+    entry.intent !== "image" &&
+    entry.intent !== "image-preview" &&
+    entry.intent !== "image-wall";
   if (
     (!explicitTarget && (index < 0 || !imageId)) ||
     (explicitTarget && (!boundary || position < 1)) ||
@@ -407,7 +411,7 @@ export function createBrowsingSet(
     const record = records.get(at);
     if (record?.status === "failed" || record?.status === "unavailable") return;
     const existing = record?.image;
-    const initialPage = initialGalleryPage && at === entry.targetPosition;
+    const initialPage = initialGalleryPage && at === targetPosition;
     if (
       !initialPage &&
       existing &&
@@ -483,7 +487,7 @@ export function createBrowsingSet(
   function needsPreview(request: DataRequest) {
     return (
       initialGalleryPage &&
-      request.requestedAt === entry.targetPosition &&
+      request.requestedAt === targetPosition &&
       !!context.source?.galleryId &&
       !!boundary?.galleryImage &&
       !records.get(request.requestedAt)?.image
@@ -619,10 +623,7 @@ export function createBrowsingSet(
         )
           throw new Error("The image page response is invalid.");
         const synchronized: MetadataFields[] = [];
-        if (
-          initialGalleryPage &&
-          request.requestedAt === entry.targetPosition
-        ) {
+        if (initialGalleryPage && request.requestedAt === targetPosition) {
           for (let at = request.first; at <= request.last; at++)
             records.delete(at);
           initialGalleryPage = false;
