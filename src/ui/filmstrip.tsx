@@ -82,14 +82,14 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
                 "{position}",
                 String(item.position),
               );
+              const url = item.imageId ? media.get(item.imageId) : null;
               return {
                 position: item.position,
                 label,
                 title: item.title || label,
                 selected: item.position === snapshot.position,
-                url:
-                  (item.imageId ? media.get(item.imageId) : null) ??
-                  placeholder,
+                url: url ?? placeholder,
+                placeholder: !url,
               };
             }),
             select,

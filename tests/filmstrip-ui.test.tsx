@@ -59,6 +59,11 @@ it("updates selection and late thumbnails without committing the React strip she
       ),
     );
     commits.mockClear();
+    expect(
+      container
+        .querySelector('[data-position="12"] img')
+        ?.classList.contains("glide-filmstrip-placeholder"),
+    ).toBe(true);
     for (const deltaY of [80, 160, -80])
       await act(async () => {
         session.handleFilmstripInput({
@@ -79,6 +84,11 @@ it("updates selection and late thumbnails without committing the React strip she
           ?.getAttribute("src"),
       ).toBe("data:image/test,ready"),
     );
+    expect(
+      container
+        .querySelector('[data-position="12"] img')
+        ?.classList.contains("glide-filmstrip-placeholder"),
+    ).toBe(false);
     expect(
       container
         .querySelector('[aria-current="true"]')

@@ -15,6 +15,7 @@ type Presentation = {
   title: string;
   selected: boolean;
   url: string;
+  placeholder?: boolean;
 };
 type Tile = {
   node: HTMLButtonElement;
@@ -392,6 +393,11 @@ export function createBrowserFilmstripDisplay() {
         else tile.node.removeAttribute("aria-current");
       }
       if (previous?.url !== item.url) tile.image.src = item.url;
+      if (previous?.placeholder !== item.placeholder)
+        tile.image.classList.toggle(
+          "glide-filmstrip-placeholder",
+          !!item.placeholder,
+        );
       tile.presentation = item;
     }
   };

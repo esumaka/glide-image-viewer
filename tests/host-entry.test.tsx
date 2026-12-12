@@ -3120,11 +3120,30 @@ it.each([
   ).toBe(true);
 });
 
-it("keeps a ready preview beneath a deferred original and shares the displayed pose", async () => {
+it.each([
+  false,
+  true,
+])("keeps a ready preview aligned with a deferred original after collection refresh %s", async (refresh) => {
   const host = createHost();
   let finishOriginal!: () => void;
+  let finishRefresh!: (value: {
+    totalCount: number;
+    images: ViewerImage[];
+  }) => void;
+  const image: ViewerImage = {
+    id: "layered",
+    paths: { thumbnail: "/thumb", image: "/original" },
+    visual_files: [{ __typename: "ImageFile", width: 3840, height: 2160 }],
+  };
   const controller = installImageViewer(host.api, {
     acquire: () => () => {},
+    data: {
+      page: () =>
+        new Promise((resolve) => {
+          finishRefresh = resolve;
+        }),
+      image: async () => image,
+    },
     thumbnail: {
       request: async () => new Response(new Uint8Array([1])),
       decode: async () => ({
@@ -3147,10 +3166,7 @@ it("keeps a ready preview beneath a deferred original and shares the displayed p
       },
     },
   });
-  const page = hostPage(host, "layered", undefined, {
-    paths: { thumbnail: "/thumb", image: "/original" },
-    visual_files: [{ __typename: "ImageFile", width: 3840, height: 2160 }],
-  });
+  const page = hostPage(host, "layered", undefined, image);
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root?.render(page.element));
   await act(async () =>
@@ -3191,6 +3207,28 @@ it("keeps a ready preview beneath a deferred original and shares the displayed p
   expect(preview?.style.transform).toBe(foreground?.style.transform);
   expect(preview?.style.width).toBe(foreground?.style.width);
   expect(preview?.nextElementSibling).toBe(foreground);
+  if (refresh) {
+    const session = controller.getSession();
+    if (!session) throw new Error("Viewer session is unavailable");
+    await act(async () => {
+      expect(
+        controller.refresh(session.getSnapshot().entry, "layered-refresh"),
+      ).toBe("accepted");
+    });
+    await act(async () => finishRefresh({ totalCount: 1, images: [image] }));
+    await vi.waitFor(() =>
+      expect(controller.getSession()?.getSnapshot().media.display).toBe(
+        "original",
+      ),
+    );
+    const layers = document.querySelectorAll<HTMLImageElement>(
+      ".glide-main-page img",
+    );
+    expect(layers).toHaveLength(2);
+    expect(layers[0]?.style.position).toBe("absolute");
+    expect(layers[0]?.style.transform).toBe(layers[1]?.style.transform);
+    expect(layers[0]?.style.width).toBe(layers[1]?.style.width);
+  }
   await act(async () => controller.getSession()?.close("unmount"));
 });
 

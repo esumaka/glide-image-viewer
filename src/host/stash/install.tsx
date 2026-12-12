@@ -448,6 +448,9 @@ export function installImageViewer(
       );
     }, [swipeDisplay, snapshot.canvas?.width, snapshot.mainSwipe.coordinate]);
     const empty = snapshot.dataStatus === "empty";
+    const currentMainImage = snapshot.mainSwipe.items.find(
+      (item) => item.coordinate === snapshot.mainSwipe.coordinate,
+    );
     React.useLayoutEffect(() => {
       if (!canvas.current) return;
       return bindCanvasInput(canvas.current, session);
@@ -464,8 +467,8 @@ export function installImageViewer(
       session,
       empty,
       snapshot.mainSwipe.coordinate,
-      snapshot.image?.id,
-      snapshot.media.fallbackUrl,
+      currentMainImage?.imageId,
+      currentMainImage?.fallbackUrl,
     ]);
     React.useLayoutEffect(() => {
       const node = canvas.current;

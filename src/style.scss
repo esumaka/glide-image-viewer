@@ -119,7 +119,7 @@
     z-index: 10;
     padding-top: env(safe-area-inset-top, 0px);
     background: linear-gradient(180deg, rgba(7, 8, 10, .75), rgba(7, 8, 10, .3) 55%, transparent);
-    pointer-events: none;
+    pointer-events: auto;
   }
 
   .glide-top-toolbar { height: 56px; display: flex; align-items: center; padding: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px)); }
@@ -337,6 +337,7 @@
   .glide-filmstrip-item { position: absolute; left: 0; bottom: 0; height: var(--glide-filmstrip-height); padding: 0; margin: 0; border: 0; border-radius: 7px; overflow: hidden; background: transparent; cursor: pointer; pointer-events: none; touch-action: manipulation; }
   .glide-filmstrip-window { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: auto; }
   .glide-filmstrip-item img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; pointer-events: none; user-select: none; }
+  .glide-filmstrip-item img.glide-filmstrip-placeholder { object-fit: contain; background: #1d2229; }
   .glide-filmstrip-item:focus-visible { outline: none; }
   .glide-filmstrip-item:focus-visible::after,
   .glide-filmstrip-item:focus-visible .glide-filmstrip-window::after { content: ""; position: absolute; inset: 0; border: 2px solid #88caff; border-radius: 7px; pointer-events: none; }
