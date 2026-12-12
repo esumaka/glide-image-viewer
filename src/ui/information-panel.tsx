@@ -7,6 +7,7 @@ import {
   createBrowserInformationDisplay,
 } from "../host/information";
 import type { StashPluginApi } from "../host/types";
+import { primaryFile, primaryFileName } from "../primary-file";
 import type {
   ViewerGallery,
   ViewerSession,
@@ -126,9 +127,8 @@ export function createInformationPanel(api: StashPluginApi) {
       }),
       [session, image?.id],
     );
-    const mainFile = image?.visual_files?.[0];
-    const title =
-      image?.title || mainFile?.basename || filename(mainFile?.path);
+    const { file, dimensions } = primaryFile(image);
+    const title = image?.title || primaryFileName(file);
     const enabled = snapshot.status === "open";
     const link = (
       path: string,
@@ -238,14 +238,12 @@ export function createInformationPanel(api: StashPluginApi) {
           {row(messages.date, image?.date)}
           {row(
             messages.resolution,
-            mainFile && mainFile.width > 0 && mainFile.height > 0
-              ? `${mainFile.width} × ${mainFile.height}`
-              : null,
+            dimensions ? `${dimensions.width} × ${dimensions.height}` : null,
           )}
           {row(
             messages.fileSize,
-            typeof mainFile?.size === "number" && mainFile.size >= 0
-              ? sizeLabel(mainFile.size)
+            typeof file?.size === "number" && file.size >= 0
+              ? sizeLabel(file.size)
               : null,
           )}
           {row(messages.code, image?.code)}

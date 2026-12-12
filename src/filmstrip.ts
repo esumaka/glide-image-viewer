@@ -14,6 +14,7 @@ import {
   sampleFilmstrip,
 } from "./filmstrip-layout";
 import type { ImageMotionBoundary } from "./image-motion";
+import { positiveDimensions, primaryFile } from "./primary-file";
 import type { Spring } from "./spring";
 import type { ViewerImage } from "./viewer-session";
 
@@ -107,13 +108,10 @@ export function createFilmstrip(
   const thumbnail = (at: number): FilmstripThumbnail => {
     const image = imageAt(at);
     const size =
-      at === dimensionsPosition
-        ? (dimensions ?? image?.visual_files?.[0])
-        : image?.visual_files?.[0];
-    const ratio =
-      size && size.width > 0 && size.height > 0
-        ? size.width / size.height
-        : 0.75;
+      at === dimensionsPosition && dimensions
+        ? positiveDimensions(dimensions)
+        : primaryFile(image).dimensions;
+    const ratio = size ? size.width / size.height : 0.75;
     return {
       position: at,
       imageId: image?.id ?? null,

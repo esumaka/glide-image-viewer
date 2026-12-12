@@ -5,6 +5,11 @@ import {
   type VideoBoundary,
   type VideoSnapshot,
 } from "./native-video";
+import {
+  type PrimaryFileKind,
+  positiveDimensions,
+  primaryFile,
+} from "./primary-file";
 import type { ViewerImage } from "./viewer-session";
 
 export interface PreparedImage {
@@ -45,7 +50,7 @@ export interface MediaSnapshot {
   /** Undefined needs no underlay; null uses the placeholder while rasterizing. */
   readonly fallbackUrl: string | null | undefined;
   readonly display: "placeholder" | "thumbnail" | "original";
-  readonly kind: "unknown" | "image" | "gif" | "video" | "no-file";
+  readonly kind: PrimaryFileKind;
   readonly dimensions: {
     readonly width: number;
     readonly height: number;
@@ -167,13 +172,13 @@ const resource = (key: string, type: Resource["type"]): Resource => ({
   abort: null,
 });
 class BudgetExceeded extends Error {}
-function dimensions(width?: number, height?: number) {
-  return width &&
-    height &&
-    Number.isSafeInteger(width) &&
+// Pixel accounting also requires a safe integer byte count.
+function pixelDimensions(size: MediaSnapshot["dimensions"] | undefined) {
+  const dimensions = positiveDimensions(size);
+  if (!dimensions) return null;
+  const { width, height } = dimensions;
+  return Number.isSafeInteger(width) &&
     Number.isSafeInteger(height) &&
-    width > 0 &&
-    height > 0 &&
     Number.isSafeInteger(width * height * 4)
     ? Object.freeze({ width, height })
     : null;
@@ -217,20 +222,9 @@ export function createMediaResources(
   function state(): MediaSnapshot {
     const thumbnail = image ? thumbnails.get(image.id) : undefined;
     const original = image ? originals.get(image.id) : undefined;
-    const main = image?.visual_files?.[0];
-    const kind: MediaSnapshot["kind"] =
-      image?.visual_files?.length === 0
-        ? "no-file"
-        : main?.__typename === "VideoFile"
-          ? main.video_codec === "gif"
-            ? "gif"
-            : "video"
-          : main
-            ? "image"
-            : "unknown";
+    const primary = primaryFile(image);
     const size =
-      dimensions(main?.width, main?.height) ??
-      dimensions(original?.content?.width, original?.content?.height);
+      pixelDimensions(primary.file) ?? pixelDimensions(original?.content);
     const originalContent = originalsPaused ? null : original?.content;
     const content = originalContent ?? thumbnail?.content ?? null;
     const nextThumbnails = [...thumbnails]
@@ -273,12 +267,10 @@ export function createMediaResources(
         : thumbnail?.content
           ? "thumbnail"
           : "placeholder",
-      kind,
+      kind: primary.kind,
       dimensions: size,
       imageOperationsEnabled:
-        content !== null &&
-        size !== null &&
-        (kind === "image" || kind === "gif"),
+        content !== null && size !== null && primary.supportsImageOperations,
       thumbnail: thumbnail?.state ?? idle(),
       original: original?.state ?? idle(),
       originalsPaused,
@@ -684,7 +676,7 @@ export function createMediaResources(
               current.cachedUrl,
             );
       const estimate = content.width * content.height * 4;
-      const validDimensions = dimensions(content.width, content.height);
+      const validDimensions = pixelDimensions(content);
       const fits =
         valid() &&
         validDimensions &&
@@ -799,7 +791,7 @@ export function createMediaResources(
       if (
         changed ||
         image?.paths.image !== demand.current?.paths.image ||
-        image?.visual_files?.[0]?.id !== demand.current?.visual_files?.[0]?.id
+        primaryFile(image).file?.id !== primaryFile(demand.current).file?.id
       )
         video.stop();
       image = demand.current;
@@ -811,7 +803,7 @@ export function createMediaResources(
       );
       const cachedIds = new Set(cached.keys());
       for (const candidate of [...demand.thumbnails, ...demand.originals]) {
-        const nextFile = candidate.image.visual_files?.[0]?.id;
+        const nextFile = primaryFile(candidate.image).file?.id;
         const previous = files.get(candidate.image.id);
         if (previous && previous !== nextFile) {
           for (const [key, r] of resources)
@@ -844,23 +836,14 @@ export function createMediaResources(
         for (const { image: candidate, distance } of demand[
           type === "thumbnail" ? "thumbnails" : "originals"
         ]) {
-          const main = candidate.visual_files?.[0];
-          if (
-            candidate.visual_files?.length === 0 ||
-            (type === "original" &&
-              (!main ||
-                (main.__typename === "VideoFile" &&
-                  main.video_codec !== "gif")))
-          )
-            continue;
+          const primary = primaryFile(candidate);
           const url =
-            type === "thumbnail"
-              ? candidate.paths.thumbnail
-              : candidate.paths.image;
+            type === "thumbnail" ? primary.thumbnailUrl : primary.originalUrl;
           if (!url) continue;
+          const fileId = primary.file?.id;
           const key = JSON.stringify([type, url]);
           let r = resources.get(key);
-          if (r && main?.id && r.fileId && r.fileId !== main.id) {
+          if (r && fileId && r.fileId && r.fileId !== fileId) {
             release(r);
             resources.delete(key);
             r = undefined;
@@ -878,16 +861,15 @@ export function createMediaResources(
           )
             r.phase = "queued";
           if (!r.demanded) r.distance = distance;
-          if (main?.id) r.fileId = main.id;
+          if (fileId) r.fileId = fileId;
           r.demanded = true;
           r.imageIds.add(candidate.id);
           prioritize(r);
           targets.set(candidate.id, r);
-          const size = dimensions(main?.width, main?.height);
-          r.estimate =
-            type === "original" && size
-              ? Math.max(r.estimate, size.width * size.height * 4)
-              : r.estimate;
+          const size =
+            type === "original" ? pixelDimensions(primary.file) : null;
+          if (size)
+            r.estimate = Math.max(r.estimate, size.width * size.height * 4);
           if (candidate.id === image?.id) r.lastUsed = ++useOrder;
         }
       }

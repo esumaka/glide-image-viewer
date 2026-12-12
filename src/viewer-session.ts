@@ -41,6 +41,7 @@ import {
   type RatingWriteSnapshot,
 } from "./metadata-writes";
 import type { VideoBoundary } from "./native-video";
+import { primaryFile, primaryFileDownload } from "./primary-file";
 import type { ProgressDisplayTarget } from "./progress-motion";
 import { createPullDown } from "./pull-down";
 import { createSlideshow, type SlideshowSnapshot } from "./slideshow";
@@ -579,15 +580,13 @@ export function createViewerController(
               const content = snapshot.media.mainImages.find(
                 (item) => item.imageId === image?.id,
               );
-              const declared = image?.visual_files?.[0];
+              const primary = primaryFile(image);
               const url =
                 delta === 0 ? snapshot.media.url : (content?.url ?? null);
               const dimensions =
                 delta === 0
                   ? snapshot.media.dimensions
-                  : declared && declared.width > 0 && declared.height > 0
-                    ? declared
-                    : (content ?? null);
+                  : (primary.dimensions ?? content ?? null);
               const pose = !url
                 ? null
                 : delta === 0 && snapshot.view.zoom !== null
@@ -604,9 +603,7 @@ export function createViewerController(
                         dimensions,
                         imageOperationsEnabled:
                           dimensions !== null &&
-                          declared !== undefined &&
-                          (declared.__typename !== "VideoFile" ||
-                            declared.video_codec === "gif"),
+                          primary.supportsImageOperations,
                       },
                     }));
               return {
@@ -1182,19 +1179,10 @@ export function createViewerController(
               return result;
             }
             if (command.type === "stop-video") return media.stopVideo();
-            if (command.type === "download-original") {
-              const file = snapshot.image?.visual_files?.[0];
-              const url = snapshot.image?.paths.image;
+            if (command.type === "download-original")
               return browserActions.download(
-                file && url
-                  ? {
-                      url,
-                      filename:
-                        file.basename || file.path?.split(/[\\/]/).pop() || "",
-                    }
-                  : null,
+                primaryFileDownload(snapshot.image),
               );
-            }
             if (command.type === "dismiss-browser-error") {
               browserActions.dismissError();
               return "accepted";

@@ -31,6 +31,7 @@ import type {
 } from "react";
 import type { StashPluginApi } from "../host/types";
 import type { ImageViewCommand, ImageViewSnapshot } from "../image-view";
+import { primaryFileDownload } from "../primary-file";
 import type { ViewerSession, ViewerSnapshot } from "../viewer-session";
 import { messagesFor } from "./messages";
 import { createSlideshowSettings } from "./slideshow-settings";
@@ -480,8 +481,7 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
                   }),
                 undefined,
                 snapshot.status !== "open" ||
-                  !snapshot.image?.paths.image ||
-                  !snapshot.image.visual_files?.[0],
+                  !primaryFileDownload(snapshot.image),
                 true,
               )}
             </div>
