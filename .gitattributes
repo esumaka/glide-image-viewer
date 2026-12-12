@@ -2,6 +2,7 @@ src/** text eol=lf
 tests/** text eol=lf
 scripts/** text eol=lf
 .scratch/image-viewer-entry-coverage/acceptance/evidence/12/** -text -whitespace
+.scratch/image-viewer-entry-coverage/acceptance/evidence/review-fixes/** -text -whitespace
 .scratch/image-viewer-entry-coverage/acceptance/12-* -text whitespace=cr-at-eol
 rollup.config.mjs text eol=lf
 vitest.config.ts text eol=lf
