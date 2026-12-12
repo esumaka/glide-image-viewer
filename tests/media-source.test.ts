@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { createMediaResources } from "../src/media-resources";
-import type { ViewerImage } from "../src/viewer-session";
+import { createMediaResources } from "../src/viewer/media/resources";
+import type { ViewerImage } from "../src/viewer/session";
 
 it.each([
   ["private, max-age=31536000, immutable", true],

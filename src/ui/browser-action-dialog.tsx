@@ -1,6 +1,6 @@
-import type { BrowserActionError } from "../browser-actions";
-import type { StashPluginApi } from "../host/types";
-import type { ViewerSession } from "../viewer-session";
+import type { StashPluginApi } from "../host/stash/types";
+import type { BrowserActionError } from "../viewer/browser-actions";
+import type { ViewerSession } from "../viewer/session";
 import { messagesFor } from "./messages";
 
 export function createBrowserActionDialog(api: StashPluginApi) {

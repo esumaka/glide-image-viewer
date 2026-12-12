@@ -15,7 +15,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const source = path.join(sourceRoot, "src/browsing-set.ts");
+const source = path.join(sourceRoot, "src/viewer/browsing/set.ts");
 const { createBrowsingSet } = await import(pathToFileURL(source).href);
 
 function open() {

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { createBrowserThumbnailBoundary } from "../src/host/thumbnail";
+import { createBrowserThumbnailBoundary } from "../src/host/browser/thumbnail";
 
 function imageHarness() {
   const node = document.createElement("img");

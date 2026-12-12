@@ -1,8 +1,8 @@
 import type * as ReactRuntime from "react";
 import placeholderSvg from "../assets/placeholder-thumb.svg?raw";
-import { createBrowserFilmstripDisplay } from "../host/filmstrip";
-import { bindFilmstripInput } from "../host/filmstrip-input";
-import type { ViewerSession } from "../viewer-session";
+import { createBrowserFilmstripDisplay } from "../host/browser/filmstrip";
+import { bindFilmstripInput } from "../host/browser/filmstrip-input";
+import type { ViewerSession } from "../viewer/session";
 import { messagesFor } from "./messages";
 
 const placeholder = `data:image/svg+xml,${encodeURIComponent(placeholderSvg)}`;

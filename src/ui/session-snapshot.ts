@@ -1,4 +1,4 @@
-import type { ViewerSession, ViewerSnapshot } from "../viewer-session";
+import type { ViewerSession, ViewerSnapshot } from "../viewer/session";
 
 function sameFields(a: object, b: object, ignored: readonly string[] = []) {
   return Object.keys(a).every(

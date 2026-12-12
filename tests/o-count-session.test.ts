@@ -6,12 +6,12 @@ import {
   Observable,
 } from "@apollo/client";
 import { expect, it, vi } from "vitest";
-import { createHostDataBoundary } from "../src/host/data";
-import { createHostMetadataBoundary } from "../src/host/writes";
+import { createHostDataBoundary } from "../src/host/stash/data";
+import { createHostMetadataBoundary } from "../src/host/stash/writes";
 import {
   createViewerController,
   type EntrySnapshot,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const entry: EntrySnapshot = {
   listId: "o-count",

@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { createInformationPanel } from "../src/ui/information-panel";
 import { createInformationText } from "../src/ui/information-text";
-import { createViewerController } from "../src/viewer-session";
+import { createViewerController } from "../src/viewer/session";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

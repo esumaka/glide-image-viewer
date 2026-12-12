@@ -3,8 +3,8 @@ import {
   createEntryCoordinator,
   type EntryCoordinatorPort,
   type EntrySeed,
-} from "../src/host/entry-coordinator";
-import type { EntrySnapshot } from "../src/viewer-session";
+} from "../src/host/stash/entry-coordinator";
+import type { EntrySnapshot } from "../src/viewer/session";
 
 function createSeed(overrides: Partial<EntrySeed> = {}): EntrySeed {
   return {

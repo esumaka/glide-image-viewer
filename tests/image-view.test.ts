@@ -2,17 +2,17 @@ import { expect, it, vi } from "vitest";
 import {
   createBrowserImageDisplayTarget,
   createBrowserImageMotionBoundary,
-} from "../src/host/image-motion";
+} from "../src/host/browser/image-motion";
 import type {
   ImageMotionBoundary,
   ImagePresentation,
-} from "../src/image-motion";
-import { imageOffset } from "../src/image-view";
+} from "../src/viewer/image/motion";
+import { imageOffset } from "../src/viewer/image/view";
 import {
   createViewerController,
   type EntrySnapshot,
   type ViewerImage,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 it("does not rewrite image styles when the displayed pose is unchanged", () => {
   const node = document.createElement("img");

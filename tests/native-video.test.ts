@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { createBrowserVideoBoundary } from "../src/host/video";
-import { createViewerController } from "../src/viewer-session";
+import { createBrowserVideoBoundary } from "../src/host/browser/video";
+import { createViewerController } from "../src/viewer/session";
 
 it("uses one native controls element with the original source and clears its source on close", async () => {
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();

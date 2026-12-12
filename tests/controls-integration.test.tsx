@@ -2,9 +2,9 @@ import * as React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
-import { createBrowserLease } from "../src/host/browser";
+import { createBrowserLease } from "../src/host/browser/browser";
 import { createImageControls } from "../src/ui/image-controls";
-import { createViewerController } from "../src/viewer-session";
+import { createViewerController } from "../src/viewer/session";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

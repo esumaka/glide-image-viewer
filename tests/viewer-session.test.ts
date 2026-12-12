@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createBrowserThumbnailBoundary } from "../src/host/thumbnail";
+import { createBrowserThumbnailBoundary } from "../src/host/browser/thumbnail";
 import {
   createViewerController,
   type EntrySnapshot,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const entry: EntrySnapshot = {
   listId: "images-1",

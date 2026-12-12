@@ -5,14 +5,11 @@ import type { MouseEvent, ReactNode } from "react";
 import {
   bindInformationHandle,
   createBrowserInformationDisplay,
-} from "../host/information";
-import type { StashPluginApi } from "../host/types";
-import { primaryFile, primaryFileName } from "../primary-file";
-import type {
-  ViewerGallery,
-  ViewerSession,
-  ViewerSnapshot,
-} from "../viewer-session";
+} from "../host/browser/information";
+import type { StashPluginApi } from "../host/stash/types";
+import { primaryFile, primaryFileName } from "../viewer/media/primary-file";
+import type { ViewerGallery } from "../viewer/model";
+import type { ViewerSession, ViewerSnapshot } from "../viewer/session";
 import { createInformationText } from "./information-text";
 import { createInformationUpdates } from "./information-updates";
 import { messagesFor } from "./messages";

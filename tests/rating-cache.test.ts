@@ -6,8 +6,8 @@ import {
   Observable,
 } from "@apollo/client";
 import { expect, it, vi } from "vitest";
-import { createHostMetadataBoundary } from "../src/host/writes";
-import { createViewerController } from "../src/viewer-session";
+import { createHostMetadataBoundary } from "../src/host/stash/writes";
+import { createViewerController } from "../src/viewer/session";
 
 it("arbitrates raw host mutations before changing shared cards and synchronizes only the accepted image rating", async () => {
   const fragment = gql`fragment CardRating on Image { id title rating100 o_counter }`;

@@ -3,7 +3,7 @@ import {
   primaryFile,
   primaryFileDownload,
   primaryFileName,
-} from "../src/primary-file";
+} from "../src/viewer/media/primary-file";
 
 const record = {
   id: "1",

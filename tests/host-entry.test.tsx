@@ -8,15 +8,15 @@ import React, { act, useMemo } from "react";
 import * as ReactDOM from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createBrowserLease } from "../src/host/browser";
-import { installImageViewer } from "../src/host/install";
+import { createBrowserLease } from "../src/host/browser/browser";
+import { installImageViewer } from "../src/host/stash/install";
 import type {
   HostFilterModel,
   HostPatch,
   StashPluginApi,
-} from "../src/host/types";
-import type { VideoEvent } from "../src/native-video";
-import type { ViewerImage } from "../src/viewer-session";
+} from "../src/host/stash/types";
+import type { VideoEvent } from "../src/viewer/media/native-video";
+import type { ViewerImage } from "../src/viewer/session";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: Root | undefined;
@@ -49,7 +49,7 @@ it.each([
   }
   const filter = makeFilter();
   const images = [{ id: "late-image", paths: { thumbnail: null } }];
-  const List = host.patched<import("../src/host/types").ImageListProps>(
+  const List = host.patched<import("../src/host/stash/types").ImageListProps>(
     "ImageList",
     (props) => (
       <Content
@@ -769,7 +769,7 @@ it("opens a scene photo from a bounded continuous seed and accepts the independe
   const host = createHost("en");
   const page = sceneGalleryPage(host);
   const pending: Array<{
-    variables: import("../src/viewer-session").EntrySnapshot["variables"];
+    variables: import("../src/viewer/session").EntrySnapshot["variables"];
     resolve(value: { totalCount: number; images: ViewerImage[] }): void;
   }> = [];
   const controller = installImageViewer(host.api, {
@@ -843,7 +843,7 @@ it("opens a chapter at its one-based index in the complete gallery and closes wi
   const page = chapterPage(host);
   const request = vi.fn(
     async (
-      _variables: import("../src/viewer-session").EntrySnapshot["variables"],
+      _variables: import("../src/viewer/session").EntrySnapshot["variables"],
     ) => new Promise<never>(() => {}),
   );
   const controller = installImageViewer(host.api, {
@@ -974,7 +974,7 @@ it.each([
       </button>
     );
   }
-  const List = host.patched<import("../src/host/types").ImageListProps>(
+  const List = host.patched<import("../src/host/stash/types").ImageListProps>(
     "ImageList",
     (props) =>
       display === "grid" ? (
@@ -1074,7 +1074,7 @@ it.each([
   "gallery_add",
 ] as const)("preserves the complete effective %s constraints across independent pages and collection refresh", async (kind) => {
   const host = createHost("en");
-  const requests: import("../src/viewer-session").EntrySnapshot["variables"][] =
+  const requests: import("../src/viewer/session").EntrySnapshot["variables"][] =
     [];
   const controller = installImageViewer(host.api, {
     acquire: () => () => {},
@@ -3222,7 +3222,7 @@ function entityPage(
   }[kind];
   let mode = "grid";
   let scoped = true;
-  let constraint: Record<string, import("../src/viewer-session").JsonValue> =
+  let constraint: Record<string, import("../src/viewer/session").JsonValue> =
     {};
   let filter = makeFilter();
   let images: ViewerImage[] = [
@@ -3258,7 +3258,7 @@ function entityPage(
       </button>
     );
   }
-  const List = host.patched<import("../src/host/types").ImageListProps>(
+  const List = host.patched<import("../src/host/stash/types").ImageListProps>(
     "ImageList",
     (props) =>
       mode === "grid" ? (
@@ -3448,7 +3448,7 @@ it.each([
 ] as const)("isolates simultaneous %s lists and refreshes only the owning observed collection", async (kind) => {
   const host = createHost("en");
   const requests: Array<{
-    variables: import("../src/viewer-session").EntrySnapshot["variables"];
+    variables: import("../src/viewer/session").EntrySnapshot["variables"];
     resolve(value: {
       totalCount: number;
       images: readonly ViewerImage[];
@@ -3799,7 +3799,7 @@ it.each([
   const host = createHost("en");
   const pageRequest = vi.fn(
     async (
-      _variables: import("../src/viewer-session").EntrySnapshot["variables"],
+      _variables: import("../src/viewer/session").EntrySnapshot["variables"],
     ) => new Promise<never>(() => {}),
   );
   const controller = installImageViewer(host.api, {

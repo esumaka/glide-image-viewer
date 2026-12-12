@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { ImageMotionBoundary } from "../src/image-motion";
-import type { VideoEvent } from "../src/native-video";
+import type { ImageMotionBoundary } from "../src/viewer/image/motion";
+import type { VideoEvent } from "../src/viewer/media/native-video";
 import {
   createViewerController,
   type ViewerSession,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const sessions: ViewerSession[] = [];
 afterEach(() => {

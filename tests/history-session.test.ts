@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createBrowserLease } from "../src/host/browser";
+import { createBrowserLease } from "../src/host/browser/browser";
 import {
   createViewerController,
   type EntrySnapshot,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const entry: EntrySnapshot = {
   listId: "images-1",

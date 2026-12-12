@@ -1,7 +1,7 @@
 import { ApolloClient, ApolloLink, gql, InMemoryCache } from "@apollo/client";
 import { expect, it, vi } from "vitest";
-import { createHostMetadataBoundary } from "../src/host/writes";
-import { createViewerController } from "../src/viewer-session";
+import { createHostMetadataBoundary } from "../src/host/stash/writes";
+import { createViewerController } from "../src/viewer/session";
 
 it("synchronizes a page atomically without exposing partially updated metadata to host cards", async () => {
   const query = gql`query Cards { findImages { images { id rating100 o_counter } } }`;

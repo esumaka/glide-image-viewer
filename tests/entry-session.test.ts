@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   createViewerController,
   type EntrySnapshot,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const entry: EntrySnapshot = {
   listId: "root-images",

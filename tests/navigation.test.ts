@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import {
   createViewerController,
   type EntrySnapshot,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const image = (id: number | string) => ({
   id: String(id),

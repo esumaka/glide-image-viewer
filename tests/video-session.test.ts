@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
-import type { VideoEvent } from "../src/native-video";
+import type { VideoEvent } from "../src/viewer/media/native-video";
 import {
   createViewerController,
   type EntrySnapshot,
   type ViewerImage,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const video: ViewerImage = {
   id: "video",

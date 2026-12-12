@@ -3,8 +3,8 @@ import IconDroplet from "@tabler/icons-react/dist/esm/icons/IconDroplet.mjs";
 import IconDropletFilled from "@tabler/icons-react/dist/esm/icons/IconDropletFilled.mjs";
 import IconMinus from "@tabler/icons-react/dist/esm/icons/IconMinus.mjs";
 import IconRotate from "@tabler/icons-react/dist/esm/icons/IconRotate.mjs";
-import type { StashPluginApi } from "../host/types";
-import type { ViewerSession, ViewerSnapshot } from "../viewer-session";
+import type { StashPluginApi } from "../host/stash/types";
+import type { ViewerSession, ViewerSnapshot } from "../viewer/session";
 import { messagesFor } from "./messages";
 
 export function createOCountControl(api: StashPluginApi) {

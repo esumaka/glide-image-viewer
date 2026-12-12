@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { createBrowserThumbnailBoundary } from "../src/host/thumbnail";
+import { createBrowserThumbnailBoundary } from "../src/host/browser/thumbnail";
 import {
   createViewerController,
   type EntrySnapshot,
   type ViewerImage,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const image: ViewerImage = {
   id: "1",

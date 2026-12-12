@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { chooseSwipe, createSpring } from "../src/spring";
+import { chooseSwipe, createSpring } from "../src/viewer/interaction/spring";
 
 it("ends the extended critical spring at its first real endpoint intersection", () => {
   const spring = createSpring(0, 1, 0);

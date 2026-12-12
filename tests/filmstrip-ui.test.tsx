@@ -2,10 +2,13 @@ import * as React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { type FilmstripFrame, filmstripItems } from "../src/filmstrip-layout";
-import { createBrowserFilmstripDisplay } from "../src/host/filmstrip";
+import { createBrowserFilmstripDisplay } from "../src/host/browser/filmstrip";
 import { createFilmstripUI } from "../src/ui/filmstrip";
-import { createViewerController } from "../src/viewer-session";
+import {
+  type FilmstripFrame,
+  filmstripItems,
+} from "../src/viewer/filmstrip/layout";
+import { createViewerController } from "../src/viewer/session";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

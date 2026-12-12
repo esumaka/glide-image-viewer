@@ -1,7 +1,7 @@
 import IconStar from "@tabler/icons-react/dist/esm/icons/IconStar.mjs";
 import IconStarFilled from "@tabler/icons-react/dist/esm/icons/IconStarFilled.mjs";
-import type { StashPluginApi } from "../host/types";
-import type { ViewerSession, ViewerSnapshot } from "../viewer-session";
+import type { StashPluginApi } from "../host/stash/types";
+import type { ViewerSession, ViewerSnapshot } from "../viewer/session";
 import { messagesFor } from "./messages";
 
 export function createRatingControl(api: StashPluginApi) {

@@ -3,7 +3,7 @@ import {
   createViewerController,
   type EntrySnapshot,
   type ViewerImage,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const images = (count: number): ViewerImage[] =>
   Array.from({ length: count }, (_, index) => ({

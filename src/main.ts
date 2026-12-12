@@ -1,9 +1,9 @@
-import { createBrowserLease } from "./host/browser";
-import { createHostDataBoundary } from "./host/data";
-import { createBrowserImageMotionBoundary } from "./host/image-motion";
-import { installImageViewer } from "./host/install";
-import { createBrowserThumbnailBoundary } from "./host/thumbnail";
-import type { StashPluginApi } from "./host/types";
+import { createBrowserLease } from "./host/browser/browser";
+import { createBrowserImageMotionBoundary } from "./host/browser/image-motion";
+import { createBrowserThumbnailBoundary } from "./host/browser/thumbnail";
+import { createHostDataBoundary } from "./host/stash/data";
+import { installImageViewer } from "./host/stash/install";
+import type { StashPluginApi } from "./host/stash/types";
 import "./style.scss";
 
 declare global {

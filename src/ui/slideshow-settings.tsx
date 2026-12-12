@@ -5,7 +5,7 @@ import IconRepeat from "@tabler/icons-react/dist/esm/icons/IconRepeat.mjs";
 import IconToggleLeft from "@tabler/icons-react/dist/esm/icons/IconToggleLeft.mjs";
 import IconToggleRight from "@tabler/icons-react/dist/esm/icons/IconToggleRight.mjs";
 import type * as ReactTypes from "react";
-import type { ViewerSession, ViewerSnapshot } from "../viewer-session";
+import type { ViewerSession, ViewerSnapshot } from "../viewer/session";
 import { messagesFor } from "./messages";
 
 export function createSlideshowSettings(React: typeof ReactTypes) {

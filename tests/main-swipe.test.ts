@@ -3,12 +3,12 @@ import {
   type FilmstripFrame,
   type FilmstripTransition,
   filmstripItems,
-} from "../src/filmstrip-layout";
-import type { ImageMotionBoundary } from "../src/image-motion";
+} from "../src/viewer/filmstrip/layout";
+import type { ImageMotionBoundary } from "../src/viewer/image/motion";
 import {
   createViewerController,
   type ViewerSession,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const sessions: ViewerSession[] = [];
 afterEach(() => {
@@ -442,7 +442,8 @@ it("samples native takeover at its current time and invalidates the replaced com
 
 it("directly repositions a two-image filmstrip only when the swipe crosses a real endpoint", async () => {
   const run = await open(2);
-  let items: readonly import("../src/filmstrip").FilmstripItem[] = [];
+  let items: readonly import("../src/viewer/filmstrip/controller").FilmstripItem[] =
+    [];
   run.session.attachFilmstripDisplay({
     render: (value) => {
       items = filmstripItems(value);
@@ -571,7 +572,8 @@ it("retains the actually visible panels when rapid takeover targets run ahead of
       visible = value;
     },
   });
-  let thumbnails: readonly import("../src/filmstrip").FilmstripItem[] = [];
+  let thumbnails: readonly import("../src/viewer/filmstrip/controller").FilmstripItem[] =
+    [];
   run.session.attachFilmstripDisplay({
     render: (value) => {
       thumbnails = filmstripItems(value);

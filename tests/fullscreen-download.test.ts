@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createBrowserLease } from "../src/host/browser";
-import { createBrowserFullscreenTarget } from "../src/host/capabilities";
+import { createBrowserLease } from "../src/host/browser/browser";
+import { createBrowserFullscreenTarget } from "../src/host/browser/capabilities";
 import {
   createViewerController,
   type EntrySnapshot,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const entry: EntrySnapshot = {
   listId: "browser-actions",

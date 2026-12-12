@@ -6,8 +6,8 @@ import {
   Observable,
 } from "@apollo/client";
 import { expect, it, vi } from "vitest";
-import { createHostDataBoundary } from "../src/host/data";
-import { createViewerController } from "../src/viewer-session";
+import { createHostDataBoundary } from "../src/host/stash/data";
+import { createViewerController } from "../src/viewer/session";
 
 it("reads through the host client without cache side effects before accepting a valid response", async () => {
   const results: Array<(count: number) => void> = [];

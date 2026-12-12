@@ -1,9 +1,12 @@
 import { expect, it, vi } from "vitest";
-import { filmstripItems, sampleFilmstrip } from "../src/filmstrip-layout";
+import {
+  filmstripItems,
+  sampleFilmstrip,
+} from "../src/viewer/filmstrip/layout";
 import {
   createViewerController,
   type EntrySnapshot,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const entry: EntrySnapshot = {
   listId: "wheel",
@@ -418,7 +421,9 @@ it("retargets wheel selections from the displayed shape without starting a main-
     height: 600,
     source: "layout",
   });
-  const starts: Array<readonly import("../src/filmstrip").FilmstripItem[]> = [];
+  const starts: Array<
+    readonly import("../src/viewer/filmstrip/controller").FilmstripItem[]
+  > = [];
   let cancellations = 0;
   session.attachFilmstripDisplay({
     render() {},

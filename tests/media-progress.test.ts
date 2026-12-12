@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { createMediaResources } from "../src/media-resources";
 import { createPresentationSnapshot } from "../src/ui/session-snapshot";
-import { createViewerController } from "../src/viewer-session";
+import { createMediaResources } from "../src/viewer/media/resources";
+import { createViewerController } from "../src/viewer/session";
 
 it("updates a background thumbnail without repainting the main image or invalidating its UI snapshot", async () => {
   let complete!: (response: Response) => void;

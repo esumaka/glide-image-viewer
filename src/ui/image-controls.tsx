@@ -29,10 +29,10 @@ import type {
   ReactNode,
   PointerEvent as ReactPointerEvent,
 } from "react";
-import type { StashPluginApi } from "../host/types";
-import type { ImageViewCommand, ImageViewSnapshot } from "../image-view";
-import { primaryFileDownload } from "../primary-file";
-import type { ViewerSession, ViewerSnapshot } from "../viewer-session";
+import type { StashPluginApi } from "../host/stash/types";
+import type { ImageViewCommand, ImageViewSnapshot } from "../viewer/image/view";
+import { primaryFileDownload } from "../viewer/media/primary-file";
+import type { ViewerSession, ViewerSnapshot } from "../viewer/session";
 import { messagesFor } from "./messages";
 import { createSlideshowSettings } from "./slideshow-settings";
 

@@ -1,9 +1,12 @@
 import { expect, it, vi } from "vitest";
-import { filmstripItems, sampleFilmstrip } from "../src/filmstrip-layout";
+import {
+  filmstripItems,
+  sampleFilmstrip,
+} from "../src/viewer/filmstrip/layout";
 import {
   createViewerController,
   type EntrySnapshot,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const entry: EntrySnapshot = {
   listId: "filmstrip",
@@ -22,7 +25,8 @@ it("retires older interrupted shapes while the entering and exiting thumbnails k
   let now = 0;
   let nextFrame = 0;
   const frames = new Map<number, () => void>();
-  let painted: readonly import("../src/filmstrip").FilmstripItem[] = [];
+  let painted: readonly import("../src/viewer/filmstrip/controller").FilmstripItem[] =
+    [];
   const session = createViewerController({
     acquire: () => () => {},
     viewport: () => ({ width: 1370, height: 693 }),
@@ -312,7 +316,7 @@ it("keeps single images hidden and centers either end of a two-image collection 
 it("lets unknown filmstrip positions be selected and accepts late dimensions without taking back selection", async () => {
   const pending = new Map<
     string,
-    (image: import("../src/viewer-session").ViewerImage | null) => void
+    (image: import("../src/viewer/session").ViewerImage | null) => void
   >();
   const session = createViewerController({
     acquire: () => () => {},
@@ -376,7 +380,7 @@ it("samples native filmstrip time on takeover and rejects late completion after 
   let time = 0;
   let cancelled = 0;
   const transitions: {
-    from: readonly import("../src/filmstrip").FilmstripItem[];
+    from: readonly import("../src/viewer/filmstrip/controller").FilmstripItem[];
     finish: () => void;
   }[] = [];
   const session = createViewerController({
@@ -469,7 +473,8 @@ it("stops hidden filmstrip motion, restores the current item, and settles reduce
       height: 844,
       source: "layout",
     });
-    let painted: readonly import("../src/filmstrip").FilmstripItem[] = [];
+    let painted: readonly import("../src/viewer/filmstrip/controller").FilmstripItem[] =
+      [];
     session.attachFilmstripDisplay({
       render: (items) => {
         painted = filmstripItems(items);

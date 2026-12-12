@@ -1,4 +1,4 @@
-import type { ViewerSession, ViewerSnapshot } from "../viewer-session";
+import type { ViewerSession, ViewerSnapshot } from "../viewer/session";
 
 const interval = 200;
 

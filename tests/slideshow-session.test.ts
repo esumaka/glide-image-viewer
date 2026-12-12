@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { VideoEvent } from "../src/native-video";
+import type { VideoEvent } from "../src/viewer/media/native-video";
 import {
   type BrowserLease,
   createViewerController,
@@ -7,7 +7,7 @@ import {
   type ViewerCommand,
   type ViewerImage,
   type ViewerSession,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const sessions: ViewerSession[] = [];
 afterEach(() => {

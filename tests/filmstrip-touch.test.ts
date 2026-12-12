@@ -1,15 +1,18 @@
 import { expect, it, vi } from "vitest";
-import type { FilmstripDisplayTarget, FilmstripItem } from "../src/filmstrip";
+import type {
+  FilmstripDisplayTarget,
+  FilmstripItem,
+} from "../src/viewer/filmstrip/controller";
 import {
   filmstripItem,
   filmstripItems,
   sampleFilmstrip,
-} from "../src/filmstrip-layout";
+} from "../src/viewer/filmstrip/layout";
 import {
   createViewerController,
   type EntrySnapshot,
   type ImageDataBoundary,
-} from "../src/viewer-session";
+} from "../src/viewer/session";
 
 const entry: EntrySnapshot = {
   listId: "touch",
