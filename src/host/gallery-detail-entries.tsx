@@ -1,6 +1,11 @@
 import type * as ReactTypes from "react";
-import type { createViewerController, EntrySnapshot } from "../viewer-session";
+import type { EntrySnapshot } from "../viewer-session";
 import { createChildMapper } from "./children";
+import type {
+  EntryCoordinator,
+  EntryLifetime,
+  RegisteredEntryAdapter,
+} from "./entry-coordinator";
 import type { HostNext, StashPluginApi } from "./types";
 
 type Source = NonNullable<EntrySnapshot["source"]>;
@@ -8,7 +13,7 @@ type Element = ReactTypes.ReactElement<Record<string, unknown>>;
 type Render = ReactTypes.FunctionComponent<Record<string, unknown>>;
 interface SourceLifetime {
   readonly source: Source;
-  active: boolean;
+  readonly lifetime: EntryLifetime;
 }
 interface Gallery {
   readonly id: string;
@@ -28,24 +33,119 @@ interface Photo {
 /** Adapt the public route/module outputs without reading React.lazy internals. */
 export function installGalleryDetailEntries(
   api: StashPluginApi,
-  controller: ReturnType<typeof createViewerController>,
+  entries: EntryCoordinator,
 ) {
   const React = api.React;
   const map = createChildMapper(React);
   let sequence = 0;
   const ChapterScope = React.createContext<SourceLifetime | null>(null);
+  const chapterAdapter: RegisteredEntryAdapter<{
+    readonly source: Source | null;
+    readonly lifetime: EntryLifetime | null;
+    readonly gallery: Gallery;
+    readonly position: number;
+    readonly fallback: () => void;
+  }> = entries.registerAdapter({
+    toSeed: ({ source, lifetime, gallery, position }) => {
+      const chapters = gallery.chapters.filter(
+        (chapter) => chapter.image_index === position,
+      );
+      if (
+        !source ||
+        chapters.length !== 1 ||
+        !Number.isSafeInteger(position) ||
+        position < 1 ||
+        typeof api.ReactDOM?.createPortal !== "function"
+      )
+        return null;
+      return {
+        lifetime: lifetime ?? undefined,
+        source: { ...source, chapterId: chapters[0]?.id },
+        listId: source.scopeId,
+        kind: "gallery",
+        intent: "chapter",
+        targetPosition: position,
+        totalCount: null,
+        images: [],
+        variables: {
+          filter: { page: 1, per_page: 50, sort: "path", direction: "ASC" },
+          image_filter: {
+            galleries: { value: [gallery.id], modifier: "INCLUDES" },
+          },
+        },
+      };
+    },
+    fallback: (event) => event.fallback(),
+  });
+  const sceneAdapter: RegisteredEntryAdapter<{
+    readonly source: Source;
+    readonly lifetime: EntryLifetime;
+    readonly photos: readonly Photo[] | undefined;
+    readonly index: number;
+    readonly fallback: () => void;
+  }> = entries.registerAdapter({
+    toSeed: ({ source, lifetime, photos, index }) => {
+      const selected = photos?.[index];
+      if (
+        !photos ||
+        !selected?.key ||
+        !Number.isSafeInteger(index) ||
+        index < 0 ||
+        typeof api.ReactDOM?.createPortal !== "function"
+      )
+        return null;
+      const perPage = Math.min(1000, photos.length);
+      const page = Math.floor(index / perPage) + 1;
+      const first = (page - 1) * perPage;
+      const images = photos.slice(first, first + perPage).map((photo) => ({
+        id: photo.key,
+        paths: { thumbnail: photo.src },
+        visual_files: [
+          {
+            __typename: "ImageFile" as const,
+            width: photo.width,
+            height: photo.height,
+          },
+        ],
+      }));
+      return {
+        lifetime,
+        source,
+        listId: source.scopeId,
+        kind: "gallery",
+        intent: "scene-image",
+        targetPosition: index + 1,
+        totalCount: photos.length,
+        images,
+        variables: {
+          filter: {
+            page,
+            per_page: perPage,
+            sort: "path",
+            direction: "ASC",
+          },
+          image_filter: {
+            galleries: {
+              value: [source.galleryId ?? ""],
+              modifier: "INCLUDES",
+            },
+          },
+        },
+      };
+    },
+    fallback: (event) => event.fallback(),
+  });
 
   function useLifetime(source: Source | null) {
     const lifetime = React.useMemo(
-      () => (source ? { source, active: true } : null),
+      () =>
+        source ? { source, lifetime: entries.register(source.scopeId) } : null,
       [source],
     );
     React.useEffect(() => {
-      if (lifetime) lifetime.active = true;
+      lifetime?.lifetime.activate();
       return () => {
-        if (!lifetime) return;
-        lifetime.active = false;
-        controller.closeEntry(lifetime.source.scopeId);
+        lifetime?.lifetime.close();
       };
     }, [lifetime]);
     return lifetime;
@@ -54,13 +154,26 @@ export function installGalleryDetailEntries(
   function useRevision(source: Source | null, revision: string) {
     const previous = React.useRef(revision);
     React.useEffect(() => {
-      const entry = controller.getSession()?.getSnapshot().entry;
+      const entry = entries.getCurrentEntry();
       if (
         source &&
         entry?.listId === source.scopeId &&
         previous.current !== revision
       )
-        controller.refresh(entry, revision);
+        entries.refresh(
+          {
+            source: entry.source,
+            listId: entry.listId,
+            kind: entry.kind,
+            variables: entry.variables,
+            totalCount: entry.totalCount,
+            images: entry.images,
+            imageOffset: entry.imageOffset,
+            targetPosition: entry.targetPosition,
+            intent: entry.intent,
+          },
+          revision,
+        );
       previous.current = revision;
     }, [source, revision]);
   }
@@ -80,35 +193,13 @@ export function installGalleryDetailEntries(
       const native = panel.props.onClickChapter;
       return React.cloneElement(panel, {
         onClickChapter: (position: number) => {
-          if (lifetime && !lifetime.active) return;
-          const chapters = gallery.chapters.filter(
-            (chapter) => chapter.image_index === position,
-          );
-          if (
-            !source ||
-            chapters.length !== 1 ||
-            !Number.isSafeInteger(position) ||
-            position < 1 ||
-            typeof api.ReactDOM?.createPortal !== "function"
-          )
-            return native(position);
-          const entry: EntrySnapshot = {
-            source: { ...source, chapterId: chapters[0]?.id },
-            listId: source.scopeId,
-            generation: 1,
-            kind: "gallery",
-            intent: "chapter",
-            targetPosition: position,
-            totalCount: null,
-            images: [],
-            variables: {
-              filter: { page: 1, per_page: 50, sort: "path", direction: "ASC" },
-              image_filter: {
-                galleries: { value: [gallery.id], modifier: "INCLUDES" },
-              },
-            },
-          };
-          if (controller.open(entry, "").status === "invalid") native(position);
+          chapterAdapter.open({
+            source,
+            lifetime: lifetime?.lifetime ?? null,
+            gallery,
+            position,
+            fallback: () => native(position),
+          });
         },
       });
     });
@@ -223,58 +314,15 @@ export function installGalleryDetailEntries(
       const native = grid.props.onClick;
       return React.cloneElement(grid, {
         onClick: (event: ReactTypes.MouseEvent, value: { index: number }) => {
-          if (!lifetime.active) return;
-          const photos = live.deref();
+          if (!lifetime.lifetime.active) return;
           const index = value.index;
-          const selected = photos?.[index];
-          if (
-            !photos ||
-            !selected?.key ||
-            !Number.isSafeInteger(index) ||
-            index < 0 ||
-            typeof api.ReactDOM?.createPortal !== "function"
-          )
-            return native(event, value);
-          const perPage = Math.min(1000, photos.length);
-          const page = Math.floor(index / perPage) + 1;
-          const first = (page - 1) * perPage;
-          const images = photos.slice(first, first + perPage).map((photo) => ({
-            id: photo.key,
-            paths: { thumbnail: photo.src },
-            visual_files: [
-              {
-                __typename: "ImageFile" as const,
-                width: photo.width,
-                height: photo.height,
-              },
-            ],
-          }));
-          const entry: EntrySnapshot = {
+          sceneAdapter.open({
             source,
-            listId: source.scopeId,
-            generation: 1,
-            kind: "gallery",
-            intent: "scene-image",
-            targetPosition: index + 1,
-            totalCount: photos.length,
-            images,
-            variables: {
-              filter: {
-                page,
-                per_page: perPage,
-                sort: "path",
-                direction: "ASC",
-              },
-              image_filter: {
-                galleries: {
-                  value: [source.galleryId ?? ""],
-                  modifier: "INCLUDES",
-                },
-              },
-            },
-          };
-          if (controller.open(entry, selected.key).status === "invalid")
-            native(event, value);
+            lifetime: lifetime.lifetime,
+            photos: live.deref(),
+            index,
+            fallback: () => native(event, value),
+          });
         },
       });
     });

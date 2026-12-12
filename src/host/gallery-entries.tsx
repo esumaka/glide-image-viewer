@@ -1,6 +1,11 @@
 import type * as ReactTypes from "react";
-import type { createViewerController, EntrySnapshot } from "../viewer-session";
+import type { EntrySnapshot } from "../viewer-session";
 import { createChildMapper } from "./children";
+import type {
+  EntryCoordinator,
+  EntryLifetime,
+  RegisteredEntryAdapter,
+} from "./entry-coordinator";
 import type { FilteredListProps, HostNext, StashPluginApi } from "./types";
 
 interface Gallery {
@@ -15,21 +20,56 @@ interface CardProps {
 type Source = NonNullable<EntrySnapshot["source"]>;
 interface SourceLifetime {
   readonly source: Source;
-  active: boolean;
+  readonly lifetime: EntryLifetime;
 }
-type Controller = ReturnType<typeof createViewerController>;
 type Intent = "gallery-button" | "gallery-cover" | "gallery-scrubber";
 
 /** Capture gallery gestures without borrowing the native lightbox's state or pager. */
 export function installGalleryEntries(
   api: StashPluginApi,
-  controller: Controller,
+  entries: EntryCoordinator,
   EntitySource: ReactTypes.Context<Omit<Source, "scopeId"> | null>,
 ) {
   const React = api.React;
   const mapChildren = createChildMapper(React);
   const Scope = React.createContext<SourceLifetime | null>(null);
   let sequence = 0;
+  const galleryAdapter: RegisteredEntryAdapter<{
+    readonly source: Source | undefined;
+    readonly lifetime: EntryLifetime | undefined;
+    readonly gallery: Gallery;
+    readonly index: number;
+    readonly intent: Intent;
+    readonly fallback: () => void;
+  }> = entries.registerAdapter({
+    toSeed: ({ source, lifetime, gallery, index, intent }) => {
+      if (
+        !source ||
+        typeof api.ReactDOM?.createPortal !== "function" ||
+        !gallery.id ||
+        !Number.isSafeInteger(index) ||
+        index < 0
+      )
+        return null;
+      return {
+        lifetime,
+        source: { ...source, galleryId: gallery.id },
+        listId: source.scopeId,
+        kind: "gallery",
+        intent,
+        targetPosition: index + 1,
+        totalCount: null,
+        images: [],
+        variables: {
+          filter: { page: 1, per_page: 50, sort: "path", direction: "ASC" },
+          image_filter: {
+            galleries: { value: [gallery.id], modifier: "INCLUDES" },
+          },
+        },
+      };
+    },
+    fallback: (event) => event.fallback(),
+  });
   const nextInChain = (second: unknown, third?: HostNext) =>
     (typeof second === "function" ? second : third) as HostNext;
 
@@ -38,34 +78,17 @@ export function installGalleryEntries(
     gallery: Gallery,
     index: number,
     intent: Intent,
+    fallback: () => void,
   ) {
-    if (lifetime && !lifetime.active) return true;
     const source = lifetime?.source;
-    if (
-      !source ||
-      typeof api.ReactDOM?.createPortal !== "function" ||
-      !gallery.id ||
-      !Number.isSafeInteger(index) ||
-      index < 0
-    )
-      return false;
-    const entry: EntrySnapshot = {
-      source: { ...source, galleryId: gallery.id },
-      listId: source.scopeId,
-      generation: 1,
-      kind: "gallery",
+    return galleryAdapter.open({
+      source,
+      lifetime: lifetime?.lifetime,
+      gallery,
+      index,
       intent,
-      targetPosition: index + 1,
-      totalCount: null,
-      images: [],
-      variables: {
-        filter: { page: 1, per_page: 50, sort: "path", direction: "ASC" },
-        image_filter: {
-          galleries: { value: [gallery.id], modifier: "INCLUDES" },
-        },
-      },
-    };
-    return controller.open(entry, "").status !== "invalid";
+      fallback,
+    });
   }
 
   function Filtered({
@@ -99,17 +122,14 @@ export function installGalleryEntries(
                 kind: kind as Source["kind"],
                 ...(kind === "galleries" ? {} : { entityId: entity?.entityId }),
               },
-              active: true,
+              lifetime: entries.register(scopeId),
             }
           : null,
       [scopeId, valid],
     );
     React.useEffect(() => {
-      if (lifetime) lifetime.active = true;
-      return () => {
-        if (lifetime) lifetime.active = false;
-        controller.closeEntry(scopeId);
-      };
+      lifetime?.lifetime.activate();
+      return () => lifetime?.lifetime.close();
     }, [scopeId, lifetime]);
     return (
       <Scope.Provider value={lifetime}>{next(props, second)}</Scope.Provider>
@@ -136,18 +156,23 @@ export function installGalleryEntries(
         ...(typeof preview === "function"
           ? {
               onPreview: (event: ReactTypes.MouseEvent) => {
-                if (open(lifetime, props.gallery, 0, "gallery-button")) {
+                if (
+                  open(lifetime, props.gallery, 0, "gallery-button", () =>
+                    preview(event),
+                  ) !== "invalid"
+                ) {
                   event.preventDefault();
                   event.stopPropagation();
-                } else preview(event);
+                }
               },
             }
           : {}),
         ...(typeof scrubber === "function"
           ? {
               onScrubberClick: (index: number) => {
-                if (!open(lifetime, props.gallery, index, "gallery-scrubber"))
-                  scrubber(index);
+                open(lifetime, props.gallery, index, "gallery-scrubber", () =>
+                  scrubber(index),
+                );
               },
             }
           : {}),
@@ -183,8 +208,9 @@ export function installGalleryEntries(
         const native = child.props.onClick;
         return React.cloneElement(child, {
           onClick: (index: number) => {
-            if (!open(lifetime, gallery, index, "gallery-scrubber"))
-              native(index);
+            open(lifetime, gallery, index, "gallery-scrubber", () =>
+              native(index),
+            );
           },
         });
       },
@@ -192,25 +218,28 @@ export function installGalleryEntries(
     return React.cloneElement(content, {
       children,
       onClick: (event: ReactTypes.MouseEvent) => {
-        if (
-          element.props.selecting ||
-          gallery.image_count === 0 ||
-          !open(lifetime, gallery, 0, "gallery-cover")
-        ) {
+        if (element.props.selecting || gallery.image_count === 0) {
           click(event);
           return;
         }
+        if (
+          open(lifetime, gallery, 0, "gallery-cover", () => click(event)) ===
+          "invalid"
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
       },
       onKeyPress: (event: ReactTypes.KeyboardEvent) => {
-        if (
-          gallery.image_count === 0 ||
-          !open(lifetime, gallery, 0, "gallery-cover")
-        ) {
+        if (gallery.image_count === 0) {
           keypress(event);
           return;
         }
+        if (
+          open(lifetime, gallery, 0, "gallery-cover", () => keypress(event)) ===
+          "invalid"
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
       },
@@ -230,7 +259,7 @@ export function installGalleryEntries(
     const counts = React.useRef(new Map<string, number>());
     const revision = React.useRef(0);
     React.useEffect(() => {
-      const active = controller.getSession()?.getSnapshot().entry;
+      const active = entries.getCurrentEntry();
       const gallery = props.galleries.find(
         (item) => item.id === active?.source?.galleryId,
       );
@@ -241,7 +270,20 @@ export function installGalleryEntries(
         counts.current.has(gallery.id) &&
         counts.current.get(gallery.id) !== gallery.image_count
       )
-        controller.refresh(active, `gallery-count:${++revision.current}`);
+        entries.refresh(
+          {
+            source: active.source,
+            listId: active.listId,
+            kind: active.kind,
+            variables: active.variables,
+            totalCount: active.totalCount,
+            images: active.images,
+            imageOffset: active.imageOffset,
+            targetPosition: active.targetPosition,
+            intent: active.intent,
+          },
+          `gallery-count:${++revision.current}`,
+        );
       const previous = active?.source?.galleryId;
       const retainedCount = previous && counts.current.get(previous);
       counts.current = new Map(

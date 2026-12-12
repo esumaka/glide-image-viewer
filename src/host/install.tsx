@@ -23,6 +23,12 @@ import {
 } from "../viewer-session";
 import { createBrowserFullscreenTarget } from "./capabilities";
 import { createBrowserCloseDisplay } from "./close";
+import {
+  createEntryCoordinator,
+  type EntryCoordinator,
+  type EntryLifetime,
+  seedFromEntry,
+} from "./entry-coordinator";
 import { installGalleryDetailEntries } from "./gallery-detail-entries";
 import { installGalleryEntries } from "./gallery-entries";
 import { bindCanvasInput } from "./image-input";
@@ -45,7 +51,7 @@ type InstalledApi = StashPluginApi & { [installation]?: Controller };
 
 interface ListScope {
   readonly listId: string;
-  readonly lifetime: { active: boolean };
+  readonly lifetime: EntryLifetime;
   readonly kind: EntrySnapshot["kind"] | null;
   readonly source: EntrySnapshot["source"] | null;
   readonly descriptor: ImageListProps | null;
@@ -124,6 +130,25 @@ export function installImageViewer(
         notifyFailure(image, recovered, field),
       ),
   });
+  const entries: EntryCoordinator = createEntryCoordinator({
+    getCurrentEntry: () => controller.getSession()?.getSnapshot().entry ?? null,
+    open: (entry, imageId) => controller.open(entry, imageId),
+    refresh: (entry, changeKey) => controller.refresh(entry, changeKey),
+    closeEntry: (listId) => controller.closeEntry(listId),
+  });
+  const imageListAdapter = entries.registerAdapter<{
+    readonly entry: EntrySnapshot;
+    readonly imageId: string;
+    readonly intent: NonNullable<EntrySnapshot["intent"]>;
+    readonly lifetime?: EntryLifetime;
+    readonly fallback: () => void;
+  }>({
+    toSeed: ({ entry, imageId, intent, lifetime }) => ({
+      ...seedFromEntry(entry, imageId, lifetime),
+      intent,
+    }),
+    fallback: (event) => event.fallback(),
+  });
   installed[installation] = controller;
   const InformationPanel = createInformationPanel(api);
   const ImageControls = createImageControls(api);
@@ -196,13 +221,10 @@ export function installImageViewer(
       () => ({ current: null }),
       [listId],
     );
-    const lifetime = React.useMemo(() => ({ active: true }), [listId]);
+    const lifetime = React.useMemo(() => entries.register(listId), [listId]);
     React.useEffect(() => {
-      lifetime.active = true;
-      return () => {
-        lifetime.active = false;
-        controller.closeEntry(listId);
-      };
+      lifetime.activate();
+      return lifetime.close;
     }, [listId, lifetime]);
     const captured = React.useRef<{
       ordinal: number;
@@ -1013,7 +1035,7 @@ export function installImageViewer(
         pages,
         revision,
       };
-      if (changed) controller.refresh(entry, `host:${revision}`);
+      if (changed) entries.refresh(seedFromEntry(entry), `host:${revision}`);
     });
     const content = next(props, second);
     if (
@@ -1030,8 +1052,6 @@ export function installImageViewer(
       let lastWallPosition: number | null = null;
       if (typeof preview === "function" || typeof wall === "function") {
         const open = (index: number, event?: React.MouseEvent) => {
-          if (scope && !scope.lifetime.active) return;
-          if (!scope && entry.listId.startsWith("glide-list-")) return;
           if (!preview) {
             if (lastWallPosition === index) return;
             lastWallPosition = index;
@@ -1041,17 +1061,21 @@ export function installImageViewer(
           }
           const image = entry.images[index];
           if (image && typeof api.ReactDOM?.createPortal === "function") {
-            const result = controller.open(
-              {
-                ...entry,
-                intent: preview ? "image-preview" : "image-wall",
+            const result = imageListAdapter.open({
+              entry,
+              imageId: image.id,
+              intent: preview ? "image-preview" : "image-wall",
+              lifetime: scope?.lifetime,
+              fallback: () => {
+                if (preview && event) preview(index, event);
+                else wall?.(index);
               },
-              image.id,
-            );
-            if (result.status !== "invalid") {
+            });
+            if (result !== "invalid") {
               event?.preventDefault();
               return;
             }
+            return;
           }
           if (preview && event) preview(index, event);
           else wall?.(index);
@@ -1090,7 +1114,6 @@ export function installImageViewer(
     const preview = props.onPreview;
     const onPreview: ImageCardProps["onPreview"] = preview
       ? (event) => {
-          if (scope && !scope.lifetime.active) return;
           const fallback = () => {
             try {
               toast.toast({
@@ -1105,20 +1128,15 @@ export function installImageViewer(
             }
             preview(event);
           };
-          let accepted = false;
           if (entry && typeof api.ReactDOM?.createPortal === "function") {
-            try {
-              const result = controller.open(
-                { ...entry, intent: "image-preview" },
-                props.image.id,
-              );
-              accepted = result.status !== "invalid";
-            } catch {
-              accepted = false;
-            }
-          }
-          if (accepted) {
-            event.preventDefault();
+            const result = imageListAdapter.open({
+              entry,
+              imageId: props.image.id,
+              intent: "image-preview",
+              lifetime: scope?.lifetime,
+              fallback,
+            });
+            if (result !== "invalid") event.preventDefault();
             return;
           }
           fallback();
@@ -1192,7 +1210,7 @@ export function installImageViewer(
       second={typeof second === "function" ? undefined : second}
     />
   ));
-  installGalleryEntries(api, controller, EntitySource);
-  installGalleryDetailEntries(api, controller);
+  installGalleryEntries(api, entries, EntitySource);
+  installGalleryDetailEntries(api, entries);
   return controller;
 }
