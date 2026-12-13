@@ -34,12 +34,13 @@
   .glide-tool-btn.glide-information-close:active { transform: none; background: transparent; }
   .glide-information-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; min-height: 28px; }
   .glide-rating { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 0; border: 0; min-inline-size: 0; }
-  .glide-rating-stars { display: inline-flex; gap: 7px; color: #3f4756; }
-  .glide-rating-stars .rated { color: #ffc107; text-shadow: 0 0 4px rgba(255, 193, 7, .4); filter: drop-shadow(0 0 1px rgba(255, 193, 7, .5)); }
+  .glide-rating-stars { display: inline-flex; gap: 7px; color: #737983; }
+  .glide-rating-stars .rated { color: #ffc107; }
+  .glide-rating-stars .rated svg { filter: drop-shadow(0 0 3px rgba(255, 193, 7, .6)); }
   .glide-rating-number { font-size: 12px; font-weight: 600; color: #ffc107; }
   .glide-rating-block { position: relative; min-width: 0; }
   .glide-rating-stars:has(button) { align-items: center; gap: 0; margin: 0 -1.5px; }
-  .glide-rating-star { display: inline-flex; align-items: center; justify-content: center; padding: 2px 3.5px; border: 0; background: transparent; color: #3f4756; line-height: 1; cursor: pointer; border-radius: 3px; transition: color .15s ease, text-shadow .15s ease, filter .15s ease; }
+  .glide-rating-star { display: inline-flex; align-items: center; justify-content: center; padding: 2px 3.5px; border: 0; background: transparent; color: #737983; line-height: 1; cursor: pointer; border-radius: 3px; transition: color .15s ease, text-shadow .15s ease, filter .15s ease; }
   .glide-rating-star > span { display: inline-flex; }
   .glide-rating-star.preview-active { color: #ffd043; filter: drop-shadow(0 0 1px rgba(255, 208, 67, .4)); }
   button.glide-rating-number { border: 0; padding: 2px 0; background: transparent; cursor: text; min-width: 12px; border-radius: 3px; }
@@ -51,7 +52,7 @@
   .glide-rating-error, .glide-rating-status { display: block; margin-top: 5px; max-width: 225px; font-size: 11px; line-height: 1.45; color: #8c93a0; }
   .glide-rating-error { color: #f08080; }
   .glide-star-feedback { animation: glide-star-shine .24s cubic-bezier(.2, .8, .3, 1) both; }
-  @keyframes glide-star-shine { 0% { color: #ffca28; } 45% { color: #fff9db; text-shadow: 0 0 8px rgba(255, 215, 0, .8); } 100% { color: #ffc107; text-shadow: 0 0 4px rgba(255, 193, 7, .4); } }
+  @keyframes glide-star-shine { 0% { color: #ffca28; filter: drop-shadow(0 0 0 rgba(255, 215, 0, 0)); } 45% { color: #fff9db; filter: drop-shadow(0 0 5px rgba(255, 215, 0, .8)); } 100% { color: #ffc107; filter: drop-shadow(0 0 0 rgba(255, 215, 0, 0)); } }
   @media (prefers-reduced-motion: reduce) { .glide-star-feedback { animation: none; } }
   .glide-o-count-block { min-width: 0; }
   .glide-o-count { margin: 0; padding: 0; border: 0; min-inline-size: 0; display: inline-flex; align-items: center; position: relative; user-select: none; height: 28px; gap: 4px; color: #fff; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -293,13 +294,19 @@
     pointer-events: none;
   }
   .glide-media-message {
+    width: fit-content;
+    max-width: calc(100% - 32px);
     margin: 0;
-    color: #8c93a0;
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 9999px;
+    padding: 8px 14px;
+    background: #171b22;
+    color: #f4f5f7;
     font-size: 13px;
     text-align: center;
     pointer-events: none;
   }
-  .glide-retry-message { width: fit-content; max-width: calc(100% - 32px); margin: auto; border: 1px solid rgba(255, 255, 255, .14); border-radius: 9999px; padding: 8px 14px; background: #171b22; color: #f4f5f7; cursor: pointer; pointer-events: auto; z-index: 11; }
+  .glide-retry-message { margin: auto; cursor: pointer; pointer-events: auto; z-index: 11; }
   @media (width < 1024px) {
     .glide-nav-zone { display: none; }
     .glide-information-panel { position: absolute; inset: auto 0 0; width: 100%; min-width: 0; height: min(100%, max(40%, 420px)); max-height: 100%; display: flex; flex-direction: column; z-index: 15; background: rgba(18, 22, 28, .92); border: 0; border-top: 1px solid rgba(255, 255, 255, .12); border-radius: 18px 18px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }

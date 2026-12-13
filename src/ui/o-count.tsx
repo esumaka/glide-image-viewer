@@ -23,7 +23,10 @@ export function createOCountControl(api: StashPluginApi) {
     const count = snapshot.image?.o_counter;
     if (count == null) return null;
     const status = snapshot.oCountWrite.status;
-    const editable = snapshot.oCountEditable && snapshot.status === "open";
+    const editable =
+      snapshot.oCountEditable &&
+      snapshot.status === "open" &&
+      !snapshot.refreshing;
     const disabled =
       !editable || status === "recovering" || status === "blocked";
     const icon =

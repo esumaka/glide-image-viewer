@@ -29,7 +29,10 @@ export function createRatingControl(api: StashPluginApi) {
     const [feedback, setFeedback] = React.useState({ generation: 0, stars: 0 });
     const container = React.useRef<HTMLDivElement>(null);
     const input = React.useRef<HTMLInputElement>(null);
-    const editable = snapshot.ratingEditable && snapshot.status === "open";
+    const editable =
+      snapshot.ratingEditable &&
+      snapshot.status === "open" &&
+      !snapshot.refreshing;
     const cancel = () => {
       setDraft(null);
       setInvalid(false);

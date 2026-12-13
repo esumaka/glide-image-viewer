@@ -57,6 +57,7 @@ export function createInformationPanel(api: StashPluginApi) {
         if (next.image?.id !== snapshot.image?.id) return cached;
         if (
           next.status !== cached.status ||
+          next.refreshing !== cached.refreshing ||
           next.ratingWrite !== cached.ratingWrite ||
           next.oCountWrite !== cached.oCountWrite ||
           next.ratingEditable !== cached.ratingEditable ||

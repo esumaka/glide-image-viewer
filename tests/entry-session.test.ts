@@ -396,7 +396,15 @@ it("refreshes after a saved rating participates in ordering but only merges unre
   });
   await vi.waitFor(() => expect(session?.getSnapshot().refreshing).toBe(true));
   expect(page).toHaveBeenCalledOnce();
-  expect(session?.getSnapshot().ratingEditable).toBe(false);
+  expect(session?.getSnapshot().ratingEditable).toBe(true);
+  expect(
+    session?.dispatch({
+      type: "set-rating",
+      source: "rating",
+      value: "2",
+      system: "stars",
+    }),
+  ).toBe("ignored");
 });
 
 it("merges a failed rating recovery without treating it as a successful collection change", async () => {

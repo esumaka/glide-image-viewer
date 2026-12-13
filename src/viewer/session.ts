@@ -102,6 +102,7 @@ export interface ViewerSnapshot extends BrowsingSetSnapshot {
     readonly dragging: boolean;
     readonly settling: boolean;
   };
+  // Write capabilities stay stable during refresh; controls disable temporarily.
   readonly ratingEditable: boolean;
   readonly oCountEditable: boolean;
   readonly oCountWrite: RatingWriteSnapshot;
@@ -612,10 +613,8 @@ export function createViewerController(
           snapshot = Object.freeze({
             ...snapshot,
             ...next,
-            ratingEditable:
-              writes.enabled && !next.refreshing && next.totalCountKnown,
-            oCountEditable:
-              writes.oCountEnabled && !next.refreshing && next.totalCountKnown,
+            ratingEditable: writes.enabled && next.totalCountKnown,
+            oCountEditable: writes.oCountEnabled && next.totalCountKnown,
             ratingWrite: writes.getSnapshot(next.image?.id),
             oCountWrite: writes.getSnapshot(next.image?.id, "o_counter"),
           });
