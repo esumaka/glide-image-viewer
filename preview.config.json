@@ -1,0 +1,16 @@
+{
+  "port": 9990,
+  "galleryId": null,
+  "galleryFolder": "Wallpapers",
+  "desktop": { "width": 1440, "height": 740 },
+  "mobile": { "width": 390, "height": 700 },
+  "scenes": {
+    "desktop": 25,
+    "desktopInformation": 21,
+    "desktopMenu": 36,
+    "mobile": 10,
+    "mobileInformation": 37
+  },
+  "timeoutMs": 45000,
+  "settleMs": 800
+}
