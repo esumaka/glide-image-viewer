@@ -1,22 +1,5 @@
 src/** text eol=lf
 tests/** text eol=lf
 scripts/** text eol=lf
-.scratch/image-viewer-entry-coverage/acceptance/evidence/12/** -text -whitespace
-.scratch/image-viewer-entry-coverage/acceptance/evidence/review-fixes/** -text -whitespace
-.scratch/image-viewer-entry-coverage/acceptance/12-* -text whitespace=cr-at-eol
 rollup.config.mjs text eol=lf
 vitest.config.ts text eol=lf
-
-.scratch/image-viewer-implementation/evidence/25/20261205/raw/automated-attempt-02.log -text whitespace=cr-at-eol
-.scratch/image-viewer-implementation/evidence/25/20261205/raw/automated-attempt-03.log -text whitespace=cr-at-eol
-.scratch/image-viewer-implementation/evidence/25/20261205/raw/automated-attempt-04.log -text whitespace=cr-at-eol
-.scratch/image-viewer-implementation/evidence/25/20261205/raw/entry-matrix-attempt-01.log -text whitespace=cr-at-eol
-.scratch/image-viewer-implementation/evidence/25/20261205/raw/navigation-geometry-attempt-01.log -text whitespace=cr-at-eol
-.scratch/image-viewer-implementation/evidence/25/20261205/raw/plugin-restore.json -text whitespace=cr-at-eol
-.scratch/image-viewer-implementation/evidence/25/20261205/raw/resource-cleanup.json -text whitespace=cr-at-eol
-.scratch/image-viewer-implementation/evidence/26/20261205/baseline/* -text whitespace=cr-at-eol
-.scratch/image-viewer-implementation/evidence/26/20261205/raw/* -text whitespace=cr-at-eol
-.scratch/image-viewer-implementation/evidence/27/20261206/** -text whitespace=cr-at-eol
-.scratch/image-viewer-implementation/evidence/26/20261205/*.md text eol=lf
-.scratch/image-viewer-implementation/evidence/26/20261205/manual/*.md text eol=lf
-.scratch/image-viewer-implementation/evidence/26/20261205/scripts/* text eol=lf
