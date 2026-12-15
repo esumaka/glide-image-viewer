@@ -7,7 +7,7 @@
   "scripts": {
     "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check src tests scripts rollup.config.mjs vitest.config.ts",
+    "lint": "biome check src tests scripts smoke-tests rollup.config.mjs vitest.config.ts",
     "test": "vitest run",
     "build": "rollup --config ./rollup.config.mjs && node scripts/check-build.mjs",
     "sync:source-index": "node scripts/sync-source-index.mjs",
