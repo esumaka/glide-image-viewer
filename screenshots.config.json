@@ -3,7 +3,7 @@
   "galleryId": null,
   "galleryFolder": "Wallpapers",
   "desktop": { "width": 1440, "height": 740 },
-  "mobile": { "width": 390, "height": 700 },
+  "mobile": { "width": 390, "height": 800 },
   "scenes": {
     "desktop": 25,
     "desktopInformation": 21,

@@ -2,10 +2,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { delay, launchChrome } from "./preview-chrome.mjs";
+import { delay, launchChrome } from "./screenshots-chrome.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const output = join(root, "preview");
+const output = join(root, "screenshots");
 const session =
   "PluginApi[Symbol.for('glide-image-viewer.installation')]?.getSession()";
 const scenarios = [
@@ -50,10 +50,10 @@ async function configuration() {
   });
   if (values.help) {
     console.log(
-      "Usage: pnpm preview [--config path.json] [--port 9990] [--chrome path/to/chrome]",
+      "Usage: pnpm capture:screenshots [--config path.json] [--port 9990] [--chrome path/to/chrome]",
     );
     console.log(
-      "Configure viewports and one-based image positions in preview.config.json.",
+      "Configure viewports and one-based image positions in screenshots.config.json.",
     );
     console.log(
       "Use --list to list gallery image positions without launching Chrome.",
@@ -62,7 +62,7 @@ async function configuration() {
   }
   const configPath = values.config
     ? resolve(values.config)
-    : join(root, "preview.config.json");
+    : join(root, "screenshots.config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.port = values.port === undefined ? config.port : Number(values.port);
   integer(config.port, 1, 65535, "port");
@@ -108,7 +108,7 @@ async function collection(config) {
   const language = data.configuration.interface.language;
   if (language && !language.startsWith("en"))
     throw new Error(
-      `Stash uses ${language}. Set its interface language to English before capturing previews.`,
+      `Stash uses ${language}. Set its interface language to English before capturing screenshots.`,
     );
   const galleries = data.findGalleries.galleries.filter((gallery) =>
     config.galleryId != null
@@ -312,7 +312,7 @@ async function capture(browser, config, library, scene) {
       .catch(() => null);
     console.error(`Scene ${scene.key} failed: ${error.message}`);
     await writeFile(
-      join(root, ".tmp", "preview-error.json"),
+      join(root, ".tmp", "screenshots-error.json"),
       JSON.stringify(
         { scene: scene.key, error: error.message, diagnostics },
         null,
@@ -324,7 +324,7 @@ async function capture(browser, config, library, scene) {
       .catch(() => null);
     if (screenshot)
       await writeFile(
-        join(root, ".tmp", "preview-error.png"),
+        join(root, ".tmp", "screenshots-error.png"),
         Buffer.from(screenshot.data, "base64"),
       );
     throw error;
@@ -360,6 +360,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(`Preview capture failed: ${error.message}`);
+  console.error(`Screenshot capture failed: ${error.message}`);
   process.exitCode = 1;
 });

@@ -5,12 +5,13 @@
   "type": "module",
   "packageManager": "pnpm@11.17.0",
   "scripts": {
-    "preview": "node scripts/capture-preview.mjs",
-    "test": "vitest run",
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
     "typecheck": "tsc --noEmit",
     "lint": "biome check src tests scripts rollup.config.mjs vitest.config.ts",
+    "test": "vitest run",
     "build": "rollup --config ./rollup.config.mjs && node scripts/check-build.mjs",
-    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build"
+    "sync:source-index": "node scripts/sync-source-index.mjs",
+    "capture:screenshots": "node scripts/capture-screenshots.mjs"
   },
   "peerDependencies": {
     "react": "18.3.1",

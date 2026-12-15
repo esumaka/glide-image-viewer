@@ -110,7 +110,7 @@ export async function launchChrome({ executable, profileRoot, timeoutMs }) {
   const chromePath = await findChrome(executable);
   const root = resolve(profileRoot);
   await mkdir(root, { recursive: true });
-  const profile = await mkdtemp(join(root, "preview-chrome-"));
+  const profile = await mkdtemp(join(root, "screenshots-chrome-"));
   const child = spawn(
     chromePath,
     [
@@ -150,7 +150,7 @@ export async function launchChrome({ executable, profileRoot, timeoutMs }) {
     // Only remove the unique profile created inside this script's profile root.
     if (
       dirname(profile) !== root ||
-      !basename(profile).startsWith("preview-chrome-")
+      !basename(profile).startsWith("screenshots-chrome-")
     )
       throw new Error("Refusing to remove an unexpected Chrome profile path.");
     await rm(profile, {
