@@ -11,7 +11,7 @@ Glide Image Viewer is a [Stash](https://github.com/stashapp/stash) plugin that r
 
 ## Features
 
-- **Smooth navigation.** Swipe through images on your phone or use the arrow keys on your computer. Smooth transitions help you follow each change.
+- **Smooth, responsive animations.** Swipe between images, pinch to zoom, or drag to explore details. The image follows your fingers much like it does in your phone’s built-in gallery app.
 - **Zoom and rotate.** Fit the whole image on screen, fill the width or height, or view it at its original size. Lock the zoom to compare several images at the same percentage.
 - **Image details.** Open the information panel to see tags, performers, studio, and date. Ratings and O Count changes are saved to Stash.
 - **Slideshows and video.** Choose how long each image stays on screen and watch in fullscreen. You can also play videos saved as images in Stash.
@@ -84,7 +84,7 @@ Glide Image Viewer is a [Stash](https://github.com/stashapp/stash) plugin that r
 
 ## Building from source
 
-You only need **Node.js 24** and **pnpm 11** if you want to build the plugin yourself.
+Building from source requires **Node.js 24** and **pnpm 11**.
 
 1. Download and extract the repository ZIP or clone the repository. Run these commands from the project root.
 

@@ -1,4 +1,4 @@
-import { cp, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -59,6 +59,7 @@ async function main() {
     await readFile(join(root, "package.json"), "utf8"),
   );
   const pluginDir = join(sourceIndexDir, "plugins", packageJson.name);
+  await rm(pluginDir, { force: true, recursive: true });
   await mkdir(pluginDir, { recursive: true });
   for (const entry of distEntries) {
     await cp(join(distDir, entry), join(pluginDir, entry), {
