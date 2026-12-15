@@ -1287,7 +1287,7 @@ describe("host entry", () => {
       "zh-CN",
       "全屏 (F)",
       "全屏不可用",
-      "此浏览器不支持原生全屏",
+      "当前浏览器不支持全屏显示",
       "更多选项",
       "下载原文件",
     ],
@@ -1295,7 +1295,7 @@ describe("host entry", () => {
       "zh-TW",
       "全螢幕 (F)",
       "無法使用全螢幕",
-      "此瀏覽器不支援原生全螢幕",
+      "目前的瀏覽器不支援全螢幕顯示",
       "更多選項",
       "下載原始檔案",
     ],
@@ -1303,7 +1303,7 @@ describe("host entry", () => {
       "fr-FR",
       "Fullscreen (F)",
       "Fullscreen unavailable",
-      "This browser does not support native fullscreen.",
+      "Your browser doesn’t support fullscreen.",
       "More options",
       "Download original file",
     ],
@@ -2022,7 +2022,7 @@ describe("host entry", () => {
     );
     expect(controller.getSession()).toBeNull();
     expect(page.previews()).toBe(1);
-    expect(host.notices[0]).toContain("已改用 Stash 原預覽");
+    expect(host.notices[0]).toContain("已改用 Stash 內建的預覽功能");
   });
 
   it.each([
@@ -2270,6 +2270,9 @@ it.each([
   });
   expect(panel?.querySelector(".glide-rating")?.textContent).toContain(unrated);
   expect(
+    panel?.querySelector(".glide-rating-number")?.classList.contains("unrated"),
+  ).toBe(true);
+  expect(
     panel?.querySelector(".glide-o-count")?.getAttribute("aria-label"),
   ).toBe("O Count: 0");
   expect(panel?.querySelectorAll(".glide-meta-row")).toHaveLength(0);
@@ -2351,7 +2354,9 @@ it("follows the public host rating configuration without changing stored metadat
   expect(document.querySelector(".glide-rating-number")?.textContent).toBe(
     "8.5",
   );
-  expect(document.querySelector(".glide-rating-stars")).toBeNull();
+  expect(document.querySelector(".glide-rating-stars .rated")).not.toBeNull();
+  expect(document.querySelectorAll(".glide-rating-stars svg")).toHaveLength(1);
+  expect(document.querySelector(".glide-rating-stars .rated")).not.toBeNull();
   expect(controller.getSession()?.getSnapshot().image?.rating100).toBe(85);
   expect(reads).toBe(1);
   await act(async () => controller.getSession()?.close("unmount"));
@@ -2421,6 +2426,7 @@ it("edits ratings with preserved invalid input, cancellation and real star comma
       Object.defineProperty(window, "matchMedia", previousMatchMedia);
     else Reflect.deleteProperty(window, "matchMedia");
   }
+  expect(document.querySelector(".glide-rating-number svg")).not.toBeNull();
   await act(async () =>
     document
       .querySelector<HTMLButtonElement>("button.glide-rating-number")
@@ -2428,6 +2434,7 @@ it("edits ratings with preserved invalid input, cancellation and real star comma
   );
   const input = document.querySelector<HTMLInputElement>(".glide-rating-input");
   expect(input?.value).toBe("4.25");
+  expect(document.querySelector(".glide-rating-number svg")).toBeNull();
   const enter = async (value: string) => {
     await act(async () => {
       const field = document.querySelector<HTMLInputElement>(
@@ -2454,6 +2461,9 @@ it("edits ratings with preserved invalid input, cancellation and real star comma
   ).toBe("4.211");
   expect(document.querySelector(".glide-rating-error")?.textContent).toContain(
     "两位小数",
+  );
+  expect(document.querySelector(".glide-rating-error")?.textContent).toContain(
+    "0.03 到 5",
   );
   expect(saved).toEqual([]);
   await enter("4.8");

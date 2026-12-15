@@ -14,7 +14,7 @@ export function createBrowserActionDialog(api: StashPluginApi) {
     readonly error: BrowserActionError;
     readonly locale: string;
   }) {
-    const messages = messagesFor(locale);
+    const { common, viewer } = messagesFor(locale);
     const dialog = React.useRef<HTMLDialogElement>(null);
     const titleId = React.useId();
     const dismiss = () =>
@@ -39,12 +39,12 @@ export function createBrowserActionDialog(api: StashPluginApi) {
       };
     }, [session]);
     const description = {
-      "fullscreen-permission": messages.fullscreenPermission,
-      "fullscreen-unsupported": messages.fullscreenUnsupported,
-      "fullscreen-denied": messages.fullscreenDenied,
-      "fullscreen-unavailable": messages.fullscreenUnknown,
-      "download-unavailable": messages.downloadUnavailable,
-      "download-failed": messages.downloadFailed,
+      "fullscreen-permission": viewer.fullscreen.permissionDenied,
+      "fullscreen-unsupported": viewer.fullscreen.unsupported,
+      "fullscreen-denied": viewer.fullscreen.requestDenied,
+      "fullscreen-unavailable": viewer.fullscreen.unknown,
+      "download-unavailable": viewer.download.unavailable,
+      "download-failed": viewer.download.failed,
     }[error];
     return (
       <dialog
@@ -60,12 +60,12 @@ export function createBrowserActionDialog(api: StashPluginApi) {
       >
         <strong id={titleId}>
           {error.startsWith("fullscreen-")
-            ? messages.fullscreenUnavailable
-            : messages.downloadError}
+            ? viewer.fullscreen.unavailable
+            : viewer.download.errorTitle}
         </strong>
         <p>{description}</p>
         <button type="button" onClick={dismiss}>
-          {messages.close}
+          {common.close}
         </button>
       </dialog>
     );

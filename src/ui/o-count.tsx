@@ -19,7 +19,7 @@ export function createOCountControl(api: StashPluginApi) {
     readonly locale: string;
   }) {
     const [expanded, setExpanded] = React.useState(false);
-    const messages = messagesFor(locale);
+    const { common, viewer } = messagesFor(locale);
     const count = snapshot.image?.o_counter;
     if (count == null) return null;
     const status = snapshot.oCountWrite.status;
@@ -59,11 +59,9 @@ export function createOCountControl(api: StashPluginApi) {
                 aria-expanded={expanded}
                 aria-controls={`glide-o-count-actions-${snapshot.image?.id}`}
                 aria-label={
-                  expanded ? messages.collapseOCount : messages.expandOCount
+                  expanded ? viewer.oCount.collapse : viewer.oCount.expand
                 }
-                title={
-                  expanded ? messages.collapseOCount : messages.expandOCount
-                }
+                title={expanded ? viewer.oCount.collapse : viewer.oCount.expand}
                 onClick={() => setExpanded(!expanded)}
               >
                 <IconChevronRight size={13} />
@@ -76,8 +74,8 @@ export function createOCountControl(api: StashPluginApi) {
                 <button
                   type="button"
                   className="glide-o-count-action"
-                  aria-label={messages.decrementOCount}
-                  title={messages.decrementOCount}
+                  aria-label={viewer.oCount.decrement}
+                  title={viewer.oCount.decrement}
                   tabIndex={expanded ? 0 : -1}
                   disabled={disabled || count === 0}
                   onClick={() =>
@@ -92,8 +90,8 @@ export function createOCountControl(api: StashPluginApi) {
                 <button
                   type="button"
                   className="glide-o-count-action"
-                  aria-label={messages.resetOCount}
-                  title={messages.resetOCount}
+                  aria-label={viewer.oCount.reset}
+                  title={viewer.oCount.reset}
                   tabIndex={expanded ? 0 : -1}
                   disabled={disabled || count === 0}
                   onClick={() =>
@@ -123,13 +121,11 @@ export function createOCountControl(api: StashPluginApi) {
               session.dispatch({ type: "retry-o-count", source: "o-count" })
             }
           >
-            {messages.retryOCount}
+            {viewer.oCount.retry}
           </button>
         ) : status === "saving" || status === "recovering" ? (
           <output className="glide-o-count-status">
-            {status === "recovering"
-              ? messages.recoveringOCount
-              : messages.savingRating}
+            {status === "recovering" ? viewer.oCount.recovering : common.saving}
           </output>
         ) : null}
       </div>

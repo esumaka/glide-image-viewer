@@ -1,3 +1,4 @@
+import IconPencil from "@tabler/icons-react/dist/esm/icons/IconPencil.mjs";
 import IconStar from "@tabler/icons-react/dist/esm/icons/IconStar.mjs";
 import IconStarFilled from "@tabler/icons-react/dist/esm/icons/IconStarFilled.mjs";
 import type { StashPluginApi } from "../host/stash/types";
@@ -17,7 +18,7 @@ export function createRatingControl(api: StashPluginApi) {
     readonly decimal: boolean;
     readonly locale: string;
   }) {
-    const messages = messagesFor(locale);
+    const { common, viewer } = messagesFor(locale);
     const rating =
       snapshot.ratingWrite.targetRating100 !== undefined
         ? snapshot.ratingWrite.targetRating100
@@ -73,6 +74,8 @@ export function createRatingControl(api: StashPluginApi) {
         source: "rating",
       });
     const ratedStars = Math.round((rating ?? 0) / 20);
+    const displayedValue = !decimal && hover > 0 ? hover : value;
+    const numberClass = `glide-rating-number${displayedValue ? "" : " unrated"}`;
     const preview = hover > 0 && hover !== ratedStars;
     const stars = preview ? hover : ratedStars;
     const starIcon = (star: number) =>
@@ -85,10 +88,16 @@ export function createRatingControl(api: StashPluginApi) {
       <div className="glide-rating-block" ref={container}>
         <fieldset
           className="glide-rating"
-          aria-label={`${messages.rating}: ${value || messages.unrated}`}
+          aria-label={`${viewer.rating.title}: ${value || viewer.rating.unrated}`}
           onMouseLeave={() => setHover(0)}
         >
-          {!decimal ? (
+          {decimal ? (
+            <span className="glide-rating-stars" aria-hidden="true">
+              <span className={value ? "rated" : undefined}>
+                {value ? <IconStarFilled size={17} /> : <IconStar size={17} />}
+              </span>
+            </span>
+          ) : (
             <span className="glide-rating-stars">
               {[1, 2, 3, 4, 5].map((star) =>
                 snapshot.ratingEditable ? (
@@ -97,7 +106,7 @@ export function createRatingControl(api: StashPluginApi) {
                     type="button"
                     disabled={!editable}
                     className={`glide-rating-star${!preview && star <= stars ? " rated" : ""}${preview && star <= hover ? " preview-active" : ""}`}
-                    aria-label={messages.rateStar.replace(
+                    aria-label={viewer.rating.rateStars.replace(
                       "{stars}",
                       String(star),
                     )}
@@ -154,7 +163,7 @@ export function createRatingControl(api: StashPluginApi) {
                 ),
               )}
             </span>
-          ) : null}
+          )}
           {draft !== null && snapshot.ratingEditable ? (
             <form
               className={`glide-rating-edit${invalid ? " invalid" : ""}`}
@@ -172,7 +181,7 @@ export function createRatingControl(api: StashPluginApi) {
                 disabled={!editable}
                 inputMode="decimal"
                 className="glide-rating-input"
-                aria-label={messages.editRating}
+                aria-label={viewer.rating.edit}
                 aria-invalid={invalid}
                 aria-describedby={
                   invalid
@@ -197,19 +206,20 @@ export function createRatingControl(api: StashPluginApi) {
             <button
               type="button"
               disabled={!editable}
-              className="glide-rating-number"
-              title={messages.editRating}
-              aria-label={messages.editRating}
+              className={numberClass}
+              title={viewer.rating.edit}
+              aria-label={viewer.rating.edit}
               onClick={() => {
                 setDraft(value);
                 setInvalid(false);
               }}
             >
-              {hover > 0 && !decimal ? hover : value || messages.unrated}
+              {displayedValue || viewer.rating.unrated}
+              <IconPencil size={13} stroke={1.8} aria-hidden="true" />
             </button>
           ) : (
-            <span className="glide-rating-number">
-              {value || messages.unrated}
+            <span className={numberClass}>
+              {value || viewer.rating.unrated}
             </span>
           )}
         </fieldset>
@@ -219,15 +229,17 @@ export function createRatingControl(api: StashPluginApi) {
             className="glide-rating-error"
             role="alert"
           >
-            {messages.invalidRating.replace("{max}", decimal ? "10" : "5")}
+            {viewer.rating.invalid
+              .replace("{min}", decimal ? "0.05" : "0.03")
+              .replace("{max}", decimal ? "10" : "5")}
           </span>
         ) : null}
         {snapshot.ratingWrite.status === "saving" ||
         snapshot.ratingWrite.status === "recovering" ? (
           <output className="glide-rating-status">
             {snapshot.ratingWrite.status === "recovering"
-              ? messages.recoveringRating
-              : messages.savingRating}
+              ? viewer.rating.recovering
+              : common.saving}
           </output>
         ) : null}
       </div>

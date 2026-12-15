@@ -18,7 +18,7 @@ export function createSlideshowSettings(React: typeof ReactTypes) {
     readonly snapshot: ViewerSnapshot;
     readonly locale: string;
   }) {
-    const messages = messagesFor(locale);
+    const messages = messagesFor(locale).viewer.slideshow;
     const { delay, loop, random } = snapshot.slideshow;
     const [editing, setEditing] = React.useState(false);
     const [draft, setDraft] = React.useState("");
@@ -35,7 +35,7 @@ export function createSlideshowSettings(React: typeof ReactTypes) {
     return (
       <>
         <div className="glide-submenu-input-row">
-          <span>{messages.slideInterval}</span>
+          <span>{messages.interval}</span>
           <div className="glide-stepper">
             <button
               className="glide-stepper-button"
@@ -102,7 +102,7 @@ export function createSlideshowSettings(React: typeof ReactTypes) {
           className="glide-menu-item"
           type="button"
           role="menuitemcheckbox"
-          aria-label={messages.loopPlayback}
+          aria-label={messages.loop}
           aria-checked={loop}
           onClick={() =>
             session.dispatch({ type: "toggle-slideshow-loop", source: "menu" })
@@ -110,7 +110,7 @@ export function createSlideshowSettings(React: typeof ReactTypes) {
         >
           <span className="glide-menu-item-left">
             <IconRepeat size={16} stroke={1.8} aria-hidden="true" />
-            <span>{messages.loopPlayback}</span>
+            <span>{messages.loop}</span>
           </span>
           {loop ? (
             <IconToggleRight
@@ -127,7 +127,7 @@ export function createSlideshowSettings(React: typeof ReactTypes) {
           className="glide-menu-item"
           type="button"
           role="menuitemcheckbox"
-          aria-label={messages.randomPlayback}
+          aria-label={messages.shuffle}
           aria-checked={random}
           onClick={() =>
             session.dispatch({
@@ -138,7 +138,7 @@ export function createSlideshowSettings(React: typeof ReactTypes) {
         >
           <span className="glide-menu-item-left">
             <IconArrowsShuffle size={16} stroke={1.8} aria-hidden="true" />
-            <span>{messages.randomPlayback}</span>
+            <span>{messages.shuffle}</span>
           </span>
           {random ? (
             <IconToggleRight

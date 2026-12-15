@@ -102,7 +102,7 @@ export function createInformationPanel(api: StashPluginApi) {
     readonly snapshot: ViewerSnapshot;
     readonly locale: string;
   }) {
-    const messages = messagesFor(locale);
+    const { viewer } = messagesFor(locale);
     const history = api.libraries.ReactRouterDOM?.useHistory();
     const configuration = api.utils?.StashService.useConfiguration?.();
     const decimal =
@@ -193,8 +193,8 @@ export function createInformationPanel(api: StashPluginApi) {
             <button
               type="button"
               className="glide-tool-btn glide-information-close"
-              aria-label={messages.closeInformation}
-              title={messages.closeInformation}
+              aria-label={viewer.information.close}
+              title={viewer.information.close}
               disabled={!enabled}
               onClick={() =>
                 session.dispatch({
@@ -216,7 +216,7 @@ export function createInformationPanel(api: StashPluginApi) {
         <div className="glide-information-scroll">
           {snapshot.metadataStatus === "loading" ? (
             <output className="glide-information-status">
-              {messages.loadingData}
+              {viewer.loading.data}
             </output>
           ) : snapshot.metadataStatus === "failed" ? (
             <button
@@ -230,24 +230,24 @@ export function createInformationPanel(api: StashPluginApi) {
                 })
               }
             >
-              {messages.metadataFailed}
+              {viewer.information.loadFailed}
             </button>
           ) : null}
-          {row(messages.date, image?.date)}
+          {row(viewer.information.date, image?.date)}
           {row(
-            messages.resolution,
+            viewer.information.resolution,
             dimensions ? `${dimensions.width} × ${dimensions.height}` : null,
           )}
           {row(
-            messages.fileSize,
+            viewer.information.fileSize,
             typeof file?.size === "number" && file.size >= 0
               ? sizeLabel(file.size)
               : null,
           )}
-          {row(messages.code, image?.code)}
-          {row(messages.photographer, image?.photographer)}
+          {row(viewer.information.code, image?.code)}
+          {row(viewer.information.photographer, image?.photographer)}
           {row(
-            messages.performers,
+            viewer.information.performers,
             image?.performers?.some((entity) => entity.name)
               ? image.performers
                   .filter((entity) => entity.name)
@@ -262,7 +262,7 @@ export function createInformationPanel(api: StashPluginApi) {
               : null,
           )}
           {row(
-            messages.galleries,
+            viewer.information.galleries,
             image?.galleries?.some((gallery) => galleryTitle(gallery))
               ? image.galleries
                   .filter((gallery) => galleryTitle(gallery))
@@ -277,7 +277,7 @@ export function createInformationPanel(api: StashPluginApi) {
               : null,
           )}
           {row(
-            messages.studio,
+            viewer.information.studio,
             image?.studio?.name
               ? link(
                   `/studios/${encodeURIComponent(image.studio.id)}`,
@@ -286,7 +286,7 @@ export function createInformationPanel(api: StashPluginApi) {
               : null,
           )}
           {row(
-            messages.tags,
+            viewer.information.tags,
             image?.tags?.some((tag) => tag.name)
               ? image.tags
                   .filter((tag) => tag.name)
@@ -302,7 +302,7 @@ export function createInformationPanel(api: StashPluginApi) {
               : null,
           )}
           {row(
-            messages.description,
+            viewer.information.description,
             image?.details ? (
               <Description
                 key={`${image.id}:${image.details}`}
@@ -314,7 +314,7 @@ export function createInformationPanel(api: StashPluginApi) {
             true,
           )}
           {row(
-            messages.links,
+            viewer.information.links,
             image?.urls?.some((url) => url) ? (
               <div className="glide-external-links">
                 {image.urls
@@ -357,7 +357,7 @@ export function createInformationPanel(api: StashPluginApi) {
       updates.subscribe,
       updates.getSnapshot,
     );
-    const messages = messagesFor(locale);
+    const { viewer } = messagesFor(locale);
     const panel = React.useRef<HTMLElement>(null);
     const handle = React.useRef<HTMLButtonElement>(null);
     React.useLayoutEffect(() => {
@@ -377,7 +377,7 @@ export function createInformationPanel(api: StashPluginApi) {
         className="glide-information-panel"
         ref={panel}
         data-glide-pointer-owner="information"
-        aria-label={messages.information}
+        aria-label={viewer.information.title}
         hidden={!snapshot.information.visible}
         onWheel={(event) => event.stopPropagation()}
         onTouchMove={(event) => event.stopPropagation()}
@@ -386,7 +386,7 @@ export function createInformationPanel(api: StashPluginApi) {
           type="button"
           className="glide-drawer-handle"
           ref={handle}
-          aria-label={messages.dragInformation}
+          aria-label={viewer.information.dragToClose}
           onClick={(event) => {
             if (event.detail === 0)
               session.dispatch({

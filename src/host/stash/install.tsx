@@ -366,15 +366,15 @@ export function installImageViewer(
     const toast = api.hooks.useToast();
     const showToast = toast.toast;
     notifyFailure = (image, recovered, field) => {
-      const messages = messagesFor(locale);
+      const { viewer } = messagesFor(locale);
       showToast({
         content: (field === "o_counter"
           ? recovered
-            ? messages.oCountFailure
-            : messages.oCountRecoveryFailure
+            ? viewer.oCount.saveFailed
+            : viewer.oCount.recoveryFailed
           : recovered
-            ? messages.ratingFailure
-            : messages.ratingRecoveryFailure
+            ? viewer.rating.saveFailed
+            : viewer.rating.recoveryFailed
         ).replace("{image}", `${image.title || image.id} (#${image.id})`),
         variant: "danger",
         priority: 100,
@@ -409,7 +409,7 @@ export function installImageViewer(
       getPresentation,
     );
     const { locale } = api.libraries.Intl.useIntl();
-    const messages = messagesFor(locale);
+    const { common, viewer: messages } = messagesFor(locale);
     const viewer = React.useRef<HTMLDivElement>(null);
     const canvas = React.useRef<HTMLDivElement>(null);
     const videoHost = React.useRef<HTMLDivElement>(null);
@@ -517,16 +517,16 @@ export function installImageViewer(
     const indicator =
       imageViewFeedback(snapshot.view, messages) ??
       (snapshot.notice === "invalid-position"
-        ? messages.invalidPosition.replace(
+        ? messages.navigation.invalidPosition.replace(
             "{total}",
             String(snapshot.totalCount),
           )
         : snapshot.notice === "list-changed"
-          ? messages.listChanged
+          ? messages.navigation.listChanged
           : snapshot.notice === "wrap-start"
-            ? messages.wrapStart
+            ? messages.navigation.wrapStart
             : snapshot.notice === "wrap-end"
-              ? messages.wrapEnd
+              ? messages.navigation.wrapEnd
               : null);
     const indicatorText = React.useRef("");
     if (indicator) indicatorText.current = indicator;
@@ -553,7 +553,7 @@ export function installImageViewer(
         ref={viewer}
         role="dialog"
         aria-modal="true"
-        aria-label={messages.viewer}
+        aria-label={messages.title}
         onKeyDown={(event) => event.stopPropagation()}
         onKeyUp={(event) => event.stopPropagation()}
         onKeyPress={(event) => event.stopPropagation()}
@@ -576,7 +576,7 @@ export function installImageViewer(
         <div className="glide-viewer-main-area">
           <div className="glide-main-canvas" ref={canvas}>
             {snapshot.dataStatus === "empty" ? (
-              <p className="glide-empty-message">{messages.empty}</p>
+              <p className="glide-empty-message">{messages.navigation.empty}</p>
             ) : (
               snapshot.mainSwipe.items.map((item) => (
                 <div
@@ -622,7 +622,7 @@ export function installImageViewer(
                     }
                     className={`glide-main-media${item.url ? "" : " glide-placeholder"}`}
                     src={item.url ?? placeholderUrl}
-                    alt={item.title || messages.unavailable}
+                    alt={item.title || messages.loading.unavailable}
                     draggable={false}
                   />
                 </div>
@@ -652,8 +652,8 @@ export function installImageViewer(
                 <button
                   className="glide-video-play glide-nav-icon"
                   type="button"
-                  aria-label={messages.playVideo}
-                  title={messages.playVideo}
+                  aria-label={messages.video.play}
+                  title={messages.video.play}
                   disabled={snapshot.status !== "open"}
                   onClick={() =>
                     session.dispatch({ type: "play-video", source: "button" })
@@ -682,18 +682,18 @@ export function installImageViewer(
                   }
                 >
                   {snapshot.dataRetrying
-                    ? messages.retrying
-                    : messages.dataFailed}
+                    ? common.retrying
+                    : messages.loading.dataFailed}
                 </button>
               ) : null}
               {snapshot.dataStatus === "empty" ? null : snapshot.dataStatus ===
                 "unavailable" ? (
                 <output className="glide-media-message">
-                  {messages.unavailable}
+                  {messages.loading.unavailable}
                 </output>
               ) : snapshot.media.kind === "no-file" ? (
                 <output className="glide-media-message">
-                  {messages.noFile}
+                  {messages.loading.noFile}
                 </output>
               ) : null}
               {showMedia
@@ -719,12 +719,12 @@ export function installImageViewer(
                         }
                       >
                         {retrying
-                          ? messages.retrying
+                          ? common.retrying
                           : target === "failed"
-                            ? messages.mediaFailed
+                            ? messages.loading.mediaFailed
                             : target === "thumbnail"
-                              ? messages.thumbnailFailed
-                              : messages.originalFailed}
+                              ? messages.loading.thumbnailFailed
+                              : messages.loading.originalFailed}
                       </button>
                     );
                   })
@@ -736,12 +736,12 @@ export function installImageViewer(
                 snapshot.media.status !== "ready") ? (
                 <output className="glide-media-message">
                   {snapshot.dataStatus === "loading"
-                    ? messages.loadingData
+                    ? messages.loading.data
                     : snapshot.media.status === "loading"
-                      ? messages.loading
+                      ? messages.loading.image
                       : snapshot.media.kind === "video"
-                        ? messages.video
-                        : messages.unavailable}
+                        ? messages.video.title
+                        : messages.loading.unavailable}
                 </output>
               ) : null}
               {showMedia &&
@@ -755,7 +755,7 @@ export function installImageViewer(
                     session.dispatch({ type: "play-video", source: "button" })
                   }
                 >
-                  {messages.videoFailed}
+                  {messages.video.loadFailed}
                 </button>
               ) : null}
               {snapshot.media.video.retrying ? (
@@ -764,14 +764,14 @@ export function installImageViewer(
                   type="button"
                   disabled
                 >
-                  {messages.retrying}
+                  {common.retrying}
                 </button>
               ) : null}
               {showMedia &&
               snapshot.media.kind === "video" &&
               snapshot.media.video.status === "unsupported" ? (
                 <output className="glide-media-message">
-                  {messages.videoUnsupported}
+                  {messages.video.unsupported}
                 </output>
               ) : null}
             </div>
@@ -781,14 +781,14 @@ export function installImageViewer(
               <button
                 className="glide-nav-zone glide-nav-left"
                 type="button"
-                aria-label={messages.previous}
+                aria-label={messages.navigation.previous}
                 disabled={
                   snapshot.status !== "open" ||
                   snapshot.refreshing ||
                   failedCollection ||
                   !snapshot.totalCountKnown
                 }
-                title={messages.previous}
+                title={messages.navigation.previous}
                 onClick={() =>
                   session.dispatch({ type: "previous", source: "button" })
                 }
@@ -800,14 +800,14 @@ export function installImageViewer(
               <button
                 className="glide-nav-zone glide-nav-right"
                 type="button"
-                aria-label={messages.next}
+                aria-label={messages.navigation.next}
                 disabled={
                   snapshot.status !== "open" ||
                   snapshot.refreshing ||
                   failedCollection ||
                   !snapshot.totalCountKnown
                 }
-                title={messages.next}
+                title={messages.navigation.next}
                 onClick={() =>
                   session.dispatch({ type: "next", source: "button" })
                 }
@@ -832,8 +832,8 @@ export function installImageViewer(
                     failedCollection ||
                     !snapshot.totalCountKnown
                   }
-                  aria-label={messages.jump}
-                  title={messages.jump}
+                  aria-label={messages.navigation.jump}
+                  title={messages.navigation.jump}
                   aria-expanded={jumpOpen}
                   onClick={() => {
                     setJumpValue(
@@ -882,7 +882,7 @@ export function installImageViewer(
                       max={snapshot.totalCount}
                       step={1}
                       value={jumpValue}
-                      aria-label={messages.position}
+                      aria-label={messages.navigation.position}
                       onChange={(event) => setJumpValue(event.target.value)}
                       onKeyDown={(event) => {
                         if (event.key === "Escape") {
@@ -900,8 +900,8 @@ export function installImageViewer(
                         failedCollection ||
                         !snapshot.totalCountKnown
                       }
-                      aria-label={messages.go}
-                      title={messages.go}
+                      aria-label={messages.navigation.go}
+                      title={messages.navigation.go}
                     >
                       <IconArrowRight
                         size={16}
@@ -915,8 +915,8 @@ export function installImageViewer(
               <button
                 className={`glide-tool-btn glide-information-toggle${snapshot.informationOpen ? " active" : ""}`}
                 type="button"
-                aria-label={messages.information}
-                title={messages.information}
+                aria-label={messages.information.title}
+                title={messages.information.title}
                 aria-expanded={snapshot.informationOpen}
                 disabled={snapshot.status !== "open" || failedCollection}
                 onClick={() =>
@@ -938,8 +938,8 @@ export function installImageViewer(
               <button
                 className="glide-tool-btn glide-close-btn"
                 type="button"
-                aria-label={messages.close}
-                title={messages.close}
+                aria-label={common.close}
+                title={common.close}
                 disabled={snapshot.status !== "open"}
                 onClick={() =>
                   session.dispatch({ type: "close", source: "button" })
@@ -1123,7 +1123,7 @@ export function installImageViewer(
           const fallback = () => {
             try {
               toast.toast({
-                content: messagesFor(locale).fallback,
+                content: messagesFor(locale).viewer.fallback,
                 variant: "warning",
               });
             } catch (error) {

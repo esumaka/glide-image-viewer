@@ -34,10 +34,12 @@
   .glide-tool-btn.glide-information-close:active { transform: none; background: transparent; }
   .glide-information-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; min-height: 28px; }
   .glide-rating { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 0; border: 0; min-inline-size: 0; }
-  .glide-rating-stars { display: inline-flex; gap: 7px; color: #737983; }
+  .glide-rating-stars, .glide-rating-number.unrated, .glide-rating-number > svg { color: #737983; }
+  .glide-rating-stars { display: inline-flex; gap: 7px; }
+  .glide-rating-stars > span { display: inline-flex; }
   .glide-rating-stars .rated { color: #ffc107; }
   .glide-rating-stars .rated svg { filter: drop-shadow(0 0 3px rgba(255, 193, 7, .6)); }
-  .glide-rating-number { font-size: 12px; font-weight: 600; color: #ffc107; }
+  .glide-rating-number { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: #ffc107; }
   .glide-rating-block { position: relative; min-width: 0; }
   .glide-rating-stars:has(button) { align-items: center; gap: 0; margin: 0 -1.5px; }
   .glide-rating-star { display: inline-flex; align-items: center; justify-content: center; padding: 2px 3.5px; border: 0; background: transparent; color: #737983; line-height: 1; cursor: pointer; border-radius: 3px; transition: color .15s ease, text-shadow .15s ease, filter .15s ease; }

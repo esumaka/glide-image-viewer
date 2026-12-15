@@ -1,0 +1,136 @@
+{
+  "common": {
+    "close": "Close",
+    "saving": "Saving…",
+    "retrying": "Retrying…"
+  },
+  "viewer": {
+    "title": "Image viewer",
+    "fallback": "Glide can’t open this list. Switching to the Stash preview.",
+    "navigation": {
+      "previous": "Previous image",
+      "next": "Next image",
+      "jump": "Jump to an image",
+      "go": "Go to image",
+      "position": "Browsing position",
+      "invalidPosition": "Enter a whole number from 1–{total}",
+      "listChanged": "The list has changed",
+      "wrapStart": "First image",
+      "wrapEnd": "Last image",
+      "empty": "No images match the current conditions"
+    },
+    "filmstrip": {
+      "title": "Filmstrip",
+      "selectImage": "Select image {position}"
+    },
+    "toolbar": {
+      "menu": "More options",
+      "showExtension": "Show extended toolbar"
+    },
+    "fullscreen": {
+      "enter": "Fullscreen (F)",
+      "exit": "Exit fullscreen (F)",
+      "unavailable": "Fullscreen unavailable",
+      "permissionDenied": "This page doesn’t allow fullscreen.",
+      "unsupported": "Your browser doesn’t support fullscreen.",
+      "requestDenied": "Your browser blocked fullscreen. Please try again.",
+      "unknown": "Fullscreen is unavailable on this page."
+    },
+    "download": {
+      "original": "Download original file",
+      "unavailable": "The original file is unavailable for download.",
+      "failed": "The download didn’t start. Please try again.",
+      "errorTitle": "Download unavailable"
+    },
+    "slideshow": {
+      "play": "Play slideshow (Space)",
+      "stop": "Stop slideshow (Space)",
+      "settings": "Slideshow settings",
+      "interval": "Slide interval",
+      "editInterval": "Slide interval (1–60s)",
+      "subtractSecond": "Subtract one second",
+      "addSecond": "Add one second",
+      "loop": "Loop playback",
+      "shuffle": "Shuffle"
+    },
+    "zoom": {
+      "title": "Zoom",
+      "in": "Zoom in 10%",
+      "out": "Zoom out 10%",
+      "reset": "Reset zoom",
+      "lock": "Lock zoom",
+      "unlock": "Zoom locked (click to unlock)",
+      "locked": "Zoom locked",
+      "unlocked": "Zoom unlocked"
+    },
+    "viewMode": {
+      "title": "View mode",
+      "fitWindow": "Fit to window",
+      "fitWidth": "Fit to width",
+      "fitHeight": "Fit to height",
+      "originalSize": "Original size (100%)"
+    },
+    "rotation": {
+      "title": "Rotation",
+      "none": "No rotation",
+      "left": "Rotate 90° left",
+      "right": "Rotate 90° right",
+      "halfTurn": "Rotate 180°"
+    },
+    "information": {
+      "title": "Information",
+      "close": "Close panel",
+      "dragToClose": "Drag handle to close information",
+      "date": "Date",
+      "resolution": "Resolution",
+      "fileSize": "File size",
+      "code": "Code",
+      "photographer": "Photographer",
+      "performers": "Performers",
+      "galleries": "Galleries",
+      "studio": "Studio",
+      "tags": "Tags",
+      "description": "Description",
+      "links": "Links",
+      "readMore": "Read more",
+      "showLess": "Show less",
+      "loadFailed": "Information could not be loaded. Click to retry."
+    },
+    "rating": {
+      "title": "Rating",
+      "unrated": "Unrated",
+      "edit": "Edit rating",
+      "rateStars": "Rate {stars} stars",
+      "invalid": "Enter a rating from {min} to {max} with up to two decimal places. Leave it blank to remove the rating.",
+      "recovering": "Refreshing rating…",
+      "saveFailed": "Rating could not be saved for {image}. The current rating from Stash is shown.",
+      "recoveryFailed": "Rating could not be saved or refreshed for {image}. Please try again later."
+    },
+    "oCount": {
+      "expand": "More actions",
+      "collapse": "Collapse actions",
+      "decrement": "Subtract one",
+      "reset": "Reset to zero",
+      "recovering": "Refreshing O Count…",
+      "retry": "Refresh O Count",
+      "saveFailed": "O Count could not be saved for {image}. Check the refreshed count before trying again.",
+      "recoveryFailed": "O Count could not be saved for {image}. Select “Refresh O Count” and check the count before trying again."
+    },
+    "loading": {
+      "data": "Loading image data…",
+      "image": "Loading image…",
+      "dataFailed": "Image data could not be loaded. Click to retry.",
+      "unavailable": "Image unavailable",
+      "thumbnailFailed": "Thumbnail loading failed. Click to retry.",
+      "originalFailed": "Original image loading failed. Click to retry.",
+      "mediaFailed": "Image loading failed. Click to retry.",
+      "noFile": "No file is available for this image"
+    },
+    "video": {
+      "title": "Video",
+      "play": "Play video",
+      "loadFailed": "Video loading failed. Click to retry.",
+      "unsupported": "This video format is not supported."
+    }
+  }
+}

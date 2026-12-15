@@ -1,0 +1,136 @@
+{
+  "common": {
+    "close": "关闭",
+    "saving": "正在保存…",
+    "retrying": "正在重试…"
+  },
+  "viewer": {
+    "title": "图片浏览器",
+    "fallback": "Glide 无法打开这个列表，已切换到 Stash 自带的预览。",
+    "navigation": {
+      "previous": "上一张",
+      "next": "下一张",
+      "jump": "跳转到图片",
+      "go": "跳转至目标图片",
+      "position": "浏览序号",
+      "invalidPosition": "请输入 1–{total} 的整数",
+      "listChanged": "列表已变化",
+      "wrapStart": "已回到第一张",
+      "wrapEnd": "已回到最后一张",
+      "empty": "没有符合条件的图片"
+    },
+    "filmstrip": {
+      "title": "缩略图条",
+      "selectImage": "选择第 {position} 张图片"
+    },
+    "toolbar": {
+      "menu": "更多选项",
+      "showExtension": "显示扩展工具栏"
+    },
+    "fullscreen": {
+      "enter": "全屏 (F)",
+      "exit": "退出全屏 (F)",
+      "unavailable": "全屏不可用",
+      "permissionDenied": "当前页面不允许全屏显示",
+      "unsupported": "当前浏览器不支持全屏显示",
+      "requestDenied": "浏览器阻止了全屏显示，请重试",
+      "unknown": "当前页面无法使用全屏"
+    },
+    "download": {
+      "original": "下载原文件",
+      "unavailable": "没有可供下载的原文件",
+      "failed": "下载未能开始，请重试",
+      "errorTitle": "下载不可用"
+    },
+    "slideshow": {
+      "play": "播放幻灯片 (Space)",
+      "stop": "停止幻灯片 (Space)",
+      "settings": "幻灯片设置",
+      "interval": "播放间隔",
+      "editInterval": "播放间隔 (1–60秒)",
+      "subtractSecond": "减少1秒",
+      "addSecond": "增加1秒",
+      "loop": "循环播放",
+      "shuffle": "随机播放"
+    },
+    "zoom": {
+      "title": "缩放",
+      "in": "放大 10%",
+      "out": "缩小 10%",
+      "reset": "重置缩放倍率",
+      "lock": "锁定缩放比例",
+      "unlock": "已锁定缩放比例 (点击解锁)",
+      "locked": "已锁定缩放比例",
+      "unlocked": "已解锁缩放比例"
+    },
+    "viewMode": {
+      "title": "浏览方式",
+      "fitWindow": "适应窗口",
+      "fitWidth": "适应宽度",
+      "fitHeight": "适应高度",
+      "originalSize": "原始大小 (100%)"
+    },
+    "rotation": {
+      "title": "旋转",
+      "none": "不旋转",
+      "left": "逆时针旋转 90°",
+      "right": "顺时针旋转 90°",
+      "halfTurn": "旋转 180°"
+    },
+    "information": {
+      "title": "信息",
+      "close": "关闭面板",
+      "dragToClose": "拖动手柄收起信息",
+      "date": "日期",
+      "resolution": "分辨率",
+      "fileSize": "文件大小",
+      "code": "作品代号",
+      "photographer": "摄影师",
+      "performers": "演员",
+      "galleries": "图库",
+      "studio": "工作室",
+      "tags": "标签",
+      "description": "简介",
+      "links": "链接",
+      "readMore": "展开全文",
+      "showLess": "收起",
+      "loadFailed": "信息加载失败，点击重试"
+    },
+    "rating": {
+      "title": "评分",
+      "unrated": "未评分",
+      "edit": "编辑评分",
+      "rateStars": "评为 {stars} 星",
+      "invalid": "请输入 {min} 到 {max} 之间的评分，最多保留两位小数。留空即可清除评分。",
+      "recovering": "正在刷新评分…",
+      "saveFailed": "{image} 的评分保存失败，已显示 Stash 中的最新评分。",
+      "recoveryFailed": "{image} 的评分保存失败，也无法获取最新评分。请稍后重试。"
+    },
+    "oCount": {
+      "expand": "展开辅助操作",
+      "collapse": "收起操作项",
+      "decrement": "减少 1",
+      "reset": "重置为 0",
+      "recovering": "正在刷新 O Count…",
+      "retry": "刷新计数",
+      "saveFailed": "{image} 的 O Count 保存失败，已刷新计数。请先核对，以免重复操作。",
+      "recoveryFailed": "{image} 的 O Count 保存失败。请点击“刷新计数”，核对后再继续。"
+    },
+    "loading": {
+      "data": "正在加载图片数据…",
+      "image": "正在加载图片…",
+      "dataFailed": "图片数据加载失败，点击重试",
+      "unavailable": "图片不可用",
+      "thumbnailFailed": "缩略图加载失败，点击重试",
+      "originalFailed": "原图加载失败，点击重试",
+      "mediaFailed": "图片加载失败，点击重试",
+      "noFile": "此图片没有可用文件"
+    },
+    "video": {
+      "title": "视频",
+      "play": "播放视频",
+      "loadFailed": "视频加载失败，点击重试",
+      "unsupported": "暂不支持此视频格式"
+    }
+  }
+}

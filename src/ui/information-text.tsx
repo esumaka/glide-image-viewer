@@ -226,7 +226,7 @@ export function createInformationText(React: typeof ReactRuntime) {
     readonly locale: string;
     readonly active: boolean;
   }) {
-    const messages = messagesFor(locale);
+    const messages = messagesFor(locale).viewer.information;
     const element = React.useRef<HTMLDivElement>(null);
     const [expanded, setExpanded] = React.useState(false);
     const [overflow, setOverflow] = React.useState(false);

@@ -38,25 +38,25 @@ import { createSlideshowSettings } from "./slideshow-settings";
 
 export function imageViewFeedback(
   view: ImageViewSnapshot,
-  messages: ReturnType<typeof messagesFor>,
+  messages: ReturnType<typeof messagesFor>["viewer"],
 ) {
   const action = view.feedback;
   if (!action) return null;
   if (action.type === "zoom") return `${Math.round(action.zoom * 100)}%`;
   if (action.type === "lock")
-    return action.locked ? messages.zoomLocked : messages.zoomUnlocked;
+    return action.locked ? messages.zoom.locked : messages.zoom.unlocked;
   if (action.type === "rotation")
     return {
-      0: messages.noRotation,
-      [-90]: messages.rotateLeft,
-      90: messages.rotateRight,
-      180: messages.rotateHalf,
+      0: messages.rotation.none,
+      [-90]: messages.rotation.left,
+      90: messages.rotation.right,
+      180: messages.rotation.halfTurn,
     }[action.rotation];
   return {
-    "fit-window": messages.fitWindow,
-    "fit-width": messages.fitWidth,
-    "fit-height": messages.fitHeight,
-    original: messages.originalSize,
+    "fit-window": messages.viewMode.fitWindow,
+    "fit-width": messages.viewMode.fitWidth,
+    "fit-height": messages.viewMode.fitHeight,
+    original: messages.viewMode.originalSize,
   }[action.mode];
 }
 
@@ -72,7 +72,7 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
     readonly snapshot: ViewerSnapshot;
     readonly locale: string;
   }) {
-    const messages = messagesFor(locale);
+    const messages = messagesFor(locale).viewer;
     const view = snapshot.view;
     const enabled = snapshot.status === "open" && view.enabled;
     const [open, setOpen] = React.useState(false);
@@ -165,24 +165,36 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
     };
     const send = (command: ImageViewCommand) => session.dispatch(command);
     const modes = [
-      { mode: "fit-window", label: messages.fitWindow, Icon: IconAspectRatio },
+      {
+        mode: "fit-window",
+        label: messages.viewMode.fitWindow,
+        Icon: IconAspectRatio,
+      },
       {
         mode: "fit-width",
-        label: messages.fitWidth,
+        label: messages.viewMode.fitWidth,
         Icon: IconArrowAutofitWidth,
       },
       {
         mode: "fit-height",
-        label: messages.fitHeight,
+        label: messages.viewMode.fitHeight,
         Icon: IconArrowAutofitHeight,
       },
-      { mode: "original", label: messages.originalSize, Icon: IconZoomReset },
+      {
+        mode: "original",
+        label: messages.viewMode.originalSize,
+        Icon: IconZoomReset,
+      },
     ] as const;
     const rotations = [
-      { rotation: 0, label: messages.noRotation, Icon: IconCircleOff },
-      { rotation: -90, label: messages.rotateLeft, Icon: IconRotate2 },
-      { rotation: 90, label: messages.rotateRight, Icon: IconRotateClockwise2 },
-      { rotation: 180, label: messages.rotateHalf, Icon: IconRotate360 },
+      { rotation: 0, label: messages.rotation.none, Icon: IconCircleOff },
+      { rotation: -90, label: messages.rotation.left, Icon: IconRotate2 },
+      {
+        rotation: 90,
+        label: messages.rotation.right,
+        Icon: IconRotateClockwise2,
+      },
+      { rotation: 180, label: messages.rotation.halfTurn, Icon: IconRotate360 },
     ] as const;
     const tool = (
       label: string,
@@ -239,6 +251,45 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
         ) : null}
       </button>
     );
+    const toggleItem = (
+      label: string,
+      icon: ReactNode,
+      checked: boolean,
+      action: () => void,
+      extension = false,
+    ) => (
+      <button
+        className={
+          extension
+            ? "glide-menu-item glide-menu-item-extension"
+            : "glide-menu-item"
+        }
+        type="button"
+        role="menuitemcheckbox"
+        aria-label={label}
+        aria-checked={checked}
+        disabled={!extension && !enabled}
+        onPointerEnter={
+          extension ? (event) => hoverSubmenu(event, null) : undefined
+        }
+        onClick={action}
+      >
+        <span className="glide-menu-item-left">
+          {icon}
+          <span>{label}</span>
+        </span>
+        {checked ? (
+          <IconToggleRight
+            className="glide-menu-selection"
+            size={18}
+            stroke={1.8}
+            aria-hidden="true"
+          />
+        ) : (
+          <IconToggleLeft size={18} stroke={1.8} aria-hidden="true" />
+        )}
+      </button>
+    );
     const group = (
       key: string,
       label: string,
@@ -283,31 +334,31 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
           <div
             className="glide-extension-toolbar"
             role="toolbar"
-            aria-label={messages.zoom}
+            aria-label={messages.zoom.title}
           >
             <div className="glide-tool-capsule">
               {tool(
-                messages.zoomOut,
+                messages.zoom.out,
                 <IconMinus size={18} stroke={1.8} aria-hidden="true" />,
                 { type: "zoom-out", source: "button" },
               )}
               <button
                 className="glide-tool-scale"
                 type="button"
-                aria-label={messages.resetZoom}
-                title={messages.resetZoom}
+                aria-label={messages.zoom.reset}
+                title={messages.zoom.reset}
                 disabled={!enabled}
                 onClick={() => send({ type: "reset-zoom", source: "button" })}
               >
                 {view.zoom === null ? "—" : `${Math.round(view.zoom * 100)}%`}
               </button>
               {tool(
-                messages.zoomIn,
+                messages.zoom.in,
                 <IconPlus size={18} stroke={1.8} aria-hidden="true" />,
                 { type: "zoom-in", source: "button" },
               )}
               {tool(
-                view.locked ? messages.unlockZoom : messages.lockZoom,
+                view.locked ? messages.zoom.unlock : messages.zoom.lock,
                 view.locked ? (
                   <IconLock size={18} stroke={1.8} aria-hidden="true" />
                 ) : (
@@ -345,8 +396,8 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
           ref={toggle}
           className={`glide-tool-btn glide-menu-toggle${open ? " active" : ""}`}
           type="button"
-          title={messages.menu}
-          aria-label={messages.menu}
+          title={messages.toolbar.menu}
+          aria-label={messages.toolbar.menu}
           aria-expanded={open}
           disabled={snapshot.status !== "open"}
           onClick={() => {
@@ -365,12 +416,12 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
             <div
               className="glide-menu-panel"
               role="menu"
-              aria-label={messages.menu}
+              aria-label={messages.toolbar.menu}
               onKeyDown={handleMenuKey}
             >
               {group(
                 "slideshow",
-                messages.slideshowSettings,
+                messages.slideshow.settings,
                 <IconSlideshow size={16} stroke={1.8} aria-hidden="true" />,
                 <SlideshowSettings
                   session={session}
@@ -380,7 +431,7 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
               )}
               {group(
                 "view",
-                messages.viewMode,
+                messages.viewMode.title,
                 <IconAspectRatio size={16} stroke={1.8} aria-hidden="true" />,
                 modes.map(({ mode, label, Icon }) =>
                   item(
@@ -395,36 +446,36 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
               )}
               {group(
                 "zoom",
-                messages.zoom,
+                messages.zoom.title,
                 <IconZoomIn size={16} stroke={1.8} aria-hidden="true" />,
                 <>
                   {item(
-                    messages.zoomIn,
+                    messages.zoom.in,
                     <IconZoomIn size={16} stroke={1.8} aria-hidden="true" />,
                     () => send({ type: "zoom-in", source: "menu" }),
                   )}
                   {item(
-                    messages.zoomOut,
+                    messages.zoom.out,
                     <IconZoomOut size={16} stroke={1.8} aria-hidden="true" />,
                     () => send({ type: "zoom-out", source: "menu" }),
                   )}
                   {item(
-                    messages.originalSize,
+                    messages.viewMode.originalSize,
                     <IconZoomReset size={16} stroke={1.8} aria-hidden="true" />,
                     () => send({ type: "actual-size", source: "menu" }),
                   )}
                   <div className="glide-menu-divider" />
-                  {item(
-                    messages.lockZoom,
+                  {toggleItem(
+                    messages.zoom.lock,
                     <IconLock size={16} stroke={1.8} aria-hidden="true" />,
-                    () => send({ type: "toggle-zoom-lock", source: "menu" }),
                     view.locked,
+                    () => send({ type: "toggle-zoom-lock", source: "menu" }),
                   )}
                 </>,
               )}
               {group(
                 "rotation",
-                messages.rotation,
+                messages.rotation.title,
                 <IconRotateClockwise2
                   size={16}
                   stroke={1.8}
@@ -440,39 +491,24 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
                   ),
                 ),
               )}
-              <button
-                className="glide-menu-item glide-menu-item-extension"
-                type="button"
-                role="menuitemcheckbox"
-                aria-label={messages.showExtension}
-                aria-checked={snapshot.extensionOpen}
-                onPointerEnter={(event) => hoverSubmenu(event, null)}
-                onClick={() =>
-                  session.dispatch({ type: "toggle-extension", source: "menu" })
-                }
-              >
-                <span className="glide-menu-item-left">
-                  <IconAdjustmentsHorizontal
-                    size={16}
-                    stroke={1.8}
-                    aria-hidden="true"
-                  />
-                  <span>{messages.showExtension}</span>
-                </span>
-                {snapshot.extensionOpen ? (
-                  <IconToggleRight
-                    className="glide-menu-selection"
-                    size={18}
-                    stroke={1.8}
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <IconToggleLeft size={18} stroke={1.8} aria-hidden="true" />
-                )}
-              </button>
+              {toggleItem(
+                messages.toolbar.showExtension,
+                <IconAdjustmentsHorizontal
+                  size={16}
+                  stroke={1.8}
+                  aria-hidden="true"
+                />,
+                snapshot.extensionOpen,
+                () =>
+                  session.dispatch({
+                    type: "toggle-extension",
+                    source: "menu",
+                  }),
+                true,
+              )}
               <div className="glide-menu-divider" />
               {item(
-                messages.download,
+                messages.download.original,
                 <IconDownload size={16} stroke={1.8} aria-hidden="true" />,
                 () =>
                   session.dispatch({
@@ -492,13 +528,13 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
           type="button"
           aria-label={
             snapshot.slideshow.playing
-              ? messages.stopSlideshow
-              : messages.playSlideshow
+              ? messages.slideshow.stop
+              : messages.slideshow.play
           }
           title={
             snapshot.slideshow.playing
-              ? messages.stopSlideshow
-              : messages.playSlideshow
+              ? messages.slideshow.stop
+              : messages.slideshow.play
           }
           aria-pressed={snapshot.slideshow.playing}
           disabled={snapshot.status !== "open" || snapshot.totalCount < 2}
@@ -517,13 +553,13 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
           type="button"
           title={
             snapshot.browserActions.fullscreen
-              ? messages.exitFullscreen
-              : messages.fullscreen
+              ? messages.fullscreen.exit
+              : messages.fullscreen.enter
           }
           aria-label={
             snapshot.browserActions.fullscreen
-              ? messages.exitFullscreen
-              : messages.fullscreen
+              ? messages.fullscreen.exit
+              : messages.fullscreen.enter
           }
           aria-pressed={snapshot.browserActions.fullscreen}
           disabled={snapshot.status !== "open"}

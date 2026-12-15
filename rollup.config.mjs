@@ -23,6 +23,8 @@ function pluginAssets() {
       return null;
     },
     load(id) {
+      if (id.endsWith(".json"))
+        return `export default ${JSON.stringify(JSON.parse(readFileSync(id, "utf8")))};`;
       if (id.endsWith(".svg?raw"))
         return `export default ${JSON.stringify(readFileSync(id.slice(0, -4), "utf8"))};`;
       if (id.endsWith(".scss")) return "";

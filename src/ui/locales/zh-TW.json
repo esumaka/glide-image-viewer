@@ -1,0 +1,136 @@
+{
+  "common": {
+    "close": "關閉",
+    "saving": "正在儲存…",
+    "retrying": "正在重試…"
+  },
+  "viewer": {
+    "title": "圖片瀏覽器",
+    "fallback": "Glide 無法開啟這份清單，已改用 Stash 內建的預覽功能。",
+    "navigation": {
+      "previous": "上一張",
+      "next": "下一張",
+      "jump": "跳至圖片",
+      "go": "跳至目標圖片",
+      "position": "瀏覽序號",
+      "invalidPosition": "請輸入 1–{total} 的整數",
+      "listChanged": "清單已變更",
+      "wrapStart": "已回到第一張",
+      "wrapEnd": "已回到最後一張",
+      "empty": "沒有符合條件的圖片"
+    },
+    "filmstrip": {
+      "title": "縮圖列",
+      "selectImage": "選擇第 {position} 張圖片"
+    },
+    "toolbar": {
+      "menu": "更多選項",
+      "showExtension": "顯示擴充工具列"
+    },
+    "fullscreen": {
+      "enter": "全螢幕 (F)",
+      "exit": "結束全螢幕 (F)",
+      "unavailable": "無法使用全螢幕",
+      "permissionDenied": "此頁面不允許全螢幕顯示",
+      "unsupported": "目前的瀏覽器不支援全螢幕顯示",
+      "requestDenied": "瀏覽器阻擋了全螢幕顯示，請再試一次",
+      "unknown": "目前頁面無法使用全螢幕"
+    },
+    "download": {
+      "original": "下載原始檔案",
+      "unavailable": "沒有可供下載的原始檔案",
+      "failed": "無法開始下載，請再試一次",
+      "errorTitle": "無法下載"
+    },
+    "slideshow": {
+      "play": "播放幻燈片 (Space)",
+      "stop": "停止幻燈片 (Space)",
+      "settings": "幻燈片設定",
+      "interval": "播放間隔",
+      "editInterval": "播放間隔 (1–60秒)",
+      "subtractSecond": "減少1秒",
+      "addSecond": "增加1秒",
+      "loop": "循環播放",
+      "shuffle": "隨機播放"
+    },
+    "zoom": {
+      "title": "縮放",
+      "in": "放大 10%",
+      "out": "縮小 10%",
+      "reset": "重設縮放倍率",
+      "lock": "鎖定縮放比例",
+      "unlock": "已鎖定縮放比例 (點擊解鎖)",
+      "locked": "已鎖定縮放比例",
+      "unlocked": "已解除縮放鎖定"
+    },
+    "viewMode": {
+      "title": "瀏覽方式",
+      "fitWindow": "適應視窗",
+      "fitWidth": "適應寬度",
+      "fitHeight": "適應高度",
+      "originalSize": "原始大小 (100%)"
+    },
+    "rotation": {
+      "title": "旋轉",
+      "none": "不旋轉",
+      "left": "逆時針旋轉 90°",
+      "right": "順時針旋轉 90°",
+      "halfTurn": "旋轉 180°"
+    },
+    "information": {
+      "title": "資訊",
+      "close": "關閉面板",
+      "dragToClose": "拖動手柄收起資訊",
+      "date": "日期",
+      "resolution": "解析度",
+      "fileSize": "檔案大小",
+      "code": "作品代號",
+      "photographer": "攝影師",
+      "performers": "演員",
+      "galleries": "圖庫",
+      "studio": "工作室",
+      "tags": "標籤",
+      "description": "簡介",
+      "links": "連結",
+      "readMore": "展開全文",
+      "showLess": "收合",
+      "loadFailed": "資訊載入失敗，點擊重試"
+    },
+    "rating": {
+      "title": "評分",
+      "unrated": "未評分",
+      "edit": "編輯評分",
+      "rateStars": "評為 {stars} 星",
+      "invalid": "請輸入 {min} 到 {max} 之間的評分，最多兩位小數。留空即可清除評分。",
+      "recovering": "正在重新整理評分…",
+      "saveFailed": "{image} 的評分儲存失敗，已顯示 Stash 中的最新評分。",
+      "recoveryFailed": "{image} 的評分儲存失敗，也無法取得最新評分。請稍後再試。"
+    },
+    "oCount": {
+      "expand": "展開輔助操作",
+      "collapse": "收合操作項",
+      "decrement": "減少 1",
+      "reset": "重設為 0",
+      "recovering": "正在重新整理 O Count…",
+      "retry": "重新整理計數",
+      "saveFailed": "{image} 的 O Count 儲存失敗，已重新整理計數。請先確認，以免重複操作。",
+      "recoveryFailed": "{image} 的 O Count 儲存失敗。請點選「重新整理計數」，確認後再繼續。"
+    },
+    "loading": {
+      "data": "正在載入圖片資料…",
+      "image": "正在載入圖片…",
+      "dataFailed": "圖片資料載入失敗，點擊重試",
+      "unavailable": "圖片無法使用",
+      "thumbnailFailed": "縮圖載入失敗，點擊重試",
+      "originalFailed": "原圖載入失敗，點擊重試",
+      "mediaFailed": "圖片載入失敗，點擊重試",
+      "noFile": "此圖片沒有可用檔案"
+    },
+    "video": {
+      "title": "影片",
+      "play": "播放影片",
+      "loadFailed": "影片載入失敗，點擊重試",
+      "unsupported": "暫不支援此影片格式"
+    }
+  }
+}

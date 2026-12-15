@@ -22,7 +22,7 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
       const node = surface.current;
       if (!node || !track.current) return;
       const browser = createBrowserFilmstripDisplay();
-      const messages = messagesFor(locale);
+      const messages = messagesFor(locale).viewer.filmstrip;
       browser.track(track.current);
       const detach = session.attachFilmstripDisplay(browser.display);
       const unbind = bindFilmstripInput(node, session);
@@ -132,7 +132,7 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
       <nav
         ref={surface}
         className="glide-filmstrip"
-        aria-label={messagesFor(locale).filmstrip}
+        aria-label={messagesFor(locale).viewer.filmstrip.title}
       >
         <div ref={track} className="glide-filmstrip-track" />
       </nav>
