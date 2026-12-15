@@ -334,7 +334,8 @@
 }
 
 .glide-image-viewer {
-  .glide-filmstrip { position: absolute; left: 0; right: 0; z-index: 10; overflow: hidden; pointer-events: auto; touch-action: none; user-select: none; opacity: 1; visibility: visible; transform: translate3d(0, 0, 0); transition: opacity .28s ease, transform .28s cubic-bezier(.2, 0, 0, 1), visibility .28s; }
+  // Focused thumbnails must not introduce native scrolling alongside track transforms.
+  .glide-filmstrip { position: absolute; left: 0; right: 0; z-index: 10; overflow: clip; pointer-events: auto; touch-action: none; user-select: none; opacity: 1; visibility: visible; transform: translate3d(0, 0, 0); transition: opacity .28s ease, transform .28s cubic-bezier(.2, 0, 0, 1), visibility .28s; }
   &:has(.glide-filmstrip:not(.glide-filmstrip-hidden)) .glide-media-feedback { bottom: calc(94px + env(safe-area-inset-bottom, 0px)); }
   @media (width < 1024px) { &:has(.glide-filmstrip:not(.glide-filmstrip-hidden)) .glide-media-feedback { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); } }
   .glide-filmstrip-hidden { opacity: 0; visibility: hidden; transform: translate3d(0, 10px, 0); pointer-events: none; }
