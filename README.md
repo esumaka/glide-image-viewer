@@ -38,7 +38,7 @@ Glide Image Viewer is a [Stash](https://github.com/stashapp/stash) plugin that r
 
 | Task | How to do it |
 | --- | --- |
-| Open an image | On the **Images** page, click or tap the image’s preview button. You can also open an image from a gallery or the image list on a performer, studio, or tag page. |
+| Open an image | On the **Images** page, click or tap the image’s preview button. On the **Galleries** page, click or tap the preview button on a gallery card. You can also open an image from a gallery detail page, or click a preview button in the image or gallery lists on performer, studio, or tag pages. |
 | Jump to an image | Click or tap the image counter, enter a number, and confirm. Enter `50` to see the 50th image in the current results. |
 | Download the current file | Open the viewer menu and choose **Download**. |
 
