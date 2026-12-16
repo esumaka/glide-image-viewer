@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 
-const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9990";
-const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9224";
-const output = process.env.STASH_SMOKE_OUTPUT ?? ".tmp/03-evidence";
+const host = process.env.STASH_SMOKE_URL;
+const cdp = process.env.STASH_CDP_URL;
+const output = process.env.STASH_SMOKE_OUTPUT;
+assert.ok(
+  host && cdp && output,
+  "Set the host, CDP URL, and evidence directory explicitly.",
+);
 const cardIndex = Number(process.env.STASH_SMOKE_CARD_INDEX ?? "0");
 assert.ok(Number.isSafeInteger(cardIndex) && cardIndex >= 0);
 await mkdir(output, { recursive: true });

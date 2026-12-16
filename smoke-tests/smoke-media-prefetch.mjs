@@ -3,9 +3,13 @@ import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 
-const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9990";
-const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9228";
-const output = process.env.STASH_SMOKE_OUTPUT ?? ".tmp/04-evidence";
+const host = process.env.STASH_SMOKE_URL;
+const cdp = process.env.STASH_CDP_URL;
+const output = process.env.STASH_SMOKE_OUTPUT;
+assert.ok(
+  host && cdp && output,
+  "Set the host, CDP URL, and evidence directory explicitly.",
+);
 assert.equal(
   process.platform,
   "win32",

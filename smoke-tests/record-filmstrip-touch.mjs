@@ -6,8 +6,9 @@ assert.ok(
   process.stdin.isTTY,
   "Physical touch recording requires an interactive terminal.",
 );
-const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9236";
-const output = process.env.STASH_SMOKE_OUTPUT ?? ".tmp/13-physical-touch";
+const cdp = process.env.STASH_CDP_URL;
+const output = process.env.STASH_SMOKE_OUTPUT;
+assert.ok(cdp && output, "Set the CDP URL and evidence directory explicitly.");
 await mkdir(output, { recursive: true });
 const targets = await (await fetch(`${cdp}/json/list`)).json();
 const target = process.env.STASH_TOUCH_TARGET

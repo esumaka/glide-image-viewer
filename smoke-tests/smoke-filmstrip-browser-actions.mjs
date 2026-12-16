@@ -3,10 +3,14 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { filmstripBounds } from "./filmstrip-bounds.mjs";
 
-const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9991";
-const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9235";
+const host = process.env.STASH_SMOKE_URL;
+const cdp = process.env.STASH_CDP_URL;
 
-const output = process.env.STASH_SMOKE_OUTPUT ?? ".tmp/11-joint-evidence";
+const output = process.env.STASH_SMOKE_OUTPUT;
+assert.ok(
+  host && cdp && output,
+  "Set the host, CDP URL, and evidence directory explicitly.",
+);
 await mkdir(output, { recursive: true });
 const browser = await (await fetch(`${cdp}/json/version`)).json();
 const target = await (

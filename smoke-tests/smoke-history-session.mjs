@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 
-const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9990";
-const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9224";
-const output = process.env.STASH_SMOKE_OUTPUT ?? ".tmp/05-evidence";
+const host = process.env.STASH_SMOKE_URL;
+const cdp = process.env.STASH_CDP_URL;
+const output = process.env.STASH_SMOKE_OUTPUT;
+assert.ok(
+  host && cdp && output,
+  "Set the host, CDP URL, and evidence directory explicitly.",
+);
 await mkdir(output, { recursive: true });
 const browser = await (await fetch(`${cdp}/json/version`)).json();
 const target = await (

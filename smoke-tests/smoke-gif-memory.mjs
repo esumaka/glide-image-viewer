@@ -4,9 +4,13 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 
-const host = process.env.STASH_SMOKE_URL ?? "http://127.0.0.1:9990";
-const cdp = process.env.STASH_CDP_URL ?? "http://127.0.0.1:9228";
+const host = process.env.STASH_SMOKE_URL;
+const cdp = process.env.STASH_CDP_URL;
 const output = process.env.STASH_SMOKE_OUTPUT;
+assert.ok(
+  host && cdp && output,
+  "Set the host, CDP URL, and evidence directory explicitly.",
+);
 assert.ok(output, "Provide a fresh evidence directory");
 assert.match(process.env.STASH_SMOKE_BROWSER_PID ?? "", /^[1-9]\d*$/);
 assert.ok(process.env.STASH_SMOKE_BROWSER_PROFILE);
