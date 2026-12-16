@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-> [!WARNING]
+> [!NOTE]
 > Glide Image Viewer is still in development. Features and controls may change at any time. Some performance issues remain, so you may notice lag on less powerful devices.
 
 Glide Image Viewer is a [Stash](https://github.com/stashapp/stash) plugin that replaces the default image viewer on desktop and mobile. Click or tap the image’s preview button as usual to open it on the current page. The filmstrip below shows nearby images. Browse across pages with your filters and sort order intact, then close the viewer to return to your list.

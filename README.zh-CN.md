@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-> [!WARNING]
+> [!NOTE]
 > Glide Image Viewer 仍在开发中，功能和操作方式可能随时调整。目前仍有一些性能问题，在配置较低的设备上浏览图片时可能会出现卡顿。
 
 Glide Image Viewer 是一款适配桌面端和移动端的 [Stash](https://github.com/stashapp/stash) 插件，安装后会替换默认图片浏览器。像往常一样点击图片的预览按钮，就能在当前页面查看大图，底部的缩略图条会显示前后相邻的图片。你可以按当前的筛选条件和排序跨页浏览，关闭后回到原列表。
