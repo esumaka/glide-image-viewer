@@ -93,6 +93,7 @@ export interface EntrySnapshot {
   readonly totalCount: number | null;
   readonly images: readonly ViewerImage[];
   readonly imageOffset?: number;
+  readonly verifyPosition?: boolean;
   readonly targetPosition?: number;
   readonly intent?:
     | "image"

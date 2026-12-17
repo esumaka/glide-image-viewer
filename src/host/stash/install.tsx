@@ -16,7 +16,7 @@ import {
 import { createInformationPanel } from "../../ui/information-panel";
 import { messagesFor } from "../../ui/messages";
 import { createPresentationSnapshot } from "../../ui/session-snapshot";
-import { browsingIdentity } from "../../viewer/entry";
+import { positionBlocked } from "../../viewer/browsing/set";
 import type { MetadataWriteBoundary } from "../../viewer/metadata-writes";
 import type { EntrySnapshot } from "../../viewer/model";
 import {
@@ -37,6 +37,7 @@ import {
 } from "./entry-coordinator";
 import { installGalleryDetailEntries } from "./gallery-detail-entries";
 import { installGalleryEntries } from "./gallery-entries";
+import { createListObserver, imageListSeed, renderedQuery } from "./image-list";
 import type {
   FilteredListProps,
   HostFilterModel,
@@ -59,14 +60,7 @@ interface ListScope {
   readonly source: EntrySnapshot["source"] | null;
   readonly descriptor: ImageListProps | null;
   readonly variables: EntrySnapshot["variables"] | null;
-  readonly observed: {
-    current: {
-      query: string;
-      count: number | null;
-      pages: Map<string, string>;
-      revision: number;
-    } | null;
-  };
+  readonly observe: ReturnType<typeof createListObserver>;
 }
 
 function sourceKey(filter: HostFilterModel): string | null {
@@ -139,19 +133,53 @@ export function installImageViewer(
     refresh: (entry, changeKey) => controller.refresh(entry, changeKey),
     closeEntry: (listId) => controller.closeEntry(listId),
   });
-  const imageListAdapter = entries.registerAdapter<{
-    readonly entry: EntrySnapshot;
-    readonly imageId: string;
-    readonly intent: NonNullable<EntrySnapshot["intent"]>;
-    readonly lifetime?: EntryLifetime;
-    readonly fallback: () => void;
-  }>({
-    toSeed: ({ entry, imageId, intent, lifetime }) => ({
-      ...seedFromEntry(entry, imageId, lifetime),
-      intent,
-    }),
-    fallback: (event) => event.fallback(),
-  });
+  function openImage(
+    entry: EntrySnapshot | null,
+    index: number,
+    intent: "image-preview" | "image-wall",
+    lifetime: EntryLifetime | undefined,
+    notifications: ReturnType<typeof useNotifications>,
+    fallback: () => void,
+  ) {
+    if (lifetime && !lifetime.active) return "ignored";
+    const id = entry?.images[index]?.id;
+    const seed = entry && id ? imageListSeed(entry, id, index) : null;
+    const sort = entry?.variables.filter.sort;
+    const openNative = () => {
+      const messages = messagesFor(notifications.locale).viewer;
+      const content =
+        sort === "random" || sort === "random_-1"
+          ? messages.fallbackRandom
+          : !entry
+            ? messages.fallbackList
+            : !seed || (seed.verifyPosition && !browser.data)
+              ? messages.fallbackPosition
+              : messages.fallback;
+      try {
+        notifications.toast.toast({
+          content,
+          variant: "warning",
+          delay: 5000,
+          priority: 10,
+        });
+      } catch (error) {
+        console.warn("The Stash preview notice could not be shown.", error);
+      }
+      fallback();
+    };
+    if (
+      !seed ||
+      typeof api.ReactDOM?.createPortal !== "function" ||
+      (seed.verifyPosition && !browser.data)
+    ) {
+      openNative();
+      return "invalid";
+    }
+    return entries.open(
+      { ...seedFromEntry(seed, id, lifetime), intent },
+      openNative,
+    );
+  }
   installed[installation] = controller;
   const InformationPanel = createInformationPanel(api);
   const ImageControls = createImageControls(api);
@@ -220,10 +248,7 @@ export function installImageViewer(
             ? { ...entity, scopeId: listId }
             : null;
     const commonOwner = React.useContext(CommonOwner);
-    const observed = React.useMemo<ListScope["observed"]>(
-      () => ({ current: null }),
-      [listId],
-    );
+    const observe = React.useMemo(createListObserver, [listId]);
     const lifetime = React.useMemo(() => entries.register(listId), [listId]);
     React.useEffect(() => {
       lifetime.activate();
@@ -352,7 +377,7 @@ export function installImageViewer(
           source,
           descriptor,
           variables,
-          observed,
+          observe,
         }}
       >
         {content}
@@ -541,6 +566,7 @@ export function installImageViewer(
       snapshot.refreshFailed ||
       snapshot.initialLoadFailed ||
       (!snapshot.totalCountKnown && snapshot.dataStatus === "failed");
+    const navigationBlocked = failedCollection || positionBlocked(snapshot);
     const showMedia =
       snapshot.dataStatus !== "empty" &&
       snapshot.dataStatus !== "unavailable" &&
@@ -672,6 +698,26 @@ export function installImageViewer(
               data-image-id={snapshot.image?.id}
               aria-live="polite"
             >
+              {positionBlocked(snapshot) ? (
+                <button
+                  type="button"
+                  className="glide-media-message glide-retry-message glide-position-retry"
+                  disabled={
+                    snapshot.status !== "open" ||
+                    snapshot.positionCheck === "retrying"
+                  }
+                  onClick={() =>
+                    session.dispatch({
+                      type: "retry-position",
+                      source: "button",
+                    })
+                  }
+                >
+                  {snapshot.positionCheck === "retrying"
+                    ? common.retrying
+                    : messages.loading.positionFailed}
+                </button>
+              ) : null}
               {snapshot.dataStatus === "failed" || snapshot.dataRetrying ? (
                 <button
                   className="glide-media-message glide-retry-message"
@@ -785,7 +831,7 @@ export function installImageViewer(
                 disabled={
                   snapshot.status !== "open" ||
                   snapshot.refreshing ||
-                  failedCollection ||
+                  navigationBlocked ||
                   !snapshot.totalCountKnown
                 }
                 title={messages.navigation.previous}
@@ -804,7 +850,7 @@ export function installImageViewer(
                 disabled={
                   snapshot.status !== "open" ||
                   snapshot.refreshing ||
-                  failedCollection ||
+                  navigationBlocked ||
                   !snapshot.totalCountKnown
                 }
                 title={messages.navigation.next}
@@ -829,7 +875,7 @@ export function installImageViewer(
                     snapshot.totalCount === 0 ||
                     snapshot.status !== "open" ||
                     snapshot.refreshing ||
-                    failedCollection ||
+                    navigationBlocked ||
                     !snapshot.totalCountKnown
                   }
                   aria-label={messages.navigation.jump}
@@ -872,7 +918,7 @@ export function installImageViewer(
                       disabled={
                         snapshot.status !== "open" ||
                         snapshot.refreshing ||
-                        failedCollection ||
+                        navigationBlocked ||
                         !snapshot.totalCountKnown
                       }
                       className="glide-jump-input"
@@ -897,7 +943,7 @@ export function installImageViewer(
                       disabled={
                         snapshot.status !== "open" ||
                         snapshot.refreshing ||
-                        failedCollection ||
+                        navigationBlocked ||
                         !snapshot.totalCountKnown
                       }
                       aria-label={messages.navigation.go}
@@ -996,56 +1042,32 @@ export function installImageViewer(
         value: generation.current.value + 1,
       };
     }
-    const matches =
-      scope?.descriptor?.filter === props.filter &&
-      scope.descriptor.images === props.images &&
-      scope.descriptor.totalCount === props.totalCount;
+    const notifications = useNotifications();
+    const variables =
+      scope?.descriptor && scope.variables
+        ? renderedQuery(scope.descriptor, props, scope.variables)
+        : null;
     const entry =
-      scope?.kind && scope.variables && matches
+      scope?.kind && variables
         ? ({
             listId: scope.listId,
             generation: generation.current.value,
             kind: scope.kind,
             source: scope.source ?? undefined,
-            variables: scope.variables,
+            variables,
             totalCount: props.totalCount,
             images: props.images,
           } satisfies EntrySnapshot)
         : null;
     React.useEffect(() => {
       if (!entry?.source || !scope) return;
-      const query = browsingIdentity(entry);
-      const page = `${entry.variables.filter.page}/${entry.variables.filter.per_page}`;
-      // Retain bounded page fingerprints, not a second index of image IDs.
-      let hash = 2166136261;
-      for (const image of entry.images)
-        for (const character of `${image.id}\0`)
-          hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
-      const fingerprint = `${entry.images.length}:${hash >>> 0}`;
-      const previous = scope.observed.current;
-      const changed =
-        previous &&
-        (previous.query !== query ||
-          previous.count !== entry.totalCount ||
-          (previous.pages.has(page) &&
-            previous.pages.get(page) !== fingerprint));
-      const pages =
-        previous?.query === query ? previous.pages : new Map<string, string>();
-      pages.delete(page);
-      pages.set(page, fingerprint);
-      if (pages.size > 20) pages.delete(pages.keys().next().value ?? "");
-      const revision = (previous?.revision ?? 0) + (changed ? 1 : 0);
-      scope.observed.current = {
-        query,
-        count: entry.totalCount,
-        pages,
-        revision,
-      };
-      if (changed) entries.refresh(seedFromEntry(entry), `host:${revision}`);
+      const change = scope.observe(entry);
+      if (change)
+        entries.refresh(seedFromEntry({ ...entry, images: [] }), change);
     });
     const content = next(props, second);
     if (
-      entry?.source &&
+      scope?.source &&
       React.isValidElement<{
         images?: unknown;
         onPreview?: (index: number, event: React.MouseEvent) => void;
@@ -1065,26 +1087,18 @@ export function installImageViewer(
               if (lastWallPosition === index) lastWallPosition = null;
             });
           }
-          const image = entry.images[index];
-          if (image && typeof api.ReactDOM?.createPortal === "function") {
-            const result = imageListAdapter.open({
-              entry,
-              imageId: image.id,
-              intent: preview ? "image-preview" : "image-wall",
-              lifetime: scope?.lifetime,
-              fallback: () => {
-                if (preview && event) preview(index, event);
-                else wall?.(index);
-              },
-            });
-            if (result !== "invalid") {
-              event?.preventDefault();
-              return;
-            }
-            return;
-          }
-          if (preview && event) preview(index, event);
-          else wall?.(index);
+          const result = openImage(
+            entry,
+            index,
+            preview ? "image-preview" : "image-wall",
+            scope.lifetime,
+            notifications,
+            () => {
+              if (preview && event) preview(index, event);
+              else wall?.(index);
+            },
+          );
+          if (result !== "invalid") event?.preventDefault();
         };
         return (
           <Entry.Provider value={null}>
@@ -1114,38 +1128,24 @@ export function installImageViewer(
   }) {
     const entry = React.useContext(Entry);
     const scope = React.useContext(Scope);
-    const { locale, toast } = useNotifications();
+    const notifications = useNotifications();
     const commonOwner = React.useContext(CommonOwner);
     if (commonOwner && !entry) return next(props, second);
     const preview = props.onPreview;
     const onPreview: ImageCardProps["onPreview"] = preview
       ? (event) => {
-          const fallback = () => {
-            try {
-              toast.toast({
-                content: messagesFor(locale).viewer.fallback,
-                variant: "warning",
-              });
-            } catch (error) {
-              console.warn(
-                "The Stash preview notice could not be shown.",
-                error,
-              );
-            }
-            preview(event);
-          };
-          if (entry && typeof api.ReactDOM?.createPortal === "function") {
-            const result = imageListAdapter.open({
-              entry,
-              imageId: props.image.id,
-              intent: "image-preview",
-              lifetime: scope?.lifetime,
-              fallback,
-            });
-            if (result !== "invalid") event.preventDefault();
-            return;
-          }
-          fallback();
+          const index =
+            entry?.images.findIndex((image) => image.id === props.image.id) ??
+            -1;
+          const result = openImage(
+            entry,
+            index,
+            "image-preview",
+            scope?.lifetime,
+            notifications,
+            () => preview(event),
+          );
+          if (result !== "invalid") event.preventDefault();
         }
       : undefined;
     return next({ ...props, onPreview }, second);

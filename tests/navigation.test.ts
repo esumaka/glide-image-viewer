@@ -36,6 +36,89 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+it("corrects the selected image after navigation during a pending position check", async () => {
+  const result = deferred<{
+    totalCount: number;
+    images: ReturnType<typeof image>[];
+  }>();
+  const controller = createViewerController({
+    acquire: () => () => {},
+    data: { page: () => result.promise, image: async () => null },
+  });
+  const { session } = controller.open({ ...entry, verifyPosition: true }, "27");
+  expect(session?.getSnapshot().image?.id).toBe("27");
+  expect(session?.dispatch({ type: "next", source: "button" })).toBe(
+    "accepted",
+  );
+  result.resolve({
+    totalCount: 10000,
+    images: Array.from({ length: 25 }, (_, i) => image(i + 25)),
+  });
+  await vi.waitFor(() =>
+    expect(session?.getSnapshot()).toMatchObject({
+      position: 29,
+      image: { id: "28" },
+      positionCheck: null,
+      notice: null,
+    }),
+  );
+  session?.close("button");
+});
+
+it("keeps a relative step across the seed boundary when the opening position shifts", async () => {
+  const checked = deferred<{
+    totalCount: number;
+    images: ReturnType<typeof image>[];
+  }>();
+  const page = vi
+    .fn(async ({ filter }: EntrySnapshot["variables"]) => ({
+      totalCount: 10000,
+      images: Array.from({ length: filter.per_page }, (_, i) =>
+        image((filter.page - 1) * filter.per_page + i),
+      ),
+    }))
+    .mockReturnValueOnce(checked.promise);
+  const controller = createViewerController({
+    acquire: () => () => {},
+    data: { page, image: async () => null },
+  });
+  const { session } = controller.open({ ...entry, verifyPosition: true }, "50");
+  expect(session?.dispatch({ type: "next", source: "button" })).toBe(
+    "accepted",
+  );
+  checked.resolve({
+    totalCount: 10000,
+    images: Array.from({ length: 25 }, (_, i) => image(25 + i)),
+  });
+  await vi.waitFor(() =>
+    expect(session?.getSnapshot()).toMatchObject({
+      position: 52,
+      image: { id: "51" },
+      positionCheck: null,
+    }),
+  );
+  session?.close("button");
+});
+
+it("cancels a pending position check on close and ignores its late result", async () => {
+  const result = deferred<{
+    totalCount: number;
+    images: ReturnType<typeof image>[];
+  }>();
+  const page = vi.fn().mockReturnValue(result.promise);
+  const controller = createViewerController({
+    acquire: () => () => {},
+    data: { page, image: async () => null },
+  });
+  const { session } = controller.open({ ...entry, verifyPosition: true }, "27");
+  session?.close("button");
+  expect(page.mock.calls[0]?.[1].aborted).toBe(true);
+  result.resolve({ totalCount: 0, images: [] });
+  await result.promise;
+  expect(page).toHaveBeenCalledTimes(1);
+  expect(controller.getSession()).toBeNull();
+});
+
 it("reuses the host's partial page, then jumps straight to browsing position 8001", async () => {
   const page = vi.fn(async () => ({
     totalCount: 10000,

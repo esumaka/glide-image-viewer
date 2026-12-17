@@ -6,7 +6,10 @@
   },
   "viewer": {
     "title": "Image viewer",
-    "fallback": "Glide can’t open this list. Switching to the Stash preview.",
+    "fallback": "Glide couldn’t open this image. Using Stash’s default image viewer.",
+    "fallbackList": "Some information about this image list is missing. Using Stash’s default image viewer.",
+    "fallbackPosition": "Glide couldn’t find this image’s position in the list. Using Stash’s default image viewer.",
+    "fallbackRandom": "Random sorting may change the image order. Using Stash’s default image viewer.",
     "navigation": {
       "previous": "Previous image",
       "next": "Next image",
@@ -120,6 +123,7 @@
       "data": "Loading image data…",
       "image": "Loading image…",
       "dataFailed": "Image data could not be loaded. Click to retry.",
+      "positionFailed": "Glide couldn’t find this image’s position in the list. Click to retry.",
       "unavailable": "Image unavailable",
       "thumbnailFailed": "Thumbnail loading failed. Click to retry.",
       "originalFailed": "Original image loading failed. Click to retry.",

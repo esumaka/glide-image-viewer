@@ -30,6 +30,7 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import type { StashPluginApi } from "../host/stash/types";
+import { positionBlocked } from "../viewer/browsing/set";
 import type { ImageViewCommand, ImageViewSnapshot } from "../viewer/image/view";
 import { primaryFileDownload } from "../viewer/media/primary-file";
 import type { ViewerSession, ViewerSnapshot } from "../viewer/session";
@@ -537,7 +538,11 @@ export function createImageControls(api: Pick<StashPluginApi, "React">) {
               : messages.slideshow.play
           }
           aria-pressed={snapshot.slideshow.playing}
-          disabled={snapshot.status !== "open" || snapshot.totalCount < 2}
+          disabled={
+            snapshot.status !== "open" ||
+            snapshot.totalCount < 2 ||
+            positionBlocked(snapshot)
+          }
           onClick={() =>
             session.dispatch({ type: "toggle-slideshow", source: "button" })
           }

@@ -5,6 +5,7 @@ import type {
 } from "../metadata-writes";
 import type { EntrySnapshot, ViewerImage } from "../model";
 import type { ImageDataBoundary } from "./boundary";
+import { locateImage } from "./locate";
 import { browsingWindow } from "./window";
 
 export interface BrowsingSetSnapshot {
@@ -12,6 +13,7 @@ export interface BrowsingSetSnapshot {
   readonly refreshing: boolean;
   readonly refreshFailed: boolean;
   readonly initialLoadFailed: boolean;
+  readonly positionCheck: "pending" | "failed" | "retrying" | null;
   readonly entry: EntrySnapshot;
   readonly image: ViewerImage | null;
   readonly position: number;
@@ -41,6 +43,7 @@ export type BrowsingSetCommand =
       readonly source: "button";
     }
   | { readonly type: "retry-data"; readonly source: "button" }
+  | { readonly type: "retry-position"; readonly source: "button" }
   | {
       readonly type: "next" | "previous";
       readonly source: "button" | "keyboard" | "wheel";
@@ -51,6 +54,15 @@ export type BrowsingSetCommand =
       readonly position: number;
       readonly source: "position";
     };
+
+export function positionBlocked(
+  snapshot: Pick<BrowsingSetSnapshot, "positionCheck">,
+) {
+  return (
+    snapshot.positionCheck === "failed" || snapshot.positionCheck === "retrying"
+  );
+}
+
 interface CachedImage {
   readonly image: ViewerImage | null;
   readonly status: "ready" | "failed" | "unavailable" | "retrying";
@@ -104,6 +116,7 @@ export function createBrowsingSet(
     entry.intent !== "image-preview" &&
     entry.intent !== "image-wall";
   if (
+    (entry.verifyPosition && !boundary) ||
     (!explicitTarget && (index < 0 || !imageId)) ||
     (explicitTarget && (!boundary || position < 1)) ||
     !entry.listId ||
@@ -162,6 +175,11 @@ export function createBrowsingSet(
   let selection = 0;
   let selectionKind: "jump" | "step" = explicitTarget ? "jump" : "step";
   let acceptedTotal = 0;
+  let locationRequest: AbortController | undefined;
+  let locationTimer: ReturnType<typeof setTimeout> | undefined;
+  // Beyond the initial page there is no local ID to look up. Apply these
+  // steps to the last identifiable selection once its position is known.
+  let pendingSteps: { from: number; delta: number } | undefined;
   let refreshRequest: AbortController | undefined;
   let refreshRead: MetadataRead | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -175,6 +193,7 @@ export function createBrowsingSet(
     refreshing: false,
     refreshFailed: false,
     initialLoadFailed: false,
+    positionCheck: entry.verifyPosition ? "pending" : null,
     entry: context,
     image: records.get(position)?.image ?? null,
     dataStatus: records.get(position)?.image ? "ready" : "loading",
@@ -197,7 +216,9 @@ export function createBrowsingSet(
     return Object.freeze({
       cachedRecords: records.size,
       dataRequests:
-        running + Number(!!refreshRequest && !refreshRequest.signal.aborted),
+        running +
+        Number(!!locationRequest) +
+        Number(!!refreshRequest && !refreshRequest.signal.aborted),
       queuedDataRequests: requests.size - started.length,
       metadataVersions: writes?.versionCount() ?? 0,
     });
@@ -408,6 +429,8 @@ export function createBrowsingSet(
     const record = records.get(at);
     if (record?.status === "failed" || record?.status === "unavailable") return;
     const existing = record?.image;
+    // Provisional offsets must not be mixed with authoritative page reads.
+    if (snapshot.positionCheck && (!existing || at !== position)) return;
     const initialPage = initialGalleryPage && at === targetPosition;
     if (
       !initialPage &&
@@ -676,10 +699,70 @@ export function createBrowsingSet(
       request.read?.release();
     }
   }
+
+  function cancelLocation() {
+    locationRequest?.abort();
+    locationRequest = undefined;
+    pendingSteps = undefined;
+    clearTimeout(locationTimer);
+  }
+
+  function checkPosition() {
+    if (!boundary || stopped || disposed || locationRequest) return;
+    const abort = new AbortController();
+    locationRequest = abort;
+    const fail = () => {
+      if (abort.signal.aborted) return;
+      position = pendingSteps?.from ?? position;
+      cancelLocation();
+      snapshot = Object.freeze({
+        ...snapshot,
+        image: records.get(position)?.image ?? null,
+        positionCheck: "failed",
+      });
+      pump();
+      publish();
+    };
+    locationTimer = setTimeout(fail, 30_000);
+    void locateImage(
+      boundary,
+      context.variables,
+      position,
+      () => records.get(pendingSteps?.from ?? position)?.image?.id,
+      abort.signal,
+    ).then((result) => {
+      if (abort.signal.aborted) return;
+      const selected = records.get(pendingSteps?.from ?? position);
+      if (!result || !selected || selected.image?.id !== result.id) {
+        fail();
+        return;
+      }
+      const delta = pendingSteps?.delta ?? 0;
+      cancelLocation();
+      // Only the selected ID is confirmed. Let normal reads repopulate
+      // its neighbors without resetting the current media or view.
+      records.clear();
+      position =
+        ((((result.position - 1 + delta) % result.total) + result.total) %
+          result.total) +
+        1;
+      records.set(result.position, selected);
+      snapshot = Object.freeze({
+        ...snapshot,
+        image: records.get(position)?.image ?? null,
+        positionCheck: null,
+        totalCount: result.total,
+      });
+      cancelOutsideRange();
+      ensure();
+    }, fail);
+  }
+
   publish();
   function stop() {
     if (stopped) return;
     stopped = true;
+    cancelLocation();
     refreshRequest?.abort();
     refreshRead?.release();
     clearTimeout(refreshTimer);
@@ -697,6 +780,7 @@ export function createBrowsingSet(
         return "invalid";
       if (!retry && key === refreshKey) return "ignored";
       refreshKey = key;
+      cancelLocation();
       refreshEntry = readonlyCopy({ ...next, images: [] });
       refreshRequest?.abort();
       refreshRead?.release();
@@ -711,6 +795,7 @@ export function createBrowsingSet(
       snapshot = Object.freeze({
         ...snapshot,
         collectionVersion: version,
+        positionCheck: null,
         refreshing: true,
         refreshFailed: false,
       });
@@ -870,7 +955,10 @@ export function createBrowsingSet(
       });
       publish();
     },
-    start: ensure,
+    start() {
+      if (snapshot.positionCheck === "pending") checkPosition();
+      ensure();
+    },
     requireMetadata(required: boolean) {
       if (metadataRequired === required) return;
       metadataRequired = required;
@@ -885,6 +973,13 @@ export function createBrowsingSet(
     },
     select(command: BrowsingSetCommand): "accepted" | "ignored" | "invalid" {
       if (stopped || disposed) return "ignored";
+      if (command.type === "retry-position") {
+        if (snapshot.positionCheck !== "failed") return "ignored";
+        snapshot = Object.freeze({ ...snapshot, positionCheck: "retrying" });
+        checkPosition();
+        publish();
+        return "accepted";
+      }
       if (snapshot.refreshing) {
         if (
           command.type === "retry-data" &&
@@ -916,6 +1011,7 @@ export function createBrowsingSet(
         ensure();
         return "accepted";
       }
+      if (positionBlocked(snapshot)) return "ignored";
       const steps = command.type === "jump" ? 1 : (command.steps ?? 1);
       if (!Number.isSafeInteger(steps) || steps < 1) return "invalid";
       const total = snapshot.totalCount;
@@ -965,6 +1061,20 @@ export function createBrowsingSet(
             : target;
       cancelOutsideRange();
       const cached = records.get(position);
+      if (snapshot.positionCheck && command.type === "jump" && !cached?.image) {
+        // An explicit jump to an uncached position supersedes the opening request.
+        cancelLocation();
+        records.clear();
+        snapshot = Object.freeze({ ...snapshot, positionCheck: null });
+      } else if (snapshot.positionCheck && !cached?.image) {
+        pendingSteps = {
+          from: pendingSteps?.from ?? initial,
+          delta:
+            ((pendingSteps?.delta ?? 0) + direction * (steps % total)) % total,
+        };
+      } else {
+        pendingSteps = undefined;
+      }
       if (cached) {
         records.delete(position);
         records.set(position, cached);

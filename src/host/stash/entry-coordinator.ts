@@ -13,6 +13,7 @@ export interface EntrySeed {
   readonly images: readonly ViewerImage[];
   readonly imageId?: string;
   readonly imageOffset?: number;
+  readonly verifyPosition?: boolean;
   readonly targetPosition?: number;
   readonly intent?: EntrySnapshot["intent"];
 }
@@ -54,7 +55,7 @@ export interface EntryLifetime {
   readonly close: () => void;
 }
 
-const maxSeedImages = 1000;
+export const maxSeedImages = 1000;
 
 function validVariables(variables: EntrySnapshot["variables"]): boolean {
   if (!variables || typeof variables !== "object") return false;
@@ -93,6 +94,7 @@ function makeEntry(seed: EntrySeed): EntrySnapshot | null {
     totalCount: seed.totalCount,
     images: seed.images,
     imageOffset: seed.imageOffset,
+    verifyPosition: seed.verifyPosition,
     targetPosition: seed.targetPosition,
     intent: seed.intent,
   };
@@ -113,6 +115,7 @@ export function seedFromEntry(
     images: entry.images,
     imageId,
     imageOffset: entry.imageOffset,
+    verifyPosition: entry.verifyPosition,
     targetPosition: entry.targetPosition,
     intent: entry.intent,
   };
@@ -128,14 +131,14 @@ export function createEntryCoordinator(
       fallback?.();
       return "invalid";
     }
+    let status: EntryStatus;
     try {
-      const result = port.open(entry, seed.imageId ?? "");
-      if (result.status === "invalid") fallback?.();
-      return result.status;
+      status = port.open(entry, seed.imageId ?? "").status;
     } catch {
-      fallback?.();
-      return "invalid";
+      status = "invalid";
     }
+    if (status === "invalid") fallback?.();
+    return status;
   }
 
   function refresh(seed: EntrySeed, changeKey: string): EntryStatus {

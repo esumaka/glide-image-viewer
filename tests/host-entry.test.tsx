@@ -1051,6 +1051,221 @@ it.each([
   expect(document.querySelector(".glide-image-viewer")).toBeNull();
 });
 
+it.each([
+  "grid",
+  "wall",
+])("opens a merged %s list from a cloned earlier page and ignores pure extensions", async (mode) => {
+  const host = createHost("en");
+  const native = vi.fn();
+  const results = Array.from({ length: 1500 }, (_, i) => ({
+    id: String(i + 1),
+    paths: { thumbnail: null },
+  }));
+  // The host is on page 4. The rendered list starts at page 3 and one
+  // duplicate has been removed ahead of the selected image.
+  let images = results.slice(51, 1151);
+  let first = 3;
+  const filter = (page: number) => ({
+    ...makeFilter(),
+    currentPage: page,
+    makeFindFilter: () => ({ ...makeFilter().makeFindFilter(), page }),
+  });
+  const requests: number[] = [];
+  let offline = true;
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: {
+      page: async ({ filter }) => {
+        requests.push(filter.page);
+        if (offline) throw new Error("Offline");
+        const start = (filter.page - 1) * filter.per_page;
+        return {
+          totalCount: results.length,
+          images: results.slice(start, start + filter.per_page),
+        };
+      },
+      image: async () => null,
+    },
+  });
+  const App = host.patched<{ children: React.ReactNode }>(
+    "App",
+    ({ children }) => children,
+  );
+  function Content(props: {
+    images: readonly ViewerImage[];
+    onPreview?: (index: number, event: React.MouseEvent) => void;
+    handleImageOpen?: (index: number) => void;
+  }) {
+    return (
+      <button
+        data-merged
+        type="button"
+        onClick={(event) => {
+          props.onPreview?.(1074, event);
+          props.handleImageOpen?.(1074);
+        }}
+      >
+        Open
+      </button>
+    );
+  }
+  const List = host.patched<import("../src/host/stash/types").ImageListProps>(
+    "ImageList",
+    (props) => (
+      <Content
+        images={props.images}
+        {...(mode === "grid"
+          ? { onPreview: native }
+          : { handleImageOpen: native })}
+      />
+    ),
+  );
+  // Simulate a before patch replacing the filter after FilteredImageList rendered.
+  const before = List;
+  const Wrapped = (props: React.ComponentProps<typeof List>) =>
+    React.createElement(before, { ...props, filter: filter(first) });
+  if (host.api.components) host.api.components.ImageList = Wrapped;
+  const Filtered = host.patched<{ view: string }>("FilteredImageList", () => (
+    <Wrapped images={images} totalCount={1500} filter={filter(4)} />
+  ));
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = () =>
+    act(async () =>
+      root?.render(
+        <App>
+          <Filtered view="images" />
+        </App>,
+      ),
+    );
+  await render();
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-merged]")?.click(),
+  );
+  const session = controller.getSession();
+  expect(native).not.toHaveBeenCalled();
+  expect(session?.getSnapshot()).toMatchObject({
+    position: 1125,
+    image: { id: "1126" },
+  });
+  const retry = document.querySelector<HTMLButtonElement>(
+    ".glide-position-retry",
+  );
+  expect(retry?.textContent).toBe(
+    "Glide couldn’t find this image’s position in the list. Click to retry.",
+  );
+  expect(session?.dispatch({ type: "next", source: "button" })).toBe("ignored");
+  offline = false;
+  requests.length = 0;
+  await act(async () => retry?.click());
+  expect(requests).toEqual([45, 44, 46]);
+  expect(session?.getSnapshot()).toMatchObject({
+    position: 1126,
+    image: { id: "1126" },
+    totalCount: 1500,
+  });
+  expect(document.querySelector(".glide-position-retry")).toBeNull();
+  images = [...images, ...results.slice(1151, 1176)];
+  await render();
+  first = 2;
+  images = [...results.slice(26, 51), ...images];
+  await render();
+  expect(session?.getSnapshot().collectionVersion).toBe(1);
+  images = [...images];
+  images[100] = { id: "replacement", paths: { thumbnail: null } };
+  await render();
+  expect(session?.getSnapshot().collectionVersion).toBe(2);
+});
+
+it.each([
+  ["random", "Random sorting may change the image order"],
+  ["duplicate", "Glide couldn’t find this image’s position in the list"],
+  ["scope", "Some information about this image list is missing"],
+])("explains a %s fallback once even when the wall emits two clicks", async (reason, message) => {
+  const host = createHost("en");
+  const native = vi.fn();
+  const controller = installImageViewer(host.api, {
+    acquire: () => () => {},
+    data: {
+      page: async () => ({ totalCount: 0, images: [] }),
+      image: async () => null,
+    },
+  });
+  const filter = makeFilter();
+  const images = Array.from({ length: 30 }, (_, i) => ({
+    id: String(reason === "duplicate" ? 1 : i + 1),
+    paths: { thumbnail: null },
+  }));
+  const App = host.patched<{ children: React.ReactNode }>(
+    "App",
+    ({ children }) => children,
+  );
+  function Wall(props: {
+    images: readonly ViewerImage[];
+    handleImageOpen(index: number): void;
+  }) {
+    return (
+      <button
+        data-wall
+        type="button"
+        onClick={() => {
+          props.handleImageOpen(0);
+          props.handleImageOpen(0);
+        }}
+      >
+        Preview
+      </button>
+    );
+  }
+  const List = host.patched<import("../src/host/stash/types").ImageListProps>(
+    "ImageList",
+    (props) => <Wall images={props.images} handleImageOpen={native} />,
+  );
+  const Wrapped = (props: React.ComponentProps<typeof List>) => (
+    <List
+      {...props}
+      filter={
+        reason === "scope"
+          ? { ...props.filter, makeFilter: () => ({ organized: false }) }
+          : props.filter
+      }
+    />
+  );
+  if (host.api.components) host.api.components.ImageList = Wrapped;
+  const Filtered = host.patched<{ view: string }>("FilteredImageList", () => (
+    <Wrapped
+      images={images}
+      filter={
+        reason === "random"
+          ? {
+              ...filter,
+              makeFindFilter: () => ({
+                ...filter.makeFindFilter(),
+                sort: "random_-1",
+              }),
+            }
+          : filter
+      }
+      totalCount={120}
+    />
+  ));
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root?.render(
+      <App>
+        <Filtered view="images" />
+      </App>,
+    ),
+  );
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-wall]")?.click(),
+  );
+  expect(controller.getSession()).toBeNull();
+  expect(native).toHaveBeenCalledTimes(1);
+  expect(host.notices).toEqual([
+    `${message}. Using Stash’s default image viewer.`,
+  ]);
+});
+
 it("preserves exactly one native preview when the root list structure cannot be verified", async () => {
   const host = createHost("en");
   const controller = installImageViewer(host.api, { acquire: () => () => {} });
@@ -2022,7 +2237,7 @@ describe("host entry", () => {
     );
     expect(controller.getSession()).toBeNull();
     expect(page.previews()).toBe(1);
-    expect(host.notices[0]).toContain("已改用 Stash 內建的預覽功能");
+    expect(host.notices[0]).toContain("已使用 Stash 預設圖片瀏覽器");
   });
 
   it.each([

@@ -6,7 +6,10 @@
   },
   "viewer": {
     "title": "图片浏览器",
-    "fallback": "Glide 无法打开这个列表，已切换到 Stash 自带的预览。",
+    "fallback": "Glide 暂时无法打开这张图片，已使用 Stash 默认图片浏览器。",
+    "fallbackList": "当前图片列表的信息不完整，已使用 Stash 默认图片浏览器。",
+    "fallbackPosition": "Glide 无法确定这张图片在列表中的位置，已使用 Stash 默认图片浏览器。",
+    "fallbackRandom": "当前随机排序可能导致图片顺序变化，已使用 Stash 默认图片浏览器。",
     "navigation": {
       "previous": "上一张",
       "next": "下一张",
@@ -120,6 +123,7 @@
       "data": "正在加载图片数据…",
       "image": "正在加载图片…",
       "dataFailed": "图片数据加载失败，点击重试",
+      "positionFailed": "暂时无法确定这张图片在列表中的位置，请重试。",
       "unavailable": "图片不可用",
       "thumbnailFailed": "缩略图加载失败，点击重试",
       "originalFailed": "原图加载失败，点击重试",

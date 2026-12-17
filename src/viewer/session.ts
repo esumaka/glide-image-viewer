@@ -9,6 +9,7 @@ import {
   type BrowsingSetCommand,
   type BrowsingSetSnapshot,
   createBrowsingSet,
+  positionBlocked,
 } from "./browsing/set";
 import { browsingIdentity, writeChangesBrowsingSet } from "./entry";
 import {
@@ -410,7 +411,8 @@ export function createViewerController(
       };
       let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
       const syncSlideshow = () => {
-        if (snapshot.refreshFailed) slideshow.stop();
+        if (snapshot.refreshFailed || positionBlocked(snapshot))
+          slideshow.stop();
         if (
           snapshot.media.thumbnail.status === "failed" &&
           snapshot.media.original.status === "failed"
@@ -600,6 +602,16 @@ export function createViewerController(
         transaction(() => {
           if (snapshot.status !== "open") return;
           const next = collection.getSnapshot();
+          if (
+            snapshot.positionCheck &&
+            !next.positionCheck &&
+            next.image?.id === snapshot.image?.id
+          ) {
+            animateFilmstrip = false;
+          }
+          if (!positionBlocked(snapshot) && positionBlocked(next)) {
+            filmstripInput.discard();
+          }
           if (
             (snapshot.refreshing && !next.refreshing) ||
             next.collectionVersion !== snapshot.collectionVersion
@@ -793,11 +805,13 @@ export function createViewerController(
           return {
             width: edges.width,
             previous:
+              !positionBlocked(snapshot) &&
               !snapshot.refreshing &&
               snapshot.totalCountKnown &&
               snapshot.totalCount > 1 &&
               edges.previous,
             next:
+              !positionBlocked(snapshot) &&
               !snapshot.refreshing &&
               snapshot.totalCountKnown &&
               snapshot.totalCount > 1 &&
@@ -889,6 +903,7 @@ export function createViewerController(
           transaction<ReturnType<ViewerSession["handleFilmstripInput"]>>(() => {
             if (
               snapshot.status !== "open" ||
+              positionBlocked(snapshot) ||
               snapshot.refreshing ||
               !snapshot.totalCountKnown ||
               !snapshot.filmstrip.visible ||
@@ -984,6 +999,17 @@ export function createViewerController(
                 "measure-canvas",
                 "set-visible-media",
                 "set-originals-paused",
+              ].includes(command.type)
+            )
+              return "ignored";
+            if (
+              positionBlocked(snapshot) &&
+              [
+                "next",
+                "previous",
+                "jump",
+                "select-filmstrip",
+                "toggle-slideshow",
               ].includes(command.type)
             )
               return "ignored";

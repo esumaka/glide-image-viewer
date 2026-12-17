@@ -2,6 +2,7 @@ import type * as ReactRuntime from "react";
 import placeholderSvg from "../assets/placeholder-thumb.svg?raw";
 import { createBrowserFilmstripDisplay } from "../host/browser/filmstrip";
 import { bindFilmstripInput } from "../host/browser/filmstrip-input";
+import { positionBlocked } from "../viewer/browsing/set";
 import type { ViewerSession } from "../viewer/session";
 import { messagesFor } from "./messages";
 
@@ -46,6 +47,7 @@ export function createFilmstripUI(React: typeof ReactRuntime) {
         const visible =
           filmstrip.visible || (snapshot.status === "closing" && wasVisible);
         const disabled =
+          positionBlocked(snapshot) ||
           snapshot.refreshing ||
           snapshot.initialLoadFailed ||
           !snapshot.totalCountKnown;
