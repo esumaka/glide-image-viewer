@@ -26,6 +26,8 @@ Glide Image Viewer 是一款适配桌面端和移动端的 [Stash](https://githu
 
 ## 安装
 
+### 从插件源安装（推荐）
+
 1. 在 Stash 中打开 **设置** → **插件**。
 2. 点击 **添加源**，填写以下信息：
    - **名称**：`esumaka plugin repo`
@@ -33,6 +35,13 @@ Glide Image Viewer 是一款适配桌面端和移动端的 [Stash](https://githu
 3. 点击 **确认** 添加源。
 4. 在可用插件列表中选择 `Glide Image Viewer`，点击 **安装**。
 5. 刷新 Stash 页面，使插件生效。
+
+### 手动安装
+
+1. 打开仓库的 [最新 Release 页面](https://github.com/esumaka/glide-image-viewer/releases/latest)，从 **Assets** 中下载插件 ZIP 压缩包。
+2. 解压到 Stash 目录下的 `plugins/` 文件夹中。
+3. 在 Stash 中打开 **设置** → **插件**，点击 **重载插件**。
+4. 刷新 Stash 页面，使插件生效。
 
 ## 使用方法
 
@@ -93,7 +102,7 @@ Glide Image Viewer 是一款适配桌面端和移动端的 [Stash](https://githu
    pnpm build
    ```
 
-2. 在运行 Stash 的服务器上，进入 Stash 插件目录，创建 `glide-image-viewer` 文件夹。将 `dist/` 中的三个文件复制到该文件夹中。
+2. 进入 Stash 插件目录，创建 `glide-image-viewer` 文件夹。将 `dist/` 中的三个文件复制到该文件夹中。
 
    ```text
    plugins/

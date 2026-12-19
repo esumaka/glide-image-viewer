@@ -26,6 +26,8 @@ Glide Image Viewer is a [Stash](https://github.com/stashapp/stash) plugin that r
 
 ## Installation
 
+### Install from a plugin source (recommended)
+
 1. In Stash, go to **Settings** → **Plugins**.
 2. Click **Add source** and enter the following details.
    - **Name** — `esumaka plugin repo`
@@ -33,6 +35,13 @@ Glide Image Viewer is a [Stash](https://github.com/stashapp/stash) plugin that r
 3. Click **Confirm** to add the source.
 4. Select `Glide Image Viewer` under **Available Plugins** and click **Install**.
 5. Refresh the Stash page to activate the plugin.
+
+### Manual installation
+
+1. Open the repository's [latest release page](https://github.com/esumaka/glide-image-viewer/releases/latest) and download the plugin ZIP from **Assets**.
+2. Extract the ZIP into the `plugins/` folder in your Stash directory.
+3. In Stash, go to **Settings** → **Plugins** and click **Reload plugins**.
+4. Refresh the Stash page to activate the plugin.
 
 ## Using the viewer
 
@@ -93,7 +102,7 @@ Building from source requires **Node.js 24** and **pnpm 11**.
    pnpm build
    ```
 
-2. On the Stash server, create a `glide-image-viewer` folder inside the Stash plugins directory. Copy all three files from `dist/` into it.
+2. Open the Stash plugins directory and create a `glide-image-viewer` folder. Copy all three files from `dist/` into it.
 
    ```text
    plugins/
